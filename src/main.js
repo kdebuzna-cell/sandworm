@@ -553,18 +553,26 @@ function tuneSharpness(raw) {
   if (next !== pixelRatio) { pixelRatio = next; renderer.setPixelRatio(pixelRatio); renderer.setSize(window.innerWidth, window.innerHeight); }
 }
 
+let lastDrawn = performance.now();
 function frame(now) {
   tuneSharpness(now - last);
+  lastDrawn = performance.now();
   const dt = Math.min(0.05, (now - last) / 1000);
   last = now;
+  step(dt, now, true);
+  requestAnimationFrame(frame);
+}
+
+// One step of the game. `live` is false for a step taken while the tab isn't
+// being drawn (see below): the world moves on, nothing is drawn.
+function step(dt, now, live) {
   updateRig(dt);
 
   const { nearR, farR } = viewRadii();
   scene.fog.near = farR * 0.45;
   scene.fog.far = farR * 0.97;
-  chunks.update(rig.x, rig.z, nearR, farR);
-  chunks.process(loaded ? 9 : 40);
-  if (!loaded && chunks.missingWithin(nearR) === 0) {
+  if (live) { chunks.update(rig.x, rig.z, nearR, farR); chunks.process(loaded ? 9 : 40); }
+  if (live && !loaded && chunks.missingWithin(nearR) === 0) {
     loaded = true;
     loading.classList.add('gone');
   }
@@ -623,6 +631,7 @@ function frame(now) {
   world.sparks.update(dt, camera, scene.fog);
 
   net.update(dt);
+  if (!live) return;
   updateHud(dt);
   soundLevels(dt);
   // The sense map turns with you, so it's redrawn every frame while open.
@@ -633,9 +642,24 @@ function frame(now) {
     if (slow && playing) scalePanel.update(player);
   }
   renderer.render(scene, camera);
-  requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+
+// In a shared game, the host's tab runs every wild worm and giant. When its
+// window is covered or minimised, the browser stops drawing it, which would
+// freeze them for everyone. A worker's clock (which the browser doesn't
+// pause) keeps the world moving while no frames come; a lone player's game
+// still pauses as before.
+{
+  const wk = new Worker(URL.createObjectURL(new Blob(['setInterval(() => postMessage(0), 100);'], { type: 'text/javascript' })));
+  wk.onmessage = () => {
+    const nowT = performance.now();
+    if (!net.online || nowT - lastDrawn < 300) return;
+    let left = Math.min(1, (nowT - last) / 1000);
+    last = nowT;
+    while (left > 1e-3) { const dt = Math.min(0.05, left); left -= dt; step(dt, nowT, false); }
+  };
+}
 
 // Handy for debugging from the console.
 window.__desert = { net, renderer, sharpness: () => pixelRatio, scene, minimap, updateHud: () => updateHud, rig, camera, chunks, surfaceInfo, world, player, input, keys, setFollow: (c) => { follow = c; }, setPlaying, startGame: (s) => startGame(s) };

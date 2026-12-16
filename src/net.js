@@ -12,6 +12,8 @@
 // times a second; the guest draws those instead of making its own. (Each
 // player's own mate and young stay in their own game. For now guests can't
 // fight, eat or court the host's worms, and harvesters aren't shared yet.)
+// Two players of opposite sexes can court each other: both dance (K) close
+// together and they mate, as with a wild worm (see Mating.playerPair).
 // Everyone gets what one player gets alone: the same number of wild worms
 // round them, and their own set of giants out in the desert.
 import * as THREE from 'three';
@@ -80,7 +82,7 @@ class Avatar {
       w.head.lerp(want, 1 - Math.exp(-12 * dt));
       this.yaw += angDiff(s.yaw, this.yaw) * Math.min(1, dt * 10);
       w.advance();
-      w.pose = s.ps || null;
+      w.pose = s.ps || null; w.pose2 = s.ps2 || null;
       w.updateMesh(this.yaw, !!s.dp, s.o || 0, dt, s.rr || 0);
       if (w.berm) { if (w.pose) w.berm.mesh.visible = false; else w.berm.update(w, !s.dp, dt); }
       const key = JSON.stringify(s.sc || []);
@@ -242,6 +244,11 @@ export class Net {
       const known = this.players.get(c.peer), p = known || { name: 'Worm', s: null, t: performance.now() / 1000 };
       if (m.name) p.name = cleanName(m.name);
       if (m.t === 'st' && m.s && typeof m.s === 'object') { p.s = m.s; p.t = performance.now() / 1000; }
+      if (m.t === 'to' && m.m && typeof m.m === 'object') {
+        // A message from this guest for one player: for you, or passed on.
+        if (m.to === 'host') this.fromPlayer(c.peer, m.m);
+        else { const o = this.conns.get(m.to); if (o && o.open) o.send({ t: 'msg', from: c.peer, m: m.m }); }
+      }
       this.players.set(c.peer, p);
       if (!known) { this.player.say(`${p.name} joined your desert.`, 4); this.changed(); }
     });
@@ -264,6 +271,7 @@ export class Net {
     if (!m || typeof m !== 'object') return;
     if (m.t === 'welcome') this.myId = m.id;
     else if (m.t === 'full') { this.leave(); this.changed(`That room is full (${MAX_PLAYERS} players).`); }
+    else if (m.t === 'msg' && m.m && typeof m.m === 'object') this.fromPlayer(String(m.from), m.m);
     else if (m.t === 'wild' && Array.isArray(m.list) && this.world.rivals) { this.world.rivals.enterRemote(); this.world.rivals.remoteSee(m.list); }
     else if (m.t === 'all' && Array.isArray(m.list)) {
       const now = performance.now() / 1000, seen = new Set();
@@ -273,6 +281,22 @@ export class Net {
       }
       for (const [id, a] of this.avatars) if (!seen.has(id)) { a.dispose(); this.avatars.delete(id); }
     }
+  }
+
+  // A message for one other player (by id, as in avatars); the host passes guests' on.
+  sendTo(id, m) {
+    if (this.mode === 'host') { const c = this.conns.get(id); if (c && c.open) c.send({ t: 'msg', from: 'host', m }); }
+    else if (this.mode === 'guest' && this.hostConn && this.hostConn.open) this.hostConn.send({ t: 'to', to: id, m });
+  }
+  fromPlayer(from, m) {
+    if (!this.avatars.has(from)) return;   // only players you can see
+    if (this.world.mating) this.world.mating.fromPlayer(from, m);
+  }
+  // Another player's worm, if they're a worm: { id, name, a, s, head, R, L, sex }.
+  wormPlayers() {
+    const out = [];
+    for (const [id, a] of this.avatars) if (a.s && a.s.st === 'worm' && a.worm) out.push({ id, a, name: a.name, s: a.s, head: a.worm.head, R: a.worm.R, L: a.s.L, sex: a.s.sex });
+    return out;
   }
 
   see(id, name, s, now) {
@@ -289,7 +313,10 @@ export class Net {
     if (isWorm) {
       s.L = w.L; s.h = [r2(w.head.x), r2(w.head.y), r2(w.head.z)]; s.dp = P.deep ? 1 : 0;
       s.o = r2(P.netOpen || 0); s.rr = r2(P.netRear || 0);
-      if (w.pose && w.pose.amt > 0.001) { s.ps = {}; for (const k in w.pose) if (typeof w.pose[k] === 'number' || typeof w.pose[k] === 'string') s.ps[k] = w.pose[k]; }
+      const flat = (o) => { const r = {}; for (const k in o) if (typeof o[k] === 'number' || typeof o[k] === 'string') r[k] = o[k]; return r; };
+      if (w.pose && w.pose.amt > 0.001) s.ps = flat(w.pose);
+      if (s.ps && w.pose2) s.ps2 = flat(w.pose2);
+      s.dn = P.dancing ? 1 : 0; s.mt = P.mating ? 1 : 0; s.gv = P.gravid ? 1 : 0;
       s.sc = (P.scars || []).map((c) => [r2(c.u), r2(c.ang), r2(c.size), c.type, r2(Math.min(600, c.age || 0)), r2(c.seed)]);
     }
     return s;

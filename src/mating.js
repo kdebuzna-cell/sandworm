@@ -38,6 +38,7 @@ const compass = (dx, dz) => COMPASS[Math.round((Math.atan2(dx, -dz) / (Math.PI *
 // What a father's scars do for your young (brood.js): each scar, up to 6,
 // is +15% more young surviving the hatch, and +8% faster growing.
 export const fatherText = (n) => n ? `Young from him: +${Math.min(6, n) * 15}% survive, grow ${Math.min(6, n) * 8}% faster.` : 'An untested male: no bonus for your young. Scarred males make tougher young.';
+const esc = (t) => String(t).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const courting = (q) => q.state === 'suitor' || q.state === 'duel';
 export class Mating {
   constructor(world, player) {
@@ -113,6 +114,7 @@ export class Mating {
     const P = this.player;
     if (P.stage !== 'worm' || !P.worm) { P.say('Only grown worms dance to court.', 3); return; }
     if (this.pair && this.pair.phase !== 'answer') return;
+    if (this.ppair && this.ppair.phase !== 'answer') return;
     if (P.dancing) { P.dancing = false; P.say('You stop dancing.', 2); return; }
     if (P.deep || P.air) { P.say('Come up to the surface (Z) to dance.', 2.5); return; }
     if (P.ridden || P.lurk || P.trappedIn) { P.say('You can\'t dance right now.', 2); return; }
@@ -135,7 +137,7 @@ export class Mating {
       return;
     }
     this.suitorR = r;
-    this.rivalComing = P.sex === 'F' && Math.random() < 0.5; this.secondT = rnd(20, 45);   // half the time a second male follows, and they fight over you
+    this.rivalComing = P.sex === 'F' && Math.random() < 0.35; this.secondT = rnd(20, 45);   // about a third of the time a second male follows, and they fight over you
     const sc = P.sex === 'F' ? ' Swim a full circle round him to look him over first: a scarred father gives tougher young.' : '';
     P.say((wasAngry ? `The male coming for you (M, ${bodyLength(r.L)} m) changes his mind: he's come to court you instead!`
       : `A male worm (M, ${bodyLength(r.L)} m) is coming to court you, ${d > 1000 ? (d / 1000).toFixed(1) + ' km' : Math.round(d) + ' m'} away. Dance back (K) to accept; swim away or attack him to refuse.`) + sc, 9);
@@ -143,15 +145,15 @@ export class Mating {
 
   update(dt) {
     const P = this.player, mgr = this.rivals;
-    if (P.stage !== 'worm' || !P.worm) { P.dancing = false; P.mating = false; this.pair = null; this.suitorR = null; return; }
+    if (P.stage !== 'worm' || !P.worm) { P.dancing = false; P.mating = false; this.pair = null; this.ppair = null; this.suitorR = null; return; }
     this.t += dt;
     for (const r of mgr.list) { if (r.courtCD > 0) r.courtCD -= dt; }
     if (P.dancing && (P.deep || P.air || P.ridden)) P.dancing = false;
 
     // Your own dance pose eases in and out.
-    if (!this.pair || this.pair.phase === 'answer') {
+    if ((!this.pair || this.pair.phase === 'answer') && !(this.ppair && this.ppair.phase !== 'answer')) {
       this.amt += Math.max(-dt * 1.2, Math.min(dt * 0.8, (P.dancing ? 1 : 0) - this.amt));
-      const tgt = this.pair ? this.pair.r : this.target;
+      const tgt = this.pair ? this.pair.r : this.ppair ? this.ppair.o : this.target;
       const f = tgt && !tgt.removed ? this.face(P.worm.head, tgt.head) : {};
       const cur = P.worm.pose;
       if (this.amt > 0.001) P.worm.pose = { kind: 'dance', amt: this.amt, t: this.t, fx: f.x, fz: f.z };
@@ -166,8 +168,10 @@ export class Mating {
     }
     this.scorned(dt);
     if (this.pair) this.updatePair(dt);
-    else if (P.dancing && !(this.suitorR && !this.suitorR.removed)) this.watch(dt);   // (a male already courting you: your dance is for him)
-    else this.target = null;
+    else if (this.ppair) this.updatePlayerPair(dt);
+    else if (P.dancing && !(this.suitorR && !this.suitorR.removed)) {   // (a male already courting you: your dance is for him)
+      if (!this.findPlayer(dt)) this.watch(dt);
+    } else this.target = null;
     this.spawnCD -= dt;
     this.updateSuitor(dt);
     if (P.sex === 'F' && P.stage === 'worm' && P.worm) this.inspectMales(dt);
@@ -190,7 +194,7 @@ export class Mating {
     if (best !== this.target) { if (this.target) this.target.watchT = 0; this.target = best; }
     if (!best) {
       this.hintT -= dt;
-      if (this.hintT <= 0) { this.hintT = 15; P.say(`No ${P.sex === 'F' ? 'male' : 'female'} is close enough to see your dance. The Nearest worm line shows M or F and how far.`, 4); }
+      if (this.hintT <= 0) { this.hintT = 15; P.say(this.playerHint || `No ${P.sex === 'F' ? 'male' : 'female'} is close enough to see your dance. The Nearest worm line shows M or F and how far.`, this.playerHint ? 5 : 4); }
       return;
     }
     const r = best;
@@ -666,6 +670,105 @@ export class Mating {
   }
 
   // A line for the HUD.
+  // ---- courting another player (multiplayer) ----
+  // You both dance (K) close together, about the same size: you come face to
+  // face and mate, as with a wild worm. The female's game sets the spiral
+  // going and tells the male's (net.sendTo), so both draw the same one; each
+  // game moves its own worm, and sees the other's pose over the network.
+  findPlayer(dt) {
+    const P = this.player, pw = P.worm, net = this.world.net;
+    this.playerHint = null;
+    if (!net || !net.online) return false;
+    let best = null, bd = Infinity, why = null;
+    for (const o of net.wormPlayers()) {
+      if (o.sex === P.sex) continue;
+      const d = Math.hypot(o.head.x - pw.head.x, o.head.z - pw.head.z);
+      if (d > this.sees() + o.R * 8) continue;
+      const he = o.sex === 'M' ? 'he' : 'she', him = o.sex === 'M' ? 'him' : 'her';
+      if (!similar(pw.L, o.L)) { why = why || `${o.name} is too ${o.L > pw.L ? 'big' : 'small'} to mate with you: worms only mate with one about their size (at most a third longer).`; continue; }
+      if (P.sex === 'F' && P.gravid) { why = why || `You're already carrying eggs: dive (Z) and press G to lay them before you mate with ${o.name}.`; continue; }
+      if (o.sex === 'F' && o.s.gv) { why = why || `${o.name} is already carrying eggs: she has to lay them (dive, G) before she can mate again.`; continue; }
+      if (!o.s.dn || o.s.mt) { why = why || `${o.name} is close enough to see you: ${he} has to dance too (K) for you to court ${him}.`; continue; }
+      if (d < bd) { best = o; bd = d; }
+    }
+    this.playerHint = why;   // (shown by watch, if no wild worm answers either)
+    if (!best) return false;
+    this.target = null;
+    this.ppair = { id: best.id, name: best.name, o: best, phase: 'answer', t: 0, close: 0, off: 0, scars: (best.s.sc || []).length };
+    P.say(`${best.name} is dancing too! Keep dancing (K) and come face to face.`, 5);
+    return true;
+  }
+  updatePlayerPair(dt) {
+    const p = this.ppair, P = this.player, pw = P.worm, net = this.world.net;
+    const o = net && net.online ? net.wormPlayers().find((q) => q.id === p.id) : null;
+    if (o) p.o = o;
+    p.t += dt;
+    if (p.phase === 'answer') {
+      if (!o) { this.ppair = null; P.say(`${p.name} is gone.`, 3); return; }
+      if (!P.dancing) { this.ppair = null; return; }
+      if (!o.s.dn) { p.off += dt; if (p.off > 1.5) { this.ppair = null; P.say(`${p.name} stopped dancing.`, 3); } return; }
+      p.off = 0;
+      const gap = (pw.R + o.R) * 2.4 + 1, d = Math.hypot(o.head.x - pw.head.x, o.head.z - pw.head.z);
+      if (d > this.sees() + o.R * 12) { this.ppair = null; P.say(`${p.name} is too far away now.`, 3); return; }
+      p.close = d < gap * 1.25 ? p.close + dt : Math.max(0, p.close - dt);
+      if (P.sex === 'F' && p.close > 3) {
+        // Face to face: start the spiral, and tell him where it is.
+        const a = pw.head, b = o.head, C = { x: (a.x + b.x) / 2, z: (a.z + b.z) / 2 };
+        C.y = groundAt(C.x, C.z);
+        const Lown = (w) => 0.8 * Math.round(0.6 * (w.spine.length - 1)) * w.len / (w.spine.length - 1);
+        const m = { k: 'mate', cx: C.x, cy: C.y, cz: C.z, rr: (pw.R + o.R) * 0.6 + 0.05, Lsh: Math.min(Lown(pw), Lown(o.a.worm)), sc: (P.scars || []).length };
+        m.rr0 = Math.max(m.rr, Math.hypot(a.x - b.x, a.z - b.z) / 2);
+        const phi = Math.atan2(a.z - C.z, a.x - C.x);
+        net.sendTo(p.id, Object.assign({}, m, { phi: phi + Math.PI }));
+        this.twistWith(p, Object.assign(m, { phi }));
+      }
+      return;
+    }
+    // The spiral, as with a wild worm (see updatePair): only your own worm is
+    // moved here; theirs comes over the network.
+    const T = p.t, TW = 11, SINK = 5;
+    const twist = smooth(Math.min(1, T / 2.5));
+    const rise = T < TW ? 0.6 + 0.4 * smooth(Math.min(1, T / 6)) : 1 - smooth(Math.min(1, (T - TW) / SINK));
+    const wind = smooth(Math.min(1, Math.max(0, (T - 2.5) / 3.5)));
+    const spin = Math.max(0, T - 2.5) * 0.35 + (T > TW ? (T - TW) * 0.5 : 0);
+    const me = { kind: 'mate', amt: twist, bury: 1, t: this.t, cx: p.C.x, cy: p.C.y, cz: p.C.z, rr: p.rr0 + (p.rr - p.rr0) * twist, rise, turns: 0.02 + 0.78 * wind, phi: p.phi, spin, Lsh: p.Lsh };
+    p.last = me;
+    if (twist < 1) { const f = this.face(pw.head, p.C); pw.pose = { kind: 'dance', amt: 1, bury: 1, t: this.t, fx: f.x, fz: f.z }; pw.pose2 = me; }
+    else { pw.pose = me; pw.pose2 = null; }
+    if (T > TW + SINK) this.finishPlayerPair();
+  }
+  twistWith(p, m) {
+    const P = this.player;
+    p.phase = 'twist'; p.t = 0;
+    p.C = { x: m.cx, y: m.cy, z: m.cz }; p.rr = m.rr; p.rr0 = m.rr0; p.Lsh = m.Lsh; p.phi = m.phi;
+    if (Number.isFinite(m.sc)) p.scars = m.sc;
+    P.dancing = true; P.mating = true;
+    P.say(`Face to face with ${p.name}, you rise and sway together, then wind round one another…`, 6);
+  }
+  finishPlayerPair() {
+    const p = this.ppair, P = this.player, pw = P.worm;
+    pw.pose = Object.assign(p.last, { amt: 1, rise: 0, bury: undefined, fade: 0.7, hold: 6 }); pw.pose2 = null;
+    this.amt = 0; P.dancing = false; P.mating = false; this.ppair = null;
+    if (this.world.sfx) this.world.sfx.play('gulp', 0.4);
+    if (P.sex === 'F') {
+      P.gravid = true; P.eggFather = p.scars || 0;
+      P.say(`You mated with ${p.name}! Now dive (Z) and press G to lay your eggs deep in the sand. They're ${p.name}'s young too: guard them together.`, 8);
+    } else P.say(`You mated with ${p.name}! She'll lay your eggs deep in the sand: help her guard them.`, 8);
+  }
+  // A message from another player's game.
+  fromPlayer(from, m) {
+    const P = this.player, net = this.world.net;
+    if (m.k !== 'mate' || P.stage !== 'worm' || !P.worm || P.sex !== 'M') return;
+    const nums = ['cx', 'cy', 'cz', 'rr', 'rr0', 'Lsh', 'phi'];
+    if (!nums.every((k) => Number.isFinite(m[k]))) return;
+    if (this.ppair && this.ppair.phase !== 'answer') return;
+    const o = net.wormPlayers().find((q) => q.id === from);
+    if (!o || !(P.dancing || (this.ppair && this.ppair.id === from))) return;
+    if (this.pair) this.endPair();
+    this.ppair = { id: from, name: o.name, o, phase: 'answer', t: 0, close: 0, off: 0, scars: m.sc || 0 };
+    this.twistWith(this.ppair, m);
+  }
+
   status() {
     const P = this.player;
     if (P.stage !== 'worm') return '';
@@ -679,6 +782,7 @@ export class Mating {
       const w = P.worm, thin = !P.deep && surfaceInfo(w.head.x, w.head.z).depth <= w.R * 2 + w.D + 1;
       return `<b style="color:#ff8a70">She's furious!</b> ${P.deep ? `Hiding deep: she forgets you in <b>${left} s</b>` : thin ? `The sand here is too thin to hide in: find deeper sand, then dive (Z) and stay down ${left} s` : `Dive (Z) and stay deep: she forgets you after ${left} s down`}<br>`;
     }
+    if (this.ppair) return this.ppair.phase === 'answer' ? `<b style="color:#ffb3d9">Courting ${esc(this.ppair.name)}</b>: you're both dancing. Keep dancing (K) and come face to face<br>` : `<b style="color:#ffb3d9">Mating with ${esc(this.ppair.name)}…</b><br>`;
     if (this.pair) return this.pair.phase === 'answer' ? `<b style="color:#ffb3d9">Courting</b>: ${this.word(this.pair.r)} dances back, keep dancing (K)<br>` : '<b style="color:#ffb3d9">Mating…</b><br>';
     if (this.suitorR) {
       const r = this.suitorR, h = P.worm.head, ns = (r.scars || []).length;
