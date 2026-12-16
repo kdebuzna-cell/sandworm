@@ -24,6 +24,7 @@ import { Mating } from './mating.js';
 import { Brood } from './brood.js';
 import { Net } from './net.js';
 import { PvP } from './pvp.js';
+import { Patrols } from './patrols.js';
 import { Sound } from './audio.js';
 import { readSave, writeSave, clearSave, applySave, describe as describeSave, canSave } from './save.js';
 
@@ -88,6 +89,7 @@ world.net = net;
 world.sfx = new Sound();
 let atHome = true;   // the home screen is up: the desert turns slowly behind it
 world.player = player;
+world.patrols = new Patrols(world);   // stronghold patrols on foot and in jeeps (patrols.js)
 world.rivals = new Rivals(world, player);
 world.pits = new Pits(world, material, uPits);
 world.folk = new SandFolk(world, uCaves);
@@ -483,7 +485,7 @@ function playerHud() {
     const md = Math.hypot(mate.head.x - p.x, mate.head.z - p.z);
     s += `<b style="color:#c89bff">Your mate</b> ${sexBadge(mate.sex)} (${bodyLength(mate.L)} m): ${md >= 1000 ? (md / 1000).toFixed(1) + ' km' : Math.round(md) + ' m'} ${compass(mate.head.x - p.x, mate.head.z - p.z)}, ${world.rivals.doing(mate)}<br>`;
   }
-  s += world.pvp.status() + world.mating.status() + world.brood.status();
+  s += world.patrols.status() + world.pvp.status() + world.mating.status() + world.brood.status();
   s += `Stamina ${bar(p.stamina, '#c9b8ff')} <b>${kmh}</b> km/h<br>`;
   const ws = p.tremorNear(1500);
   if (ws) s += `<b style="color:#ffb27a">Tremor</b>: a giant ${Math.round(ws.d)} m away<br>`;
@@ -601,6 +603,7 @@ function step(dt, now, live) {
     world.rivals.update(dt);
     world.mating.update(dt);
     world.pvp.update(dt);
+    world.patrols.update(dt, rig);
     world.brood.update(dt);
     // New body, new view: ease the camera to suit the size.
     if (player.stage !== lastStage || (player.worm && player.worm.L !== lastL)) {
@@ -641,7 +644,7 @@ function step(dt, now, live) {
   if ((minimapTimer -= dt) <= 0 || minimap.sense) {
     const slow = minimapTimer <= 0;
     if (slow) minimapTimer = 0.25;
-    minimap.seismic = uSeismic.value > 0.5; minimap.storms = world.weather.list; minimap.brood = world.brood; minimap.player = player; minimap.rivals = world.rivals.list; minimap.players = net.mapDots(); minimap.senseSpan = player.stage === 'worm' ? WORM_SENSE_SPAN : player.stage === 'maker' ? 1200 : 400; minimap.draw(rig);
+    minimap.seismic = uSeismic.value > 0.5; minimap.storms = world.weather.list; minimap.brood = world.brood; minimap.player = player; minimap.rivals = world.rivals.list; minimap.players = net.mapDots(); minimap.patrols = world.patrols.mapDots(); minimap.senseSpan = player.stage === 'worm' ? WORM_SENSE_SPAN : player.stage === 'maker' ? 1200 : 400; minimap.draw(rig);
     if (slow && playing) scalePanel.update(player);
   }
   renderer.render(scene, camera);

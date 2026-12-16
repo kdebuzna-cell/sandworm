@@ -88,6 +88,12 @@ export class Minimap {
       g.fillStyle = '#b46cff'; g.strokeStyle = '#ffffff'; g.lineWidth = 2;
       g.beginPath(); g.arc(SIZE / 2 + (mate.head.x - cx) * k, SIZE / 2 + (mate.head.z - cz) * k, 5.5, 0, Math.PI * 2); g.fill(); g.stroke();
     }
+    // Patrols: a pale green-grey square with a dark edge.
+    for (const p of this.patrols || []) {
+      const px = SIZE / 2 + (p.x - cx) * k, pz = SIZE / 2 + (p.z - cz) * k;
+      g.fillStyle = '#c8d0a8'; g.strokeStyle = '#1e2414'; g.lineWidth = 1.5;
+      g.fillRect(px - 4, pz - 4, 8, 8); g.strokeRect(px - 4, pz - 4, 8, 8);
+    }
     // Other players: a yellow star-ish dot with a dark ring.
     for (const o of this.players || []) {
       const px = SIZE / 2 + (o.x - cx) * k, pz = SIZE / 2 + (o.z - cz) * k;
@@ -182,6 +188,10 @@ export class Minimap {
       if (mate.removed) continue;
       g.fillStyle = '#b46cff'; g.strokeStyle = '#ffffff'; g.lineWidth = 1.5;
       g.beginPath(); g.arc(this.toMap(mate.head.x), this.toMap(mate.head.z), 4, 0, Math.PI * 2); g.fill(); g.stroke();
+    }
+    for (const p of this.patrols || []) {
+      g.fillStyle = '#c8d0a8'; g.strokeStyle = '#1e2414'; g.lineWidth = 1;
+      g.fillRect(this.toMap(p.x) - 2.5, this.toMap(p.z) - 2.5, 5, 5); g.strokeRect(this.toMap(p.x) - 2.5, this.toMap(p.z) - 2.5, 5, 5);
     }
     for (const o of this.players || []) {
       g.fillStyle = '#ffe14d'; g.strokeStyle = '#2a1600'; g.lineWidth = 2;

@@ -1,0 +1,667 @@
+// Patrols: crews from the stronghold (the people who run the harvesters, not
+// the sand folk) crossing the open desert in groups: 1 to 4 jeeps and 2 to 6
+// people on foot, in fatigues, helmets and goggles, with packs and vests.
+//
+// Some carry rifles, and some jeeps have a mounted gun: when they spot a
+// worm at the surface close by, the gunmen stop and shoot at it. The others
+// (and the unarmed jeeps) run. A worm that dives out of sight is lost to
+// them after a while, and they carry on.
+//
+// Damage is a fixed amount per bullet, a little less the bigger you are,
+// while your health grows with every level: their guns can kill a worm not
+// much bigger than a jeep, but a big worm can ride out the fire and eat them.
+// From 8 m long you can swallow one on foot (a quarter of a level each); from
+// 20 m a whole jeep with the crew in it (a quarter of a level for each one).
+//
+// Patrols are made out of sight, 1 to 1.5 km off, cross the land round you,
+// and are taken away once they're far behind.
+import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { surfaceInfo } from './terrain.js';
+import { groundAt } from './ecology.js';
+import { xpNeeded, bodyLength } from './player.js';
+import { EAT_LEN } from './folk.js';
+
+// One material for everything (colours painted on per piece), as for the sand folk.
+const folkMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, metalness: 0.05, flatShading: true, side: THREE.DoubleSide });
+const tm = new THREE.Matrix4(), tq = new THREE.Quaternion(), te = new THREE.Euler(), tp = new THREE.Vector3(), ts = new THREE.Vector3();
+function paint(list, geo, color, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0, sx = 1, sy = 1, sz = 1) {
+  const g = geo.index ? geo.toNonIndexed() : geo.clone();
+  for (const n of Object.keys(g.attributes)) if (n !== 'position' && n !== 'normal') g.deleteAttribute(n);
+  g.applyMatrix4(tm.compose(tp.set(x, y, z), tq.setFromEuler(te.set(rx, ry, rz)), ts.set(sx, sy, sz)));
+  const c = new THREE.Color(color), n = g.attributes.position.count, a = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) { a[i * 3] = c.r; a[i * 3 + 1] = c.g; a[i * 3 + 2] = c.b; }
+  g.setAttribute('color', new THREE.BufferAttribute(a, 3));
+  list.push(g);
+}
+
+const JEEP_EAT_LEN = 20;          // body length (m) from which you can swallow a jeep
+const MAX_PATROLS = 2;
+const SPAWN_MIN = 900, SPAWN_MAX = 1400, GONE = 3000;
+const SIGHT = 280;                 // they spot a worm at the surface this close
+const RIFLE_RANGE = 190, GUN_RANGE = 260;
+const RIFLE_DMG = 5, GUN_DMG = 6;  // health per bullet that hits (before the size factor)
+const BULLET_SPEED = 420;
+const WALK = 1.4, RUN = 4.6, DRIVE = 4, FLEE_DRIVE = 15;
+const LOSE_SIGHT = 8;              // seconds without seeing the worm before they give up
+
+const rnd = (a, b) => a + Math.random() * (b - a);
+const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
+const pick = (a) => a[Math.floor(Math.random() * a.length)];
+const angleTo = (a, b) => Math.atan2(Math.sin(b - a), Math.cos(b - a));
+const rock = (x, z) => surfaceInfo(x, z).rock;
+const cDust = new THREE.Color('#c99a6c'), cFlash = new THREE.Color('#ffe4a0');
+
+// ---------------------------------------------------------------- models
+// Fatigues, vest and helmet colours (three kits), and skins.
+const KITS = [
+  { cloth: '#6b6a52', vest: '#4a4e3c', helm: '#565c46', patch: '#8a7a4e' },
+  { cloth: '#7d7260', vest: '#5a5244', helm: '#6a6050', patch: '#4e5a3c' },
+  { cloth: '#5f6466', vest: '#43494b', helm: '#4f5558', patch: '#7a6a4a' },
+];
+const SKINS = ['#c49070', '#9a6a4c', '#6e4a34', '#dcae8c'];
+const GLOVE = '#2b2723', BOOT = '#2a241f', SOLE = '#151210', STRAP = '#33302a', GLASS = '#1a2a33', METAL = '#2a2a2a', BUCKLE = '#a8946a';
+const HIP = 0.95;
+const SHOULDER = [0.23, 1.47];
+
+function bodyGeometry(kit, skin, radio) {
+  const L = [], c = kit.cloth, v = kit.vest, dk = new THREE.Color(v).multiplyScalar(0.75);
+  // Hips and torso.
+  paint(L, new THREE.CylinderGeometry(0.16, 0.17, 0.22, 10), c, 0, 1.0, 0, 0, 0, 0, 1, 1, 0.8);
+  paint(L, new THREE.CylinderGeometry(0.21, 0.16, 0.5, 10), c, 0, 1.26, 0, 0, 0, 0, 1, 1, 0.74);
+  for (const s of [-1, 1]) paint(L, new THREE.SphereGeometry(0.08, 8, 6), c, s * 0.21, 1.46, 0);
+  // Vest: front and back plates, pouches, shoulder straps, a collar.
+  paint(L, new THREE.BoxGeometry(0.38, 0.4, 0.07), v, 0, 1.27, 0.115);
+  paint(L, new THREE.BoxGeometry(0.38, 0.42, 0.07), v, 0, 1.28, -0.115);
+  for (const s of [-1, 1]) paint(L, new THREE.BoxGeometry(0.06, 0.42, 0.22), v, s * 0.19, 1.27, 0);
+  for (let k = -1; k <= 1; k++) paint(L, new THREE.BoxGeometry(0.095, 0.13, 0.06), dk, k * 0.115, 1.17, 0.17);   // magazine pouches
+  for (const s of [-1, 1]) paint(L, new THREE.BoxGeometry(0.08, 0.08, 0.05), dk, s * 0.1, 1.36, 0.165);          // chest pockets
+  paint(L, new THREE.BoxGeometry(0.06, 0.05, 0.012), kit.patch, -0.1, 1.42, 0.152);                              // a name tape
+  for (const s of [-1, 1]) paint(L, new THREE.BoxGeometry(0.07, 0.03, 0.3), STRAP, s * 0.13, 1.49, 0);
+  paint(L, new THREE.CylinderGeometry(0.1, 0.12, 0.06, 10), c, 0, 1.52, 0);                                      // collar
+  // Belt, buckle, holster, canteen.
+  paint(L, new THREE.CylinderGeometry(0.172, 0.172, 0.065, 12), STRAP, 0, 1.05, 0, 0, 0, 0, 1, 1, 0.82);
+  paint(L, new THREE.BoxGeometry(0.06, 0.045, 0.02), BUCKLE, 0, 1.05, 0.142);
+  paint(L, new THREE.BoxGeometry(0.06, 0.16, 0.08), STRAP, 0.19, 0.96, 0.02);
+  paint(L, new THREE.CylinderGeometry(0.045, 0.045, 0.15, 8), '#4b4a3a', -0.19, 0.97, -0.03);
+  // Pack: body, flap, a rolled mat on top; the radio man's has a whip aerial.
+  paint(L, new THREE.BoxGeometry(0.32, 0.4, 0.16), v, 0, 1.25, -0.23);
+  paint(L, new THREE.BoxGeometry(0.33, 0.1, 0.17), dk, 0, 1.43, -0.23);
+  paint(L, new THREE.CylinderGeometry(0.06, 0.06, 0.36, 8), '#5e5848', 0, 1.51, -0.24, 0, 0, Math.PI / 2);
+  for (const s of [-1, 1]) paint(L, new THREE.BoxGeometry(0.05, 0.16, 0.06), dk, s * 0.18, 1.2, -0.23);
+  if (radio) {
+    paint(L, new THREE.BoxGeometry(0.2, 0.14, 0.08), '#3b3b33', 0.06, 1.13, -0.33);
+    paint(L, new THREE.CylinderGeometry(0.006, 0.008, 1.0, 4), METAL, 0.13, 1.85, -0.3);
+  }
+  // Neck, scarf and head.
+  paint(L, new THREE.CylinderGeometry(0.055, 0.06, 0.1, 8), skin, 0, 1.58, 0);
+  paint(L, new THREE.TorusGeometry(0.07, 0.03, 6, 12), '#a89878', 0, 1.56, 0, Math.PI / 2, 0, 0);               // scarf round the neck
+  paint(L, new THREE.SphereGeometry(0.1, 12, 10), skin, 0, 1.7, 0.01, 0, 0, 0, 0.9, 1.08, 1);                   // head
+  for (const s of [-1, 1]) paint(L, new THREE.SphereGeometry(0.025, 6, 4), skin, s * 0.09, 1.69, 0, 0, 0, 0, 0.5, 1, 0.8);   // ears
+  paint(L, new THREE.BoxGeometry(0.03, 0.045, 0.035), skin, 0, 1.69, 0.1);                                      // nose
+  paint(L, new THREE.BoxGeometry(0.05, 0.008, 0.01), '#5a3a2a', 0, 1.645, 0.095);                               // mouth
+  // Goggles pushed down over the eyes, with a strap round the helmet.
+  for (const s of [-1, 1]) {
+    paint(L, new THREE.CylinderGeometry(0.03, 0.03, 0.03, 10), METAL, s * 0.037, 1.725, 0.09, Math.PI / 2, 0, 0);
+    paint(L, new THREE.CylinderGeometry(0.024, 0.024, 0.01, 10), GLASS, s * 0.037, 1.725, 0.106, Math.PI / 2, 0, 0);
+  }
+  paint(L, new THREE.TorusGeometry(0.098, 0.009, 4, 16), STRAP, 0, 1.73, 0, Math.PI / 2, 0, 0, 1, 1.05, 1);
+  // Helmet: a dome, a rim, chin straps.
+  paint(L, new THREE.SphereGeometry(0.125, 14, 8, 0, Math.PI * 2, 0, Math.PI / 2), kit.helm, 0, 1.74, -0.005, 0, 0, 0, 1, 0.85, 1.08);
+  paint(L, new THREE.CylinderGeometry(0.135, 0.14, 0.025, 14), kit.helm, 0, 1.745, -0.005, 0, 0, 0, 1, 1, 1.1);
+  for (const s of [-1, 1]) paint(L, new THREE.BoxGeometry(0.008, 0.12, 0.015), STRAP, s * 0.085, 1.67, 0.02);
+  const g = mergeGeometries(L); g.translate(0, -HIP, 0);
+  return g;
+}
+function armGeometry(kit, skin) {
+  const up = [], fore = [];
+  paint(up, new THREE.CylinderGeometry(0.058, 0.05, 0.3, 8), kit.cloth, 0, -0.15, 0);
+  paint(up, new THREE.BoxGeometry(0.02, 0.08, 0.07), kit.patch, 0.055, -0.08, 0);        // shoulder patch
+  paint(fore, new THREE.CylinderGeometry(0.053, 0.053, 0.06, 8), kit.cloth, 0, -0.03, 0);   // rolled sleeve
+  paint(fore, new THREE.CylinderGeometry(0.044, 0.038, 0.22, 8), skin, 0, -0.14, 0);
+  paint(fore, new THREE.SphereGeometry(0.048, 8, 6), GLOVE, 0, -0.29, 0.005, 0, 0, 0, 0.8, 1.2, 0.65);
+  return { upper: mergeGeometries(up), fore: mergeGeometries(fore) };
+}
+function legGeometry(kit) {
+  const th = [], sh = [];
+  paint(th, new THREE.CylinderGeometry(0.08, 0.063, 0.46, 8), kit.cloth, 0, -0.23, 0);
+  paint(th, new THREE.BoxGeometry(0.03, 0.14, 0.12), kit.cloth, 0.075, -0.25, 0.01);   // cargo pocket
+  paint(sh, new THREE.BoxGeometry(0.1, 0.1, 0.05), '#2e2e28', 0, -0.03, 0.05);           // knee pad
+  paint(sh, new THREE.CylinderGeometry(0.06, 0.05, 0.3, 8), kit.cloth, 0, -0.15, 0);
+  paint(sh, new THREE.CylinderGeometry(0.065, 0.06, 0.14, 8), BOOT, 0, -0.34, 0);
+  paint(sh, new THREE.BoxGeometry(0.11, 0.08, 0.26), BOOT, 0, -0.43, 0.04);
+  paint(sh, new THREE.BoxGeometry(0.115, 0.025, 0.27), SOLE, 0, -0.475, 0.04);
+  return { thigh: mergeGeometries(th), shin: mergeGeometries(sh) };
+}
+// A rifle along +z, held at z = 0 (the grip).
+function rifleGeometry() {
+  const L = [], wood = '#4a3a2c';
+  paint(L, new THREE.BoxGeometry(0.05, 0.11, 0.24), wood, 0, -0.01, -0.2);                 // stock
+  paint(L, new THREE.BoxGeometry(0.055, 0.08, 0.3), METAL, 0, 0.02, 0.08);                 // receiver
+  paint(L, new THREE.BoxGeometry(0.035, 0.1, 0.04), wood, 0, -0.05, 0.0, 0.3);             // grip
+  paint(L, new THREE.BoxGeometry(0.04, 0.16, 0.06), METAL, 0, -0.07, 0.15, -0.25);         // magazine
+  paint(L, new THREE.BoxGeometry(0.06, 0.06, 0.22), wood, 0, 0.02, 0.33);                  // handguard
+  paint(L, new THREE.CylinderGeometry(0.013, 0.013, 0.32, 6), METAL, 0, 0.03, 0.58, Math.PI / 2);   // barrel
+  paint(L, new THREE.CylinderGeometry(0.02, 0.02, 0.16, 8), '#1d1d1d', 0, 0.09, 0.1, Math.PI / 2);   // sight
+  return mergeGeometries(L);
+}
+
+// A jeep along +z: open top, roll bar, spare wheel, jerry cans. `gun`: a
+// mounted gun on a post in the back.
+const JEEP_COLS = ['#9a8a62', '#7e7a5c', '#8c7d66'];
+function jeepGeometry(col, gun) {
+  const L = [], dk = new THREE.Color(col).multiplyScalar(0.7), tyre = '#1c1a18';
+  paint(L, new THREE.BoxGeometry(1.7, 0.45, 4.1), col, 0, 0.8, 0);                          // body tub
+  paint(L, new THREE.BoxGeometry(1.6, 0.35, 1.3), col, 0, 1.15, 1.35, -0.06);               // bonnet
+  paint(L, new THREE.BoxGeometry(1.5, 0.5, 0.08), dk, 0, 0.95, 2.06);                       // grille
+  for (const s of [-1, 1]) {
+    paint(L, new THREE.CylinderGeometry(0.1, 0.1, 0.06, 10), '#e8e0b8', s * 0.55, 1.05, 2.11, Math.PI / 2);   // headlights
+    paint(L, new THREE.BoxGeometry(0.35, 0.06, 1.0), dk, s * 0.9, 1.1, 1.35);                // front wings
+    paint(L, new THREE.BoxGeometry(0.35, 0.06, 0.9), dk, s * 0.9, 1.1, -1.35);               // rear wings
+    paint(L, new THREE.BoxGeometry(0.05, 0.12, 0.5), dk, s * 0.87, 0.6, 0);                  // step
+  }
+  paint(L, new THREE.BoxGeometry(1.9, 0.14, 0.14), '#2a2826', 0, 0.62, 2.12);               // bumpers
+  paint(L, new THREE.BoxGeometry(1.8, 0.14, 0.14), '#2a2826', 0, 0.62, -2.08);
+  // Windscreen frame and glass.
+  paint(L, new THREE.BoxGeometry(1.6, 0.06, 0.06), dk, 0, 1.35, 0.68);
+  paint(L, new THREE.BoxGeometry(1.6, 0.06, 0.06), dk, 0, 1.85, 0.62);
+  for (const s of [-1, 1]) paint(L, new THREE.BoxGeometry(0.06, 0.55, 0.06), dk, s * 0.78, 1.6, 0.65, -0.1);
+  paint(L, new THREE.BoxGeometry(1.5, 0.45, 0.02), GLASS, 0, 1.6, 0.65, -0.1);
+  // Seats, steering wheel, dash.
+  for (const s of [-1, 1]) { paint(L, new THREE.BoxGeometry(0.5, 0.12, 0.5), '#2e2a24', s * 0.4, 1.05, 0.0); paint(L, new THREE.BoxGeometry(0.5, 0.5, 0.1), '#2e2a24', s * 0.4, 1.3, -0.25, -0.15); }
+  paint(L, new THREE.BoxGeometry(1.5, 0.15, 0.2), dk, 0, 1.25, 0.55);
+  paint(L, new THREE.TorusGeometry(0.17, 0.02, 5, 12), '#1a1a1a', -0.4, 1.4, 0.38, -0.9, 0, 0);
+  // Roll bar.
+  for (const s of [-1, 1]) paint(L, new THREE.CylinderGeometry(0.04, 0.04, 0.9, 6), METAL, s * 0.78, 1.45, -0.55);
+  paint(L, new THREE.CylinderGeometry(0.04, 0.04, 1.6, 6), METAL, 0, 1.9, -0.55, 0, 0, Math.PI / 2);
+  // Spare wheel, jerry cans, aerial.
+  paint(L, new THREE.CylinderGeometry(0.42, 0.42, 0.24, 14), tyre, 0, 1.05, -2.2, Math.PI / 2);
+  paint(L, new THREE.CylinderGeometry(0.15, 0.15, 0.26, 8), '#55554a', 0, 1.05, -2.25, Math.PI / 2);
+  for (const s of [-1, 1]) paint(L, new THREE.BoxGeometry(0.16, 0.4, 0.3), '#3f4a32', s * 0.72, 1.2, -1.7);
+  paint(L, new THREE.CylinderGeometry(0.008, 0.01, 1.6, 4), METAL, 0.8, 1.8, -1.95);
+  if (gun) {
+    paint(L, new THREE.CylinderGeometry(0.06, 0.08, 0.9, 8), METAL, 0, 1.45, -1.05);        // post
+    paint(L, new THREE.BoxGeometry(0.3, 0.25, 0.35), '#3f4a32', 0.3, 1.15, -1.3);           // ammo box
+  }
+  return mergeGeometries(L);
+}
+function wheelGeometry() {
+  const L = [];
+  paint(L, new THREE.CylinderGeometry(0.45, 0.45, 0.3, 16), '#1c1a18', 0, 0, 0, 0, 0, Math.PI / 2);
+  paint(L, new THREE.CylinderGeometry(0.22, 0.22, 0.32, 10), '#5a5648', 0, 0, 0, 0, 0, Math.PI / 2);
+  for (let k = 0; k < 6; k++) { const a = k / 6 * Math.PI * 2; paint(L, new THREE.BoxGeometry(0.34, 0.06, 0.06), '#141210', 0, Math.sin(a) * 0.42, Math.cos(a) * 0.42, a); }   // tread blocks
+  return mergeGeometries(L);
+}
+function mountedGunGeometry() {
+  const L = [];
+  paint(L, new THREE.BoxGeometry(0.16, 0.2, 0.6), METAL, 0, 0, 0.1);
+  paint(L, new THREE.CylinderGeometry(0.035, 0.035, 0.9, 8), METAL, 0, 0.02, 0.85, Math.PI / 2);
+  paint(L, new THREE.CylinderGeometry(0.06, 0.06, 0.25, 8), '#1a1a1a', 0, 0.02, 0.5, Math.PI / 2);   // barrel jacket
+  paint(L, new THREE.BoxGeometry(0.4, 0.3, 0.03), '#4a5038', 0, 0.15, 0.25);                        // shield
+  paint(L, new THREE.BoxGeometry(0.1, 0.08, 0.18), '#3f4a32', 0.13, -0.05, 0.05);                   // belt box
+  return mergeGeometries(L);
+}
+
+let PARTS = null;
+function parts() {
+  if (PARTS) return PARTS;
+  PARTS = { body: {}, arm: {}, leg: {}, rifle: rifleGeometry(), jeep: {}, wheel: wheelGeometry(), mgun: mountedGunGeometry() };
+  return PARTS;
+}
+const key = (...a) => a.join('|');
+function bodyFor(ki, si, radio) { const P = parts(), k = key(ki, si, radio); return P.body[k] || (P.body[k] = bodyGeometry(KITS[ki], SKINS[si], radio)); }
+function armFor(ki, si) { const P = parts(), k = key(ki, si); return P.arm[k] || (P.arm[k] = armGeometry(KITS[ki], SKINS[si])); }
+function legFor(ki) { const P = parts(); return P.leg[ki] || (P.leg[ki] = legGeometry(KITS[ki])); }
+function jeepFor(ci, gun) { const P = parts(), k = key(ci, gun); return P.jeep[k] || (P.jeep[k] = jeepGeometry(JEEP_COLS[ci], gun)); }
+
+// A person's figure: legs and arms that bend, a rifle if armed.
+function makeFigure(kit, armed, radio) {
+  const si = Math.floor(Math.random() * SKINS.length), root = new THREE.Group();
+  const upper = new THREE.Group(); upper.position.y = HIP; root.add(upper);
+  upper.add(new THREE.Mesh(bodyFor(kit, si, radio), folkMat));
+  const legs = [-1, 1].map((s) => {
+    const hip = new THREE.Group(); hip.position.set(s * 0.095, HIP, 0); root.add(hip);
+    hip.add(new THREE.Mesh(legFor(kit).thigh, folkMat));
+    const knee = new THREE.Group(); knee.position.y = -0.46; hip.add(knee);
+    knee.add(new THREE.Mesh(legFor(kit).shin, folkMat));
+    return { hip, knee };
+  });
+  const arms = [-1, 1].map((s) => {
+    const sh = new THREE.Group(); sh.position.set(s * SHOULDER[0], SHOULDER[1] - HIP, 0); upper.add(sh);
+    sh.add(new THREE.Mesh(armFor(kit, si).upper, folkMat));
+    const el = new THREE.Group(); el.position.y = -0.3; sh.add(el);
+    el.add(new THREE.Mesh(armFor(kit, si).fore, folkMat));
+    return { sh, el };
+  });
+  let rifle = null;
+  if (armed) { rifle = new THREE.Group(); rifle.add(new THREE.Mesh(parts().rifle, folkMat)); upper.add(rifle); }
+  root.scale.setScalar(rnd(0.94, 1.06));
+  return { root, upper, legs, arms, rifle, ph: Math.random() * 6 };
+}
+// Pose a figure: `mode` walk | run | stand | aim | sit | gunner.
+function poseFigure(m, mode, speed, dt, aimPitch = 0) {
+  const walking = speed > 0.2 && mode !== 'sit' && mode !== 'gunner', run = mode === 'run';
+  if (walking) m.ph += dt * (run ? 11 : 6.5) * clamp(speed / (run ? RUN : WALK), 0.6, 1.4);
+  const amp = walking ? (run ? 0.8 : 0.45) : 0, sw = Math.sin(m.ph) * amp;
+  const [aL, aR] = m.arms;
+  if (mode === 'sit') {
+    for (const l of m.legs) { l.hip.rotation.x = -1.45; l.knee.rotation.x = 1.35; l.hip.position.y = HIP; }
+    m.upper.position.y = HIP; m.upper.rotation.x = -0.05;
+    aL.sh.rotation.set(-0.9, 0, -0.1); aL.el.rotation.x = -0.6; aR.sh.rotation.set(-0.9, 0, 0.1); aR.el.rotation.x = -0.6;
+    return;
+  }
+  for (let i = 0; i < 2; i++) {
+    const s = i ? -sw : sw, l = m.legs[i];
+    const lift = walking ? Math.max(0, Math.sin(m.ph + (i ? Math.PI : 0) + 1.2)) * (run ? 1.1 : 0.55) : 0;
+    l.hip.position.y = HIP; l.hip.rotation.x = s - lift * 0.25; l.knee.rotation.x = lift + (walking ? 0.08 : 0);
+  }
+  m.upper.position.y = HIP + (walking ? Math.abs(Math.cos(m.ph)) * (run ? 0.05 : 0.025) : 0);
+  m.upper.rotation.x = run ? 0.22 : walking ? 0.05 : 0;
+  if (mode === 'aim' || mode === 'gunner') {
+    // Rifle (or the gun's grips) up at the shoulder, both hands on it.
+    m.upper.rotation.x = 0.06;
+    aR.sh.rotation.set(-1.25 + aimPitch, 0.25, 0.05); aR.el.rotation.x = -0.75;
+    aL.sh.rotation.set(-1.45 + aimPitch, -0.35, -0.1); aL.el.rotation.x = -0.25;
+    if (m.rifle) { m.rifle.position.set(0.13, 0.5, 0.2); m.rifle.rotation.set(-aimPitch, 0, 0); }
+    return;
+  }
+  aL.sh.rotation.set(-sw * 0.9, 0, -0.08); aL.el.rotation.x = run ? -1.1 : walking ? -0.3 : -0.12;
+  if (m.rifle) {
+    // Carried across the chest.
+    aR.sh.rotation.set(-0.55, 0.2, 0.1); aR.el.rotation.x = -1.2;
+    aL.sh.rotation.set(-0.7, -0.3, -0.1); aL.el.rotation.x = -1.1;
+    m.rifle.position.set(0.02, 0.32, 0.2); m.rifle.rotation.set(-0.15, 0, 0.9);
+  } else { aR.sh.rotation.set(sw * 0.9, 0, 0.08); aR.el.rotation.x = run ? -1.1 : walking ? -0.3 : -0.12; }
+}
+
+// ---------------------------------------------------------------- units
+class Walker {
+  constructor(pat, kit, armed, radio) {
+    this.pat = pat; this.armed = armed;
+    this.fig = makeFigure(kit, armed, radio);
+    this.x = 0; this.z = 0; this.y = 0; this.yaw = 0; this.speed = 0;
+    this.slot = { x: 0, z: 0 }; this.mode = 'walk';
+    this.shotT = rnd(0.5, 1.5); this.burst = 0; this.flash = 0;
+    pat.mgr.group.add(this.fig.root);
+  }
+  get crew() { return 1; }
+  dispose() { this.pat.mgr.group.remove(this.fig.root); this.gone = true; }
+  moveTo(tx, tz, v, dt) {
+    const dx = tx - this.x, dz = tz - this.z, d = Math.hypot(dx, dz);
+    if (d < 0.3) { this.speed = 0; return; }
+    const want = Math.atan2(dx, dz);
+    this.yaw += clamp(angleTo(this.yaw, want), -4 * dt, 4 * dt);
+    this.speed = Math.min(v, d / Math.max(dt, 1e-3));
+    const nx = this.x + Math.sin(this.yaw) * this.speed * dt, nz = this.z + Math.cos(this.yaw) * this.speed * dt;
+    if (!rock(nx, nz) || rock(this.x, this.z)) { this.x = nx; this.z = nz; }
+  }
+  update(dt, threat) {
+    const P = this.pat;
+    let mode = 'walk';
+    if (threat && P.alert) {
+      const d = Math.hypot(threat.x - this.x, threat.z - this.z), panic = threat.R * 3 + 14;
+      // A dune in the way? Then move up for a clear shot (checked twice a second).
+      this.losT = (this.losT || 0) - dt;
+      if (this.armed && threat.seen && this.losT <= 0) { this.losT = 0.5; this.los = this.pat.mgr.canSee(this.x, this.y + 1.48, this.z); }
+      if (this.armed && d > panic && threat.seen && (d > RIFLE_RANGE || !this.los) && d < SIGHT + threat.R * 4) {
+        mode = 'run';
+        this.moveTo(threat.x, threat.z, RUN * 0.6, dt);
+      } else if (this.armed && d > panic && d < RIFLE_RANGE && threat.seen) {
+        mode = 'aim'; this.speed = 0;
+        const want = Math.atan2(threat.x - this.x, threat.z - this.z);
+        this.yaw += clamp(angleTo(this.yaw, want), -5 * dt, 5 * dt);
+        this.shoot(dt, threat, d);
+      } else if (d < (this.armed ? panic : 160)) {
+        // Too close: run, straight away from it.
+        mode = 'run';
+        const a = Math.atan2(this.x - threat.x, this.z - threat.z);
+        this.moveTo(this.x + Math.sin(a) * 20, this.z + Math.cos(a) * 20, RUN, dt);
+      } else { mode = 'stand'; this.speed = 0; this.yaw += clamp(angleTo(this.yaw, Math.atan2(threat.x - this.x, threat.z - this.z)), -3 * dt, 3 * dt); }
+    } else {
+      const far = Math.hypot(this.slot.x - this.x, this.slot.z - this.z);
+      this.moveTo(this.slot.x, this.slot.z, far > 12 ? RUN * 0.7 : WALK * (far > 3 ? 1.3 : 1), dt);
+      mode = this.speed > WALK * 1.5 ? 'run' : 'walk';
+    }
+    this.y = groundAt(this.x, this.z);
+    const r = this.fig.root; r.position.set(this.x, this.y, this.z); r.rotation.y = this.yaw;
+    this.aimPitch = this.aimPitch || 0;
+    poseFigure(this.fig, mode, this.speed, dt, this.aimPitch);
+    this.mode = mode;
+  }
+  shoot(dt, t, d) {
+    this.shotT -= dt;
+    if (this.shotT > 0) return;
+    if (this.burst <= 0) this.burst = Math.floor(rnd(2, 5));
+    this.burst--;
+    this.shotT = this.burst > 0 ? rnd(0.18, 0.3) : rnd(0.9, 1.8);
+    const mx = this.x + Math.sin(this.yaw) * 0.85, mz = this.z + Math.cos(this.yaw) * 0.85, my = this.y + 1.48;
+    const aim = this.pat.mgr.aimAt(t, mx, my, mz);
+    this.aimPitch = clamp(Math.atan2(aim.y - my, Math.hypot(aim.x - mx, aim.z - mz)), -0.6, 0.6);
+    this.pat.mgr.fire(mx, my, mz, aim, 0.02, RIFLE_DMG, d);
+  }
+}
+
+class Jeep {
+  constructor(pat, kit, gun) {
+    this.pat = pat; this.gun = gun;
+    const root = new THREE.Group(), ci = Math.floor(Math.random() * JEEP_COLS.length);
+    root.add(new THREE.Mesh(jeepFor(ci, gun), folkMat));
+    this.wheels = [];
+    for (const [x, z] of [[-0.9, 1.35], [0.9, 1.35], [-0.9, -1.35], [0.9, -1.35]]) {
+      const w = new THREE.Mesh(parts().wheel, folkMat); w.position.set(x, 0.45, z); root.add(w); this.wheels.push(w);
+    }
+    // The driver, and a gunner standing at the gun.
+    const driver = makeFigure(kit, false, false); driver.root.position.set(-0.4, 1.1 - HIP, 0.05); root.add(driver.root);
+    poseFigure(driver, 'sit', 0, 0);
+    this.figs = [driver];
+    if (gun) {
+      this.turret = new THREE.Group(); this.turret.position.set(0, 1.95, -1.05); root.add(this.turret);
+      this.turret.add(new THREE.Mesh(parts().mgun, folkMat));
+      const gunner = makeFigure(kit, false, false); gunner.root.position.set(0, -1.0, -0.65); this.turret.add(gunner.root);
+      this.gunner = gunner; this.figs.push(gunner);
+      poseFigure(gunner, 'gunner', 0, 0);
+    }
+    this.root = root;
+    this.x = 0; this.z = 0; this.y = 0; this.yaw = 0; this.speed = 0; this.pitch = 0; this.roll = 0;
+    this.slot = { x: 0, z: 0 }; this.shotT = rnd(0.5, 1.2); this.burst = 0; this.tYaw = 0;
+    pat.mgr.group.add(root);
+  }
+  get crew() { return this.gun ? 2 : 1; }
+  get armed() { return this.gun; }
+  dispose() { this.pat.mgr.group.remove(this.root); this.gone = true; }
+  drive(tx, tz, v, dt) {
+    const dx = tx - this.x, dz = tz - this.z, d = Math.hypot(dx, dz);
+    const want = Math.atan2(dx, dz), turn = angleTo(this.yaw, want);
+    const target = d < 1 ? 0 : Math.min(v, d * 0.8) * (Math.abs(turn) > 1.2 ? 0.4 : 1);
+    this.speed += clamp(target - this.speed, -8 * dt, 4 * dt);
+    this.yaw += clamp(turn, -1, 1) * Math.min(1, this.speed / 3) * 1.2 * dt;
+    // Rock ahead: steer round it.
+    const ax = this.x + Math.sin(this.yaw) * 6, az = this.z + Math.cos(this.yaw) * 6;
+    if (rock(ax, az)) { this.yaw += 1.5 * dt * (turn >= 0 ? 1 : -1); this.speed *= Math.exp(-2 * dt); }
+    const nx = this.x + Math.sin(this.yaw) * this.speed * dt, nz = this.z + Math.cos(this.yaw) * this.speed * dt;
+    if (!rock(nx, nz) || rock(this.x, this.z)) { this.x = nx; this.z = nz; } else this.speed = 0;
+  }
+  update(dt, threat) {
+    const P = this.pat;
+    if (threat && P.alert) {
+      const d = Math.hypot(threat.x - this.x, threat.z - this.z), panic = threat.R * 3 + 20;
+      this.losT = (this.losT || 0) - dt;
+      if (this.gun && threat.seen && this.losT <= 0) { this.losT = 0.5; this.los = P.mgr.canSee(this.x, this.y + 2.0, this.z); }
+      if (this.gun && d > panic * 1.5 && threat.seen && (d > GUN_RANGE || !this.los) && d < SIGHT + threat.R * 4) {
+        this.drive(threat.x, threat.z, DRIVE * 2, dt);   // closing in for a clear line of fire
+      } else if (this.gun && d > panic && d < GUN_RANGE && threat.seen) {
+        this.speed = Math.max(0, this.speed - 10 * dt);
+        this.shoot(dt, threat, d);
+      } else if (d < (this.gun ? panic : 260)) {
+        const a = Math.atan2(this.x - threat.x, this.z - threat.z);
+        this.drive(this.x + Math.sin(a) * 60, this.z + Math.cos(a) * 60, FLEE_DRIVE, dt);
+      } else this.speed = Math.max(0, this.speed - 6 * dt);
+    } else this.drive(this.slot.x, this.slot.z, Math.hypot(this.slot.x - this.x, this.slot.z - this.z) > 20 ? DRIVE * 2.5 : DRIVE, dt);
+    // Sit on the ground: pitch and roll from the sand under the wheels.
+    const s = Math.sin(this.yaw), c = Math.cos(this.yaw);
+    const gF = groundAt(this.x + s * 1.35, this.z + c * 1.35), gB = groundAt(this.x - s * 1.35, this.z - c * 1.35);
+    const gL = groundAt(this.x - c * 0.9, this.z + s * 0.9), gR = groundAt(this.x + c * 0.9, this.z - s * 0.9);
+    this.y = (gF + gB + gL + gR) / 4;
+    this.pitch += (Math.atan2(gB - gF, 2.7) - this.pitch) * Math.min(1, dt * 8);
+    this.roll += (Math.atan2(gR - gL, 1.8) - this.roll) * Math.min(1, dt * 8);
+    const r = this.root; r.position.set(this.x, this.y, this.z); r.rotation.set(this.pitch, this.yaw, this.roll, 'YXZ');
+    for (const w of this.wheels) w.rotation.x += this.speed * dt / 0.45;
+    if (this.turret) {
+      const want = threat && P.alert && threat.seen ? angleTo(this.yaw, Math.atan2(threat.x - this.x, threat.z - this.z)) : 0;
+      this.tYaw += clamp(angleTo(this.tYaw, want), -2.5 * dt, 2.5 * dt);
+      this.turret.rotation.y = this.tYaw;
+    }
+    // Dust off the wheels.
+    if (this.speed > 3 && Math.random() < dt * this.speed * 0.6) {
+      const D = P.mgr.world.dust;
+      D.emit(this.x - s * 2, this.y + 0.3, this.z - c * 2, -s * 2, 1.2, -c * 2, 1.6, 1.2, 5, 0.25, cDust, 1);
+    }
+  }
+  shoot(dt, t, d) {
+    this.shotT -= dt;
+    if (this.shotT > 0) return;
+    if (this.burst <= 0) this.burst = Math.floor(rnd(5, 9));
+    this.burst--;
+    this.shotT = this.burst > 0 ? 0.15 : rnd(1.5, 2.5);
+    const a = this.yaw + this.tYaw, mx = this.x + Math.sin(a) * 0.5 - Math.sin(this.yaw) * 1.05, mz = this.z + Math.cos(a) * 0.5 - Math.cos(this.yaw) * 1.05, my = this.y + 2.0;
+    this.pat.mgr.fire(mx, my, mz, this.pat.mgr.aimAt(t, mx, my, mz), 0.018, GUN_DMG, d);
+  }
+}
+
+// ---------------------------------------------------------------- a patrol
+class Patrol {
+  constructor(mgr, x, z, heading) {
+    this.mgr = mgr; this.x = x; this.z = z; this.yaw = heading;
+    this.alert = false; this.lostT = 0; this.told = false;
+    const kit = Math.floor(Math.random() * KITS.length);
+    const nJ = 1 + Math.floor(Math.random() * 4), nW = 2 + Math.floor(Math.random() * 5);
+    this.units = [];
+    // Jeeps in a column down the middle, people walking either side.
+    // About 60% of the walkers have rifles, and half the jeeps a gun: at least one gun in every patrol.
+    const jeepGuns = Array.from({ length: nJ }, () => Math.random() < 0.5), rifles = Array.from({ length: nW }, () => Math.random() < 0.6);
+    if (!jeepGuns.some(Boolean) && !rifles.some(Boolean)) rifles[0] = true;
+    for (let i = 0; i < nJ; i++) { const j = new Jeep(this, kit, jeepGuns[i]); j.off = { x: 0, z: -i * 9 }; this.units.push(j); }
+    for (let i = 0; i < nW; i++) {
+      const w = new Walker(this, kit, rifles[i], i === 0 && Math.random() < 0.5);
+      w.off = { x: (i % 2 ? 1 : -1) * rnd(3.5, 5.5), z: -Math.floor(i / 2) * 5 + rnd(-1, 1) + 2 };
+      this.units.push(w);
+    }
+    for (const u of this.units) { const p = this.slotOf(u); u.x = p.x; u.z = p.z; u.yaw = heading; }
+  }
+  slotOf(u) {
+    const s = Math.sin(this.yaw), c = Math.cos(this.yaw);
+    return { x: this.x + c * u.off.x + s * u.off.z, z: this.z - s * u.off.x + c * u.off.z };
+  }
+  get live() { return this.units.filter((u) => !u.gone); }
+  update(dt, threat) {
+    // Seen: a worm at the surface (or in the air) within sight of any of them.
+    if (threat) {
+      let near = Infinity;
+      for (const u of this.units) near = Math.min(near, Math.hypot(u.x - threat.x, u.z - threat.z));
+      threat.seen = !threat.deep && near < SIGHT + threat.R * 4;
+      if (threat.seen) { this.lostT = 0; if (!this.alert) this.spotted(threat); }
+      else if (this.alert) { this.lostT += dt; if (this.lostT > LOSE_SIGHT) this.calm(); }
+    } else if (this.alert) this.calm();
+    if (!this.alert) {
+      // Walk on, round any rock ahead.
+      const look = 30, ax = this.x + Math.sin(this.yaw) * look, az = this.z + Math.cos(this.yaw) * look;
+      if (rock(ax, az)) {
+        for (const da of [0.5, -0.5, 1, -1, 1.6, -1.6, 2.4, -2.4]) {
+          const a = this.yaw + da;
+          if (!rock(this.x + Math.sin(a) * look, this.z + Math.cos(a) * look)) { this.yaw += clamp(da, -0.8 * dt, 0.8 * dt) * 4; break; }
+        }
+      } else this.yaw += clamp(angleTo(this.yaw, this.heading), -0.05 * dt, 0.05 * dt);
+      // The group's centre moves at walking pace, but waits for stragglers.
+      const lag = Math.max(...this.live.map((u) => { const p = this.slotOf(u); return Math.hypot(p.x - u.x, p.z - u.z); }), 0);
+      const v = WALK * (lag > 8 ? 0.3 : 1);
+      this.x += Math.sin(this.yaw) * v * dt; this.z += Math.cos(this.yaw) * v * dt;
+    }
+    for (const u of this.units) { if (u.gone) continue; const p = this.slotOf(u); u.slot.x = p.x; u.slot.z = p.z; u.update(dt, threat); }
+    this.units = this.units.filter((u) => !u.gone);
+  }
+  spotted(threat) {
+    this.alert = true;
+    const P = this.mgr.player, guns = this.units.filter((u) => u.armed).length;
+    if (threat.player && !this.told) {
+      this.told = true;
+      P.say(`A patrol has spotted you! ${guns} of them ${guns === 1 ? 'has a gun' : 'have guns'}. Dive (Z) to hide, or eat them: a quarter of a level each.`, 6);
+    }
+  }
+  calm() {
+    this.alert = false; this.lostT = 0;
+    // Regroup round where they are now, and carry on.
+    const L = this.live;
+    if (L.length) { this.x = L.reduce((s, u) => s + u.x, 0) / L.length; this.z = L.reduce((s, u) => s + u.z, 0) / L.length; }
+  }
+  centre() { const L = this.live; return L.length ? { x: L.reduce((s, u) => s + u.x, 0) / L.length, z: L.reduce((s, u) => s + u.z, 0) / L.length } : { x: this.x, z: this.z }; }
+  dispose() { for (const u of this.units) u.dispose(); this.units = []; }
+}
+
+// ---------------------------------------------------------------- manager
+export class Patrols {
+  constructor(world) {
+    this.world = world; this.player = world.player;
+    this.group = new THREE.Group(); world.scene.add(this.group);
+    this.list = []; this.spawnT = 25; this.eaten = 0; this.hurtT = 0; this.hurtSum = 0;
+    // Bullets: short bright streaks.
+    this.bullets = []; this.pool = [];
+    this.bGeo = new THREE.BoxGeometry(0.07, 0.07, 2.4);
+    this.bMat = new THREE.MeshBasicMaterial({ color: '#ffe0a0', transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false });
+  }
+
+  // Can a gun at (x, y, z) see the worm's back over the sand in between?
+  canSee(x, y, z) {
+    const w = this.player.worm; if (!w) return false;
+    const sp = w.spine, n = Math.min(sp.length, Math.max(3, Math.floor(sp.length * 0.4)));
+    for (let i = 0; i < n; i += Math.max(1, Math.floor(n / 4))) {
+      const q = sp[i], ty = Math.max(q.y, groundAt(q.x, q.z) + w.R * 0.25);
+      let ok = true;
+      for (let k = 1; k < 12 && ok; k++) {
+        const t = k / 12, px = x + (q.x - x) * t, pz = z + (q.z - z) * t;
+        if (Math.hypot(px - q.x, pz - q.z) < w.R * 2) break;   // at the worm itself
+        if (groundAt(px, pz) > y + (ty - y) * t - 0.05) ok = false;
+      }
+      if (ok) return true;
+    }
+    return false;
+  }
+  // Where to aim: a point on the worm's body near its head, led a little for its speed.
+  aimAt(t, mx, my, mz) {
+    const w = this.player.worm, sp = w.spine, i = Math.floor(Math.random() * Math.min(sp.length, Math.max(3, sp.length * 0.4)));
+    const p = sp[i], d = Math.hypot(p.x - mx, p.z - mz), lead = d / BULLET_SPEED;
+    const P = this.player, vx = Math.sin(P.yaw) * P.speed, vz = Math.cos(P.yaw) * P.speed;
+    return { x: p.x + vx * lead, y: Math.max(p.y, groundAt(p.x, p.z) + w.R * 0.25), z: p.z + vz * lead };
+  }
+  fire(mx, my, mz, aim, spread, dmg, d) {
+    const dir = new THREE.Vector3(aim.x - mx, aim.y - my, aim.z - mz).normalize();
+    dir.x += rnd(-spread, spread); dir.y += rnd(-spread, spread) * 0.6; dir.z += rnd(-spread, spread);
+    dir.normalize();
+    const m = this.pool.pop() || new THREE.Mesh(this.bGeo, this.bMat);
+    m.position.set(mx, my, mz); m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), dir);
+    this.group.add(m);
+    this.bullets.push({ m, vel: dir.multiplyScalar(BULLET_SPEED), life: 1.0, dmg });
+    this.world.sparks.emit(mx, my, mz, 0, 0, 0, 0.05, 0.35, 0.15, 1, cFlash, 0);
+    if (this.world.sfx && d < 400 && Math.random() < 0.7) this.world.sfx.play('shot', clamp(1 - d / 400, 0.05, 0.6));
+  }
+  // A bullet struck your worm at ring q.
+  hit(b, q, rr, sizeK) {
+    const P = this.player, n = b.dmg * sizeK, g = Math.max(q.y + rr * 0.5, groundAt(q.x, q.z));
+    P.hp -= n; this.hurtSum += n;
+    for (let s = 0; s < 3; s++) this.world.sparks.emit(q.x, g, q.z, rnd(-8, 8), rnd(4, 10), rnd(-8, 8), 0.25, 0.6, 0.2, 0.9, cFlash, 2);
+    if (P.hp <= 0) { P.hp = 0; this.hurtSum = 0; P.die('The patrol\'s gunfire drove you down. You crawl away to recover.'); }
+  }
+  updateBullets(dt) {
+    const P = this.player, w = P.stage === 'worm' && P.worm && !P.deep ? P.worm : null;
+    const sizeK = w ? clamp(Math.pow(11 / bodyLength(w.L), 1.4), 0.12, 1.2) : 1;   // the bigger you are, the less each bullet hurts (a 15 m worm takes 2/3, a 30 m one a quarter, from 50 m an eighth)
+    for (let i = this.bullets.length - 1; i >= 0; i--) {
+      const b = this.bullets[i], p = b.m.position;
+      const x0 = p.x, y0 = p.y, z0 = p.z;
+      p.addScaledVector(b.vel, dt); b.life -= dt;
+      let dead = b.life <= 0;
+      if (!dead && w) {
+        // Did this frame's path pass through the body? (Every other ring is enough.)
+        const sx = p.x - x0, sy = p.y - y0, sz = p.z - z0, l2 = sx * sx + sy * sy + sz * sz;
+        for (let k = 0; k < w.spine.length; k += 2) {
+          const q = w.spine[k], rr = (w.rad ? w.rad[k] : w.R) + 0.25;
+          const u = l2 > 0 ? clamp(((q.x - x0) * sx + (q.y - y0) * sy + (q.z - z0) * sz) / l2, 0, 1) : 0;
+          const cx = x0 + sx * u - q.x, cy = y0 + sy * u - q.y, cz = z0 + sz * u - q.z;
+          if (cx * cx + cy * cy + cz * cz < rr * rr) { this.hit(b, q, rr, sizeK); dead = true; break; }
+        }
+      }
+      if (!dead && p.y < groundAt(p.x, p.z)) {
+        dead = true;
+        // Into the sand right over the body: it hits the worm's back where it breaks the surface.
+        if (w) {
+          for (let k = 0; k < w.spine.length; k += 2) {
+            const q = w.spine[k], rr = (w.rad ? w.rad[k] : w.R) + 0.4;
+            if (Math.hypot(q.x - p.x, q.z - p.z) < rr && q.y > groundAt(q.x, q.z) - rr * 1.6) { this.hit(b, q, rr, sizeK); break; }
+          }
+        }
+        this.world.dust.emit(p.x, groundAt(p.x, p.z) + 0.2, p.z, 0, 2, 0, 0.8, 0.4, 2.5, 0.4, cDust, 1);
+      }
+      if (dead) { this.group.remove(b.m); this.pool.push(b.m); this.bullets.splice(i, 1); }
+    }
+    // Now and then, say what it cost you.
+    this.hurtT -= dt;
+    if (this.hurtSum > 0 && this.hurtT <= 0) {
+      this.hurtT = 2.5;
+      P.say(`Gunfire from the patrol! (−${Math.round(this.hurtSum)} health)`, 2);
+      if (this.world.sfx) this.world.sfx.play('hit', 0.4);
+      this.hurtSum = 0;
+    }
+  }
+
+  spawn() {
+    const P = this.player, c = P.worm && P.stage === 'worm' ? P.worm.head : P;
+    for (let k = 0; k < 12; k++) {
+      const a = Math.random() * Math.PI * 2, d = rnd(SPAWN_MIN, SPAWN_MAX);
+      const x = c.x + Math.sin(a) * d, z = c.z + Math.cos(a) * d;
+      if (rock(x, z) || surfaceInfo(x, z).depth < 3) continue;
+      // Heading across the land round you (not straight at you).
+      const toward = Math.atan2(c.x - x, c.z - z) + rnd(-0.6, 0.6);
+      const p = new Patrol(this, x, z, toward);
+      p.heading = toward;
+      this.list.push(p);
+      return p;
+    }
+    return null;
+  }
+
+  update(dt, view) {
+    const P = this.player, w = P.stage === 'worm' && P.worm && !P.gulped ? P.worm : null;
+    this.spawnT -= dt;
+    if (this.spawnT <= 0) {
+      this.spawnT = rnd(70, 160);
+      if (this.list.length < MAX_PATROLS) this.spawn();
+    }
+    const threat = w ? { x: w.head.x, z: w.head.z, R: w.R, deep: P.deep && !P.air, player: true } : null;
+    for (const p of this.list) {
+      p.update(dt, threat);
+      const c = p.centre(), far = Math.hypot(c.x - view.x, c.z - view.z);
+      for (const u of p.units) (u.root || u.fig.root).visible = far < 1300;
+      if (!p.units.length || far > GONE) p.dispose();
+    }
+    this.list = this.list.filter((p) => p.units.length);
+    this.updateBullets(dt);
+    if (w) this.eat(w);
+  }
+
+  // Swallowing them: people on foot from 8 m long, jeeps (with the crew) from 20 m.
+  eat(w) {
+    const P = this.player;
+    if (P.deep || P.ridden) return;
+    const len = bodyLength(w.L), R = w.R;
+    if (len < EAT_LEN) return;
+    const fx = Math.sin(P.yaw), fz = Math.cos(P.yaw), mx = w.head.x + fx * R, mz = w.head.z + fz * R;
+    const low = (y, hgt) => { const h = w.head.y - y; return P.air ? h < R * 2.5 + hgt && h > -R * 1.3 : h < R * 2 + hgt; };
+    for (const p of this.list) {
+      for (const u of p.units) {
+        if (u.gone) continue;
+        const isJeep = u instanceof Jeep;
+        if (isJeep && len < JEEP_EAT_LEN) continue;
+        const reach = isJeep ? R * 1.3 + 2.2 : R * 1.3 + 0.4;
+        if (Math.hypot(u.x - mx, u.z - mz) > reach || !low(groundAt(u.x, u.z), isJeep ? 2 : 1.8)) continue;
+        const n = u.crew, xp = Math.max(1, Math.round(xpNeeded(w.L) / 4)) * n;
+        P.xp += xp; this.eaten += n;
+        u.dispose();
+        P.snack = { t: 0, u: 0.04, amt: clamp((isJeep ? 1.2 : 0.3) / (w.D * 2.5), 0.12, 0.4) };
+        const S = this.world.sand;
+        for (let k = 0; k < (isJeep ? 30 : 12); k++) S.emit(u.x + rnd(-0.5, 0.5), u.y + 0.2, u.z + rnd(-0.5, 0.5), rnd(-1.5, 1.5), rnd(0.5, 2.5), rnd(-1.5, 1.5), rnd(0.5, 1.2), 0.08, isJeep ? 0.8 : 0.3, 0.5, cDust, 2, -4);
+        p.alert = true; p.lostT = 0;
+        if (this.world.sfx) { this.world.sfx.play('gulp', 0.8); if (isJeep) this.world.sfx.play('crunch', 0.8); }
+        P.say(isJeep ? `You swallowed a jeep with ${n === 1 ? 'its driver' : `its ${n} crew`}! +${xp} growth.` : `You swallowed one of the patrol! +${xp} growth (a quarter of a level)${this.eaten > 1 ? `, ${this.eaten} eaten so far` : ''}.`, 3);
+      }
+    }
+  }
+
+  // A line for the HUD while a patrol is after you.
+  status() {
+    const p = this.list.find((q) => q.alert && q.units.length);
+    if (!p) return '';
+    const guns = p.units.filter((u) => u.armed).length, w = this.player.worm, c = p.centre();
+    const d = w ? Math.round(Math.hypot(c.x - w.head.x, c.z - w.head.z)) : 0;
+    return `<b style="color:#ff8a70">A patrol is after you</b>, ${d} m off: ${p.units.length} left, ${guns} with guns. Dive (Z) to hide · eat them for a quarter of a level each<br>`;
+  }
+  // For the map: one mark per patrol.
+  mapDots() { return this.list.map((p) => p.centre()); }
+}

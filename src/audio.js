@@ -95,6 +95,8 @@ export class Sound {
         this.tone('sine', 260, 110, 0.22, 0.4 * vol); this.burst('lowpass', 600, 0.15, 0.2 * vol); break;
       case 'boom':    // a harvester blows apart
         this.tone('sine', 60, 22, 1.6, 0.9 * vol); this.burst('lowpass', 260, 2.2, 0.9 * vol); this.burst('bandpass', 1500, 0.4, 0.4 * vol, 0.6, 0.05); break;
+      case 'shot':    // a rifle or a mounted gun, some way off
+        this.burst('bandpass', rnd(1400, 2200), 0.07, 0.5 * vol, 1.2); this.tone('sine', 140, 60, 0.12, 0.3 * vol); break;
       case 'click':   // menu
         this.tone('triangle', 520, 380, 0.08, 0.15 * vol); break;
     }
