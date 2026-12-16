@@ -187,9 +187,11 @@ class Rival {
     L.hits.push({ u: i / (sp.length - 1), ang: side * rnd(0.2, 1.3), n });
   }
 
+  // Attacked by you or your mate: 5 minutes from the last blow before it will court you.
   attackedByYou() {
-    this.courtCD = Math.max(this.courtCD || 0, ATTACKED_CD);
-    this.courtWhy = `you attacked ${this.sex === 'F' ? 'her' : 'him'}`;
+    const was = this.courtWhy === 'attacked' && this.courtCD > 0;
+    this.courtCD = was ? ATTACKED_CD : Math.max(this.courtCD || 0, ATTACKED_CD);
+    if (!was) { this.courtWhy = 'attacked'; this.courtTold = false; }
   }
 
   // Her eggs have hatched (or are gone): your mate (a female) stays by the

@@ -204,12 +204,19 @@ export class Mating {
         P.say(`${He} ignores you: worms only court partners about their own size, and you're ${r.L > pl ? 'much smaller' : 'much bigger'} (${bodyLength(pl)} m; ${he}'s ${bodyLength(r.L)} m).`, 6);
         return;
       }
-      if (r.courtCD > 0) { P.say(`${He} isn't interested right now${r.courtWhy ? ` (${r.courtWhy})` : ''}. Try again in about ${r.courtCD > 90 ? Math.ceil(r.courtCD / 60) + ' minutes' : Math.ceil(r.courtCD) + ' s'}.`, 5); return; }
+      if (r.courtCD > 0) {
+        const him = r.sex === 'F' ? 'her' : 'him', left = Math.ceil(r.courtCD);
+        if (r.courtWhy === 'attacked' && !r.courtTold) { r.courtTold = true; P.say(`${He} was attacked by you or your mate recently: wait 5 minutes before trying to court ${him}.`, 6); }
+        else if (r.courtWhy === 'attacked') P.say(`${He} isn't interested in mating right now. Try again later (${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')} left).`, 5);
+        else if (r.courtWhy === 'secret') P.say(`${He} isn't interested in mating right now. Try again later.`, 4);
+        else P.say(`${He} isn't interested right now${r.courtWhy ? ` (${r.courtWhy})` : ''}. Try again in about ${r.courtCD > 90 ? Math.ceil(r.courtCD / 60) + ' minutes' : Math.ceil(r.courtCD) + ' s'}.`, 5);
+        return;
+      }
       // Fighting you for your patch: it decides there and then, and seldom gives in.
       if (this.territorial(r)) {
         if (Math.random() < this.chance(r)) { r.contestWon = false; r.scorned = false; P.say(`${He} stops fighting and dances back!`, 4); this.startPair(r, false); return; }
-        r.courtCD = 90; r.courtWhy = `${he}'s fighting you`;
-        P.say(`${He} ignores your dance and keeps fighting! (${Math.round(this.chance(r) * 100)}% chance: you can try again in 90 s.)`, 5);
+        r.courtCD = 30; r.courtWhy = 'secret';   // (a short wait the player isn't told about)
+        P.say(`${He} didn't take any interest in you. Try again later, swim away, or stand your ground and fight.`, 6);
         return;
       }
       // A female looks you over first: she swims a full circle round you.
@@ -555,7 +562,7 @@ export class Mating {
       const f = m.defFoe;
       if (f && !f.removed && this.accepted(f)) {
         m.defFoe = null; m.setState(home); m.hp = Math.max(m.hp, 60);
-        P.say(`You're dancing with him: your mate backs off and lets him court you.`, 4);
+        P.say(`You're dancing with him: your mate backs off, and he won't attack your suitor while you dance with him.`, 5);
         return;
       }
       if (!f || f.removed || ['eaten', 'beaten'].includes(f.state) || (f.flee && f !== mgr.engaged) || fromHome(f) > rad * 2.5) {
@@ -578,7 +585,7 @@ export class Mating {
     if (m.state === 'feast') m.feastFrom = home;
     m.defFoe = foe; m.backTo = home; m.guardR = rad + Math.hypot(cx - pw.head.x, cz - pw.head.z); m.setState('defend'); m.hp = Math.max(m.hp, 80); foe.defHits = 0;
     if (this.world.sfx) this.world.sfx.play('roar', Math.max(0.2, Math.min(0.8, 1 - this.dist(m) / 1500)));
-    P.say(`Your mate charges at ${foe === mgr.engaged ? 'the rival fighting you' : courting(foe) ? `the ${foe.sex === 'M' ? 'male' : 'female'} courting you` : `a ${bodyLength(foe.L)} m worm that came too close`}!${courting(foe) ? ' (Dance with him (K) if you want him: your mate will back off.)' : ''}`, 6);
+    P.say(`Your mate charges at ${foe === mgr.engaged ? 'the rival fighting you' : courting(foe) ? `the ${foe.sex === 'M' ? 'male' : 'female'} courting you` : `a ${bodyLength(foe.L)} m worm that came too close`}!${courting(foe) ? ' (Dance with him (K) if you want him: your mate backs off and won\'t attack him while you dance.)' : ''}`, 6);
   }
   // Your mate grows as you do: filtering plankton as it swims (a bit faster than
   // you'd get from the same sand, as it never stops to fight or explore).
@@ -606,13 +613,14 @@ export class Mating {
     const P = this.player, mgr = this.rivals, S = this.world.sfx;
     if (S) S.play('ram', Math.max(0, Math.min(0.8, 1 - this.dist(o) / 1500)));
     o.defHits = (o.defHits || 0) + 1;
+    o.attackedByYou();   // (your mate's blows count as yours: no courting you for 5 minutes)
     if (o === mgr.engaged) return;   // fighting you: every blow counts toward your win
     if (o.hp < 70 || o.defHits >= 2) {
       // Driven off.
       if (this.suitorR === o) this.suitorR = null;
       if (this.second === o) this.second = null;
       if (this.duel && (this.duel.a === o || this.duel.b === o)) this.duel = null;
-      o.duelFoe = null; o.setState('roam'); o.flee = true; o.fleeFast = true; o.fleeFar = (m.guardR || 300) * 1.6; o.cooldown = 120; o.courtCD = 600; o.courtWhy = 'your mate drove him off'; o.hp = Math.max(o.hp, 20);
+      o.duelFoe = null; o.setState('roam'); o.flee = true; o.fleeFast = true; o.fleeFar = (m.guardR || 300) * 1.6; o.cooldown = 120; o.hp = Math.max(o.hp, 20);
       P.say(`Your mate drives the ${bodyLength(o.L)} m worm away!`, 4);
     }
   }
