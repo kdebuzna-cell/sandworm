@@ -338,9 +338,26 @@ class Rival {
     const g = groundAt(nx, nz);
     const ty = deep ? g - R - 0.5 - w.D : g - R * 0.3;
     const vy = clamp((ty - w.head.y) * 2, -Math.max(this.speed, 1), Math.max(this.speed, 1));
-    w.head.set(nx, w.head.y + vy * dt, nz);
+    const ny = w.head.y + vy * dt;
+    if (!Number.isFinite(nx) || !Number.isFinite(ny) || !Number.isFinite(nz) || !Number.isFinite(this.yaw)) { this.recover(); return; }
+    w.head.set(nx, ny, nz);
     w.advance();
     this.isDeep = deep;
+    this.good = { x: nx, z: nz, yaw: this.yaw };
+  }
+
+  // Safety net: something sent it somewhere impossible (a bad number), which
+  // would leave it invisible and unreachable. It comes back where it last was.
+  recover() {
+    console.warn('sandworm: a wild worm got a bad position; putting it back', { state: this.state, phase: this.phase, speed: this.speed, yaw: this.yaw, kickX: this.kickX, kickZ: this.kickZ, hp: this.hp, deep: this.deep });
+    const P = this.mgr.player, g = this.good;
+    const s = g ? { x: g.x, z: g.z } : P.safeSpotNear(P.x, P.z, 60, 200, this.R * 2 + 2);
+    const yaw = g && Number.isFinite(g.yaw) ? g.yaw : 0;
+    this.worm.dispose();
+    this.worm = new SmallWorm(this.world.scene, this.L, s.x, groundAt(s.x, s.z) - this.L / 18 * 0.3, s.z, yaw, null, this.tint);
+    this.R = this.worm.R; this.yaw = yaw; this.speed = 0; this.kickX = 0; this.kickZ = 0; this.rear = 0; this.open = 0;
+    if (!Number.isFinite(this.hp)) this.hp = this.maxHp;
+    this.reskin();
   }
 
   // Head for the richest sand nearby, then meander through it, feeding.
@@ -427,6 +444,7 @@ class Rival {
 
   update(dt) {
     if (this.state === 'eaten') return;   // being swallowed: the manager moves it
+    if (!Number.isFinite(this.worm.head.x) || !Number.isFinite(this.worm.head.z) || !Number.isFinite(this.worm.head.y)) this.recover();
     const mgr = this.mgr, P = mgr.player, pw = P.worm;
     const w = this.worm, L = this.L, R = this.R, max = normalMax(L);
     this.t += dt; this.hitCD -= dt; this.cooldown -= dt;
