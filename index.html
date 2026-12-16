@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sandworm</title>
+<meta name="claude:search" content="A 3D desert survival game where you grow from a tiny larva into a giant sandworm. Swim through the dunes, eat plankton, hunt smaller worms, fight rivals and wreck harvesters and their aircraft. Keyboard controls with a minimap and a sense map. An open-world creature growth game in the style of evolution and survival games.">
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #e0a27c; font-family: system-ui, -apple-system, sans-serif; }
+  canvas { display: block; touch-action: none; }
+  .panel { position: fixed; color: #fff7ec; background: rgba(48, 26, 12, 0.58); padding: 10px 13px; border-radius: 9px;
+           backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px); pointer-events: none; }
+  #hud { left: 12px; top: 12px; font-size: 13px; line-height: 1.55; min-width: 210px; }
+  #hud b { color: #ffd59e; }
+  #hud .dim { opacity: 0.6; font-size: 11px; }
+  #help { right: 12px; bottom: 12px; font-size: 12px; line-height: 1.65; }
+  #help kbd { background: rgba(255,255,255,0.16); border-radius: 4px; padding: 0 5px; font-family: inherit; }
+  #legend { left: 12px; bottom: 12px; font-size: 11px; width: 260px; }
+  #legend .bar { height: 12px; border-radius: 3px; margin: 6px 0 3px;
+    background: linear-gradient(90deg, #5c5754 0 8%, #db2117 8%, #f58c1f 18%, #f5e040 32%, #52bd5c 52%, #2994b3 76%, #213894 100%); }
+  #legend .ticks { display: flex; justify-content: space-between; opacity: 0.85; }
+  .hidden { display: none; }
+  #reticle { position: fixed; left: 50%; top: 50%; width: 14px; height: 14px; margin: -7px 0 0 -7px; pointer-events: none;
+             border: 1.5px solid rgba(255, 247, 236, 0.75); border-radius: 50%; }
+  #loading { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; background: #e0a27c;
+             color: #5a3216; font-size: 15px; letter-spacing: 0.35em; transition: opacity 0.8s; }
+  #loading.gone { opacity: 0; pointer-events: none; }
+  /* Home screen */
+  #home { position: fixed; inset: 0; z-index: 60; display: flex; align-items: center; justify-content: center;
+          background: radial-gradient(ellipse at center, rgba(60, 32, 14, 0.35), rgba(30, 14, 6, 0.8)); transition: opacity 0.6s; }
+  #home.gone { opacity: 0; pointer-events: none; }
+  body.at-home #hud, body.at-home #help, body.at-home #scale, body.at-home #minimap, body.at-home #sense, body.at-home #legend { visibility: hidden; }
+  body.at-home #loading { color: transparent; }
+  #home .box { text-align: center; color: #fff4e6; font-family: system-ui, -apple-system, sans-serif; }
+  #home h1 { font-size: 64px; letter-spacing: 0.25em; margin: 0 0 6px; font-weight: 800; color: #f6d3a4; text-shadow: 0 4px 24px rgba(0,0,0,0.5); }
+  #home .sub { margin: 0 0 34px; opacity: 0.8; font-size: 16px; }
+  #home button { font: inherit; cursor: pointer; border: none; }
+  #home .big { display: block; width: 280px; margin: 10px auto; padding: 14px 18px; font-size: 20px; font-weight: 700; border-radius: 12px;
+               background: #e0a27c; color: #3a1f0e; box-shadow: 0 4px 16px rgba(0,0,0,0.3); }
+  #home .big:hover { background: #f0b68f; }
+  #home .big small { display: block; font-size: 13px; font-weight: 500; opacity: 0.75; }
+  #home .sex { width: 130px; height: 130px; margin: 8px 10px; border-radius: 18px; font-size: 56px; font-weight: 800; line-height: 1; }
+  #home .sex small { display: block; font-size: 15px; font-weight: 600; margin-top: 6px; }
+  #home .male { background: #2f6fd8; color: #e6f0ff; } #home .male:hover { background: #3f82ee; }
+  #home .female { background: #e0569b; color: #fff0f7; } #home .female:hover { background: #ef6aae; }
+  #home .link { display: block; margin: 18px auto 0; background: none; color: #f6d3a4; text-decoration: underline; font-size: 15px; }
+  #home .note { margin-top: 22px; font-size: 13px; opacity: 0.7; max-width: 420px; }
+  #home .hidden { display: none; }
+  #home .mp { background: #c9b27a; } #home .mp:hover { background: #dcc48d; }
+  #home input { font: inherit; font-size: 17px; padding: 6px 10px; border-radius: 8px; border: 2px solid #e0a27c; background: #2a170b; color: #fff4e6; width: 170px; }
+  #home .small { padding: 7px 16px; font-size: 16px; font-weight: 700; border-radius: 8px; background: #e0a27c; color: #3a1f0e; }
+  #home button:disabled { opacity: 0.5; cursor: default; }
+  #home .mp-on { color: #ffe9a8; font-weight: 600; margin: 4px 0 0; }
+
+  #hud .bar { display: inline-block; width: 110px; height: 7px; border-radius: 4px; background: rgba(255,255,255,0.15); vertical-align: middle; overflow: hidden; }
+  #hud .bar span { display: block; height: 100%; border-radius: 4px; }
+  #hud .msg { margin: 6px 0 4px; padding: 6px 8px; border-radius: 6px; background: rgba(255, 220, 170, 0.14); max-width: 300px; }
+  #sense { position: fixed; left: 50%; top: 50%; width: 0; height: 0; margin-left: -9px; margin-top: -9px; pointer-events: none; display: none;
+           border-left: 9px solid transparent; border-right: 9px solid transparent; border-bottom: 18px solid rgba(160, 220, 255, 0.9);
+           transform-origin: 9px 9px; filter: drop-shadow(0 0 3px rgba(0,0,0,0.5)); }
+  body.looking canvas { cursor: grabbing; }
+  #sense.food { border-bottom-color: rgba(150, 235, 110, 0.95); }
+  #veil { position: fixed; inset: 0; background: #1c0f07; color: #f3d9b8; display: flex; align-items: center; justify-content: center; white-space: pre-line; text-align: center; line-height: 1.6;
+          font-size: 22px; letter-spacing: 0.08em; opacity: 0; pointer-events: none; transition: opacity 0.2s; }
+  .play-only { display: none; } body.playing .play-only { display: block; } body.playing .watch-only { display: none; }
+  #minimap { position: fixed; right: 12px; top: 12px; border-radius: 8px; border: 2px solid rgba(48, 26, 12, 0.6);
+             box-shadow: 0 2px 10px rgba(0,0,0,0.25); cursor: crosshair; }
+  #scale { position: fixed; right: 14px; top: 232px; border-radius: 8px; cursor: zoom-in; }
+  body.scale-big #scale { right: auto; cursor: default; z-index: 21; box-shadow: 0 10px 40px rgba(0, 0, 0, 0.5); }
+  #scale-back, #scale-close { display: none; }
+  body.playing.scale-big #scale-back { display: block; position: fixed; inset: 0; background: rgba(20, 10, 4, 0.55); z-index: 20; }
+  body.playing.scale-big #scale-close { display: block; position: fixed; z-index: 22; width: 32px; height: 32px; border-radius: 16px; border: none;
+    background: rgba(255, 247, 236, 0.18); color: #fff7ec; font: 600 17px system-ui, -apple-system, sans-serif; cursor: pointer; }
+  body.playing.scale-big #scale-close:hover { background: rgba(255, 247, 236, 0.35); }
+</style>
+<script type="importmap">
+  { "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+                  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/" } }
+</script>
+</head>
+<body class="at-home">
+  <div id="reticle"></div>
+  <div id="hud" class="panel"></div>
+  <div id="legend" class="panel hidden">
+    <b>Seismic view: sand depth above bedrock</b>
+    <div class="bar"></div>
+    <div class="ticks"><span>rock</span><span>0</span><span>10</span><span>30</span><span>60</span><span>100</span><span>180 m</span></div>
+    Lines every 10 m of depth.
+  </div>
+  <div id="help" class="panel">
+    <div class="play-only">
+    <kbd>W</kbd> — forward &nbsp; <kbd>A D</kbd> — turn left / right &nbsp; <kbd>S</kbd> — turn round toward the camera &nbsp; <kbd>Shift</kbd> — dash<br>
+    <kbd>Space</kbd> — burrow (larva, sandling); worms feed automatically at the surface<br>
+    <kbd>Z</kbd> — dive or rise (worm); <kbd>Space</kbd> while deep — launch out of the sand<br>
+    Sinkhole: dive (<kbd>Z</kbd>), then circle tightly (<kbd>W</kbd> + <kbd>A</kbd> or <kbd>D</kbd>) for about 15 s; <kbd>L</kbd> in your pit — lurk at the bottom<br>
+    Sand folk live in caves in the rock. From 8 m long you can swallow any caught out on the sand; while you're under 4 m they'll spear you. Feel for their thumpers (vibration) to find them<br>
+      From 30 m long, charging a thumper may get you ridden: they hook a plate open so you can't dive, and drive you to another of their settlements (your stamina holds for the first 20 s). Territory fights leave scars<br>
+    Rival worms (orange on the map) may challenge you for rich patches: ram their side with a <kbd>Shift</kbd> surge, dodge their lunge with <kbd>A D</kbd> or <kbd>Z</kbd>, or swim away<br>
+    Two-finger drag (or right-drag) — turn the camera; you face where it looks, <kbd>W</kbd> goes forward<br>
+    Scroll — zoom &nbsp; <kbd>Q E</kbd> — rotate &nbsp; <kbd>R F</kbd> — tilt<br>
+    The blue arrow senses water (sandling); the green one, the best plankton (worm)<br>
+    <kbd>V</kbd> — sense map on the minimap &nbsp; <kbd>X</kbd> — seismic view<br>
+    <kbd>K</kbd> — courtship dance (once you're 40 m long): rear up near a worm of the other gender about your size (within a third of your length); if it answers, you mate. Females then dive (<kbd>Z</kbd>) and press <kbd>G</kbd> to lay eggs. Your young show on the map in blue (M) and pink (F); you can never eat them. After dying, <kbd>J</kbd> carries on as one of them<br>
+    <kbd>O</kbd> — passive on/off (you won't hurt worms that aren't attacking you) &nbsp; <kbd>M</kbd> — sound on/off<br>
+    <kbd>U</kbd> — funnel digging on/off (when off, circling under the sand never digs a pit)<br>
+    Sandstorms drift across the map (brown on the minimap): inside, nothing sees far — you included<br>
+    <kbd>P</kbd> — leave your creature and watch the desert<br>
+    <kbd>H</kbd> — hide this
+    </div>
+    <div class="watch-only">
+    <kbd>P</kbd> — back to your creature<br>
+    <kbd>W A S D</kbd> / drag — pan &nbsp; <kbd>Shift</kbd> fast<br>
+    Scroll / <kbd>+ −</kbd> — zoom<br>
+    <kbd>Q E</kbd> / right-drag — rotate &nbsp; <kbd>R F</kbd> — tilt<br>
+    <kbd>X</kbd> — seismic view (what's under the sand)<br>
+    <kbd>C</kbd> — follow next convoy &nbsp; <kbd>B</kbd> — back to stronghold<br>
+    <kbd>N</kbd> — follow the nearest worm<br>
+    <kbd>T</kbd> — call a worm to breach here<br>
+    Click the map to jump there<br>
+    <kbd>H</kbd> — hide this
+    </div>
+  </div>
+  <div id="sense"></div>
+  <div id="veil"></div>
+  <div id="loading">SURVEYING THE DEEP DESERT…</div>
+  <div id="home">
+    <div class="box">
+      <h1>SANDWORM</h1>
+      <p class="sub">Hatch in the deep desert. Feed, grow, fight, and rule the sand.</p>
+      <div id="home-main">
+        <button id="btn-continue" class="big">Continue<small id="save-desc"></small></button>
+        <button id="btn-new" class="big">New game</button>
+        <button id="btn-mp" class="big mp">Play with friends<small>host a room, or join one with a code</small></button>
+        <p class="mp-on"><span id="mp-chip"></span></p>
+      </div>
+      <div id="home-mp" class="hidden">
+        <p>Your name <input id="mp-name" maxlength="14" placeholder="Worm" autocomplete="off"></p>
+        <button id="mp-host" class="big">Host a room<small>you get a code to give your friends</small></button>
+        <p>or join one: <input id="mp-code" maxlength="5" placeholder="CODE" autocomplete="off" style="width:90px;text-transform:uppercase">
+          <button id="mp-join" class="small">Join</button></p>
+        <p id="mp-status" class="note"></p>
+        <button id="mp-leave" class="link">Leave the room</button>
+        <button id="mp-back" class="link">Back</button>
+      </div>
+      <div id="home-sex" class="hidden">
+        <p>Choose your worm</p>
+        <button id="btn-male" class="sex male">M<small>Male</small></button>
+        <button id="btn-female" class="sex female">F<small>Female</small></button>
+        <button id="btn-back" class="link">Back</button>
+      </div>
+      <p id="save-note" class="note"></p>
+    </div>
+  </div>
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>

@@ -1,0 +1,64 @@
+// Your progress, kept in this browser (on this device only): stage, size,
+// growth, health, scars, where you were, male or female, and the passive
+// switch. Saved every 10 s and when the page is closed or hidden.
+import { bodyLength } from './player.js';
+
+const KEY = 'sandworm-save-v1';
+
+export function readSave() {
+  try { const s = JSON.parse(localStorage.getItem(KEY) || 'null'); return s && s.v === 1 ? s : null; } catch { return null; }
+}
+export function clearSave() { try { localStorage.removeItem(KEY); } catch {} }
+export function canSave() { try { localStorage.setItem(KEY + '-test', '1'); localStorage.removeItem(KEY + '-test'); return true; } catch { return false; } }
+
+export function writeSave(P) {
+  if (!P.placed) return;
+  // Mid-change stages are saved as the one before (you finish the change again).
+  const stage = P.stage === 'cyst' ? 'maker' : P.stage === 'morph' ? 'plankton' : P.stage;
+  const s = {
+    v: 1, t: Date.now(), sex: P.sex || 'M', passive: !!P.passive, noDig: !!P.noDig, stage,
+    x: Math.round(P.x), z: Math.round(P.z), yaw: P.yaw || 0, deaths: P.deaths || 0,
+    growth: P.growth, size0: P.size0, fed: P.fed, water: P.water,
+    level: P.level, xp: P.xp, hp: P.hp, gravid: !!P.gravid, eggFather: P.eggFather || 0,
+    brood: P.world.brood ? P.world.brood.toJSON() : null,
+    scars: (P.scars || []).map((c) => ({ u: c.u, ang: c.ang, size: c.size, type: c.type, seed: c.seed, age: c.age || 0 })),
+  };
+  try { localStorage.setItem(KEY, JSON.stringify(s)); } catch {}
+}
+
+// A line for the home screen.
+export function describe(s) {
+  if (!s) return '';
+  const who = s.sex === 'F' ? 'female' : 'male';
+  if (s.stage === 'worm') return `Level ${s.level} ${who} sandworm`;
+  if (s.stage === 'maker') return `A ${who} sandling`;
+  return `A ${who} worm larva`;
+}
+
+// Put the player back as they were.
+export function applySave(P, s) {
+  P.sex = s.sex === 'F' ? 'F' : 'M';
+  P.passive = !!s.passive;
+  P.noDig = !!s.noDig;
+  P.deaths = s.deaths || 0;
+  P.gravid = !!s.gravid; P.eggFather = s.eggFather || 0;
+  if (P.world.brood) P.world.brood.load(s.brood);
+  if (!P.placed) P.place();
+  if (Number.isFinite(s.x) && Number.isFinite(s.z)) {
+    const p = P.safeSpotNear(s.x, s.z, 0, 300, s.stage === 'worm' ? 6 : 1, s.stage === 'maker');
+    P.x = p.x; P.z = p.z;
+  }
+  P.yaw = s.yaw || 0;
+  if (s.stage === 'worm') {
+    P.debugStage('worm', Math.max(1, s.level || 1));
+    if (Number.isFinite(s.xp)) P.xp = s.xp;
+    if (Number.isFinite(s.hp)) P.hp = Math.min(P.maxHp, Math.max(1, s.hp));
+    P.scars = s.scars || [];
+    P.applyScars();
+  } else {
+    P.debugStage(s.stage === 'maker' ? 'maker' : 'plankton');
+    if (s.stage === 'maker') { if (Number.isFinite(s.fed)) P.fed = s.fed; if (Number.isFinite(s.water)) P.water = s.water; }
+    else { if (Number.isFinite(s.size0)) P.size0 = s.size0; if (Number.isFinite(s.growth)) P.growth = s.growth; }
+  }
+  P.say(`Welcome back! ${P.stage === 'worm' ? `You're ${bodyLength(P.worm.L)} m long.` : ''} Your progress is saved in this browser.`, 5);
+}

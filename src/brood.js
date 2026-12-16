@@ -1,0 +1,329 @@
+// Eggs and your young.
+//
+// A clutch is a clump of a few hundred pale, rice-like eggs laid in the sand.
+// The mother guards it for 2 minutes; then it hatches and the larvae scatter.
+// Most are lost to the desert; a handful (10 if the clutch was guarded the
+// whole time, fewer if not) are followed as your young: they show on the
+// minimap, live their own lives, and grow just as you did, from larva to
+// sandling to worm, feeding as they go (faster on rich sand).
+//
+// To keep the game light, a youngster is just a few numbers (where it is,
+// what stage, how grown) while it's out of sight; it only gets a body when
+// it's close. A grown one in view is a full wild worm (rivals.js), but paler,
+// and it never fights you, and you can never eat it (nor it you).
+// If you die, you can carry on as one of them (J).
+import * as THREE from 'three';
+import { surfaceInfo } from './terrain.js';
+import { food, groundAt, pocketAt } from './ecology.js';
+import { xpNeeded, levelSize, bodyLength, cruiseSpeed, foodK } from './player.js';
+import { larvaGeometry, critterMaterial } from './critters.js';
+import { makerMesh, poseMaker } from './makers.js';
+
+const rnd = (a, b) => a + Math.random() * (b - a);
+const HATCH = 120;         // seconds from laying to hatching
+const MAX_YOUNG = 40;
+const LARVA_T = 240, SANDLING_T = 360;   // about how long each small stage lasts on average sand
+const GRAINS = 520;
+const grainGeo = new THREE.SphereGeometry(1, 7, 5).scale(0.42, 0.42, 1);
+// The eggs lie buried in the sand: they glow through it, as you do when you're deep.
+const grainMat = new THREE.MeshBasicMaterial({ color: '#ffeccc', transparent: true, opacity: 0.5, depthTest: false, depthWrite: false, blending: THREE.AdditiveBlending, fog: false });
+const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e3 = new THREE.Euler(), p3 = new THREE.Vector3(), s3 = new THREE.Vector3();
+
+export class Brood {
+  constructor(world, player) {
+    this.world = world; this.player = player;
+    this.clutches = []; this.young = []; this.nextId = 1;
+    this.larvae = new THREE.InstancedMesh(larvaGeometry(), critterMaterial('#ffb070', 0.25), 64);
+    this.larvae.count = 0; this.larvae.frustumCulled = false;
+    this.makers = makerMesh(64);
+    world.scene.add(this.larvae, this.makers);
+  }
+  get rivals() { return this.world.rivals; }
+
+  // A new clump of eggs at (x, z), laid by a worm of radius R. guard: the
+  // mother (a wild worm) or 'player'.
+  // A female lays: the eggs pour out of a vent near her tail, one after
+  // another, and tumble into a heap in the sand under it (see update).
+  layFrom(w, guard) {
+    const k = Math.round(0.9 * (w.spine.length - 1)), v = w.spine[k];
+    return this.addClutch(v.x, v.z, w.R, guard, 0, null, { worm: w, k, dur: 7, t: 0, from: 0, vy: v.y });
+  }
+
+  addClutch(x, z, R, guard, t = 0, n = null, lay = null) {
+    const c = { x, z, R, guard, t, n: n || Math.round(rnd(260, 480)), guarded: 0, done: false };
+    // The eggs: a heap of pale grains, buried in the sand (their top well under the surface).
+    const mesh = new THREE.InstancedMesh(grainGeo, grainMat, GRAINS);
+    const size = Math.max(0.04, R * 0.15), rad = R * 2.3 + size * 3;   // well wider than the worm, so its head doesn't hide it
+    let g = groundAt(x, z) - rad * 0.7 - R * 1.2 - size * 2 - 0.3;
+    if (lay) g = Math.min(g, lay.vy - R * 0.6 - rad * 0.55);   // just under her, if she's lying deeper
+    const grains = [];
+    for (let i = 0; i < GRAINS; i++) {
+      // Packed in a rounded heap: more of them toward the middle and higher up there.
+      const a = Math.random() * Math.PI * 2, r = Math.pow(Math.random(), 0.7) * rad, top = Math.sqrt(Math.max(0, 1 - (r / rad) ** 2)) * rad * 0.7;
+      const h = top * (0.35 + 0.65 * Math.random());
+      grains.push({ key: r / rad + (h / (rad * 0.7)) * 0.6, p: new THREE.Vector3(x + Math.cos(a) * r, g - rad * 0.15 + h, z + Math.sin(a) * r),
+        q: new THREE.Quaternion().setFromEuler(e3.set(rnd(-1, 1), Math.random() * 6.28, rnd(-1, 1))), s: size * rnd(0.85, 1.15) });
+    }
+    if (lay) grains.sort((a, b) => a.key - b.key);   // the heap grows from the middle out and up
+    grains.forEach((gr, i) => mesh.setMatrixAt(i, m4.compose(gr.p, gr.q, s3.setScalar(gr.s))));
+    if (lay) { c.lay = lay; c.grains = grains; mesh.count = 0; }
+    mesh.frustumCulled = false; mesh.renderOrder = 21;
+    this.world.scene.add(mesh);
+    c.mesh = mesh;
+    if (guard && guard !== 'player') guard.clutch = c;
+    this.clutches.push(c);
+    return c;
+  }
+
+  hatch(c) {
+    const P = this.player;
+    c.done = true;
+    this.world.scene.remove(c.mesh); c.mesh.dispose();
+    const share = c.guarded / HATCH;
+    const mother = c.guard === 'player' ? null : c.guard;
+    let n = c.guard === 'player' ? (share > 0.7 ? 10 : share > 0.3 ? 7 : 4) : (mother && !mother.removed ? 10 : 6);
+    // A scarred father: tougher young, more of them make it.
+    const f = Math.min(6, c.father || 0), n0 = n;
+    n = Math.round(n * (1 + 0.15 * f));
+    n = Math.min(n, MAX_YOUNG - this.young.length);
+    for (let k = 0; k < n; k++) {
+      const a = Math.random() * Math.PI * 2, r = rnd(1, 6 + c.R * 2);
+      const x = c.x + Math.cos(a) * r, z = c.z + Math.sin(a) * r;
+      this.young.push({ id: this.nextId++, x, z, yaw: a, sex: Math.random() < 0.5 ? 'M' : 'F', stage: 'larva', g: 0, level: 1, xp: 0, moveT: 0, rival: null, tough: f });
+    }
+    if (mother && !mother.removed && mother.state === 'guard') mother.goHome(c);
+    const d = Math.hypot(P.x - c.x, P.z - c.z);
+    const where = d > 1000 ? `${(d / 1000).toFixed(1)} km away` : `${Math.round(d)} m away`;
+    P.say(`Your eggs hatched (${where})! Hundreds of tiny larvae wriggle out and scatter. Most won't make it; ${n} of them are marked on your map as your young.` +
+      (f ? ` Their father's ${c.father} scar${c.father > 1 ? 's' : ''} made them tough: ${Math.max(0, n - n0)} more survived, and they'll grow ${f * 8}% faster.` : ' (Their father had no scars. Young from a scarred male are tougher: more survive and they grow faster.)') +
+      (c.guard === 'player' && share <= 0.7 ? ' (Guard your eggs closely next time and more survive.)' : ''), 10);
+  }
+
+  // Eggs coming out: each leaves the vent and drops, turning, onto the heap,
+  // while waves of squeezing run down her body to the vent.
+  laying(c, dt) {
+    const L = c.lay, w = L.worm, FL = 0.7;
+    L.t += dt;
+    const v = w.spine[L.k], n = Math.min(GRAINS, Math.floor((GRAINS * L.t) / L.dur));
+    let from = L.from;
+    for (let i = L.from; i < n; i++) {
+      const gr = c.grains[i], born = (i / GRAINS) * L.dur, p = Math.min(1, (L.t - born) / FL);
+      if (p >= 1 && i === from) from++;
+      const e = 1 - (1 - p) * (1 - p);
+      p3.lerpVectors(v, gr.p, e); p3.y -= Math.sin(Math.PI * p) * c.R * 0.3 * (1 - e);
+      q.copy(gr.q); if (p < 1) q.multiply(new THREE.Quaternion().setFromEuler(e3.set((1 - p) * 4, 0, (1 - p) * 3)));
+      c.mesh.setMatrixAt(i, m4.compose(p3, q, s3.setScalar(gr.s)));
+    }
+    L.from = from;
+    c.mesh.count = n; c.mesh.instanceMatrix.needsUpdate = true;
+    const ph = (L.t * 0.85) % 1;
+    w.bulge = L.t < L.dur ? { u: 0.5 + 0.4 * ph, amt: 0.2 * Math.sin(Math.PI * ph) } : null;
+    if (L.t >= L.dur + FL) { c.lay = null; c.grains = null; w.bulge = null; c.mesh.count = GRAINS; }
+  }
+
+  update(dt) {
+    const P = this.player;
+    // Eggs.
+    for (const c of this.clutches) {
+      if (c.done) continue;
+      c.t += dt;
+      const d = Math.hypot(P.x - c.x, P.z - c.z);
+      if (c.guard === 'player' && P.stage === 'worm' && d < 300) c.guarded += dt;
+      c.mesh.visible = d < 2500;
+      if (c.lay) this.laying(c, dt);
+      if (c.t >= HATCH) this.hatch(c);
+    }
+    this.clutches = this.clutches.filter((c) => !c.done);
+
+    // The young.
+    const mgr = this.rivals, pw = P.stage === 'worm' ? P.worm : null;
+    const far = (mgr.viewR || 1700) * 1.05 + 150;
+    let nl = 0, nm = 0;
+    for (const y of this.young) {
+      if (y.rival && y.rival.removed) y.rival = null;
+      // Feeding: grows faster on rich sand.
+      // A scarred father's young grow faster; and in your funnel, a feast many
+      // times their size, they grow far faster still.
+      const boost = this.funnelBoost(y);
+      y.inFunnel = boost > 1;
+      const f = food(y.x, y.z) * (1 + 0.08 * (y.tough || 0)) * boost;
+      if (y.stage === 'larva') {
+        y.g += dt / LARVA_T * (0.4 + 1.2 * f);
+        if (y.g >= 1) { y.stage = 'sandling'; y.g = 0; }
+      } else if (y.stage === 'sandling') {
+        y.g += dt / SANDLING_T * (0.4 + 1.2 * f);
+        if (y.g >= 1) { y.stage = 'worm'; y.g = 0; y.level = 1; y.xp = 0; }
+      } else {
+        const L = levelSize(y.level), len = L * 5 / 3;
+        y.xp += f * 21 * Math.pow(L, 0.8) * 0.5 * foodK({ len }) * dt;
+        const need = xpNeeded(L);
+        if (y.xp >= need) {
+          y.xp -= need; y.level++;
+          // In view: it gets its bigger body.
+          if (y.rival && ['roam', 'dig', 'lurk', 'feast'].includes(y.rival.state)) { y.rival.dispose(); y.rival = null; }
+        }
+      }
+      // Where it is: a grown one in view is a real worm; otherwise it drifts toward food.
+      const d = Math.hypot(y.x - P.x, y.z - P.z);
+      if (y.stage === 'worm' && pw) {
+        if (!y.rival && d < far) { y.rival = mgr.spawnChild(y); }
+        else if (y.rival && d > far * 1.3) { y.rival.dispose(); y.rival = null; }
+      } else if (y.rival) { y.rival.dispose(); y.rival = null; }
+      if (y.rival) { const h = y.rival.head; y.x = h.x; y.z = h.z; y.yaw = y.rival.yaw; }
+      else this.drift(y, dt, f);
+      // A body for the little ones when they're close.
+      if (d < 400) {
+        const gy = groundAt(y.x, y.z);
+        if (y.stage === 'larva' && nl < 64) {
+          const s = 0.03 + 0.22 * y.g;
+          p3.set(y.x, gy + s * 0.05, y.z); q.setFromEuler(e3.set(0, y.yaw, 0)); m4.compose(p3, q, s3.setScalar(s));
+          this.larvae.setMatrixAt(nl++, m4);
+        } else if (y.stage === 'sandling' && nm < 64) {
+          poseMaker(this.makers, nm++, y.x, gy + 0.02, y.z, y.yaw, 0.3 + 1.0 * y.g);
+        }
+      }
+    }
+    this.larvae.count = nl; this.makers.count = nm;
+    this.larvae.instanceMatrix.needsUpdate = true; this.makers.instanceMatrix.needsUpdate = true;
+  }
+
+  // Off screen: now and then it picks the richest sand a little way off and swims there.
+  drift(y, dt, f) {
+    let speed = y.stage === 'larva' ? 0.04 : y.stage === 'sandling' ? 0.5 : cruiseSpeed(levelSize(y.level)) * 0.4;
+    y.moveT -= dt;
+    // A funnel you've stirred up nearby: it heads in to feed (the little ones
+    // feel the churning and wriggle toward it, as fast as they can go).
+    const fp = this.familyPit(y);
+    if (fp) {
+      if (!y.goal || !y.goal.pit || y.goal.pit !== fp) {
+        const a = Math.random() * 6.28, r = Math.random() * fp.r * 0.4;
+        y.goal = { x: fp.x + Math.cos(a) * r, z: fp.z + Math.sin(a) * r, f: 1, pit: fp }; y.moveT = 30;
+      }
+      speed = y.stage === 'larva' ? 0.25 : y.stage === 'sandling' ? 1.2 : speed * 1.6;
+    } else if (y.goal && y.goal.pit) y.goal = null;
+    if (!fp && (y.moveT <= 0 || !y.goal)) {
+      y.moveT = rnd(8, 16);
+      const reach = speed * 14;
+      let best = { x: y.x, z: y.z, f: f + 0.05 };
+      for (let k = 0; k < 6; k++) {
+        const a = Math.random() * Math.PI * 2, r = rnd(0.3, 1) * reach;
+        const x = y.x + Math.sin(a) * r, z = y.z + Math.cos(a) * r, info = surfaceInfo(x, z);
+        if (info.rock || pocketAt(x, z)) continue;
+        const fx = food(x, z, info);
+        if (fx > best.f) best = { x, z, f: fx };
+      }
+      y.goal = best;
+    }
+    const dx = y.goal.x - y.x, dz = y.goal.z - y.z, dl = Math.hypot(dx, dz);
+    if (dl > 0.05) {
+      const step = Math.min(dl, speed * dt), nx = y.x + dx / dl * step, nz = y.z + dz / dl * step;
+      if (!surfaceInfo(nx, nz).rock) { y.x = nx; y.z = nz; y.yaw = Math.atan2(dx, dz); }
+    }
+  }
+
+  // How much faster it grows right now: 1 normally; in your funnel, more the
+  // smaller it is next to the funnel (a larva in it is swimming in food).
+  funnelBoost(y) {
+    const P = this.player, pits = this.world.pits;
+    if (!pits || !pits.list.length) return 1;
+    const x = y.rival ? y.rival.head.x : y.x, z = y.rival ? y.rival.head.z : y.z;
+    for (const p of pits.list) {
+      if (p.owner !== P || p.collapsing || p.food < 0.15 || Math.hypot(x - p.x, z - p.z) > p.r) continue;
+      if (y.stage !== 'worm') return 4;
+      const R = levelSize(y.level) / 18;
+      return Math.max(2, Math.min(5, p.r / (R * 8)));
+    }
+    return 1;
+  }
+
+  familyPit(y) {
+    const P = this.player, pits = this.world.pits;
+    if (!pits || !pits.list.length) return null;
+    const reach = y.stage === 'larva' ? 60 : y.stage === 'sandling' ? 250 : 1000;
+    let best = null, bd = reach;
+    for (const p of pits.list) {
+      if (p.owner !== P || p.collapsing || p.food < 0.15) continue;
+      const d = Math.hypot(p.x - y.x, p.z - y.z);
+      if (d < bd) { bd = d; best = p; }
+    }
+    return best;
+  }
+
+  // For the HUD: how many of your young are eating at your funnel, or on their way.
+  funnelText() {
+    const P = this.player, pits = this.world.pits;
+    const mine = pits ? pits.list.filter((p) => p.owner === P && !p.collapsing && p.food >= 0.15) : [];
+    if (!mine.length) return '';
+    let eat = 0, coming = 0;
+    for (const y of this.young) {
+      if (y.rival && !y.rival.removed) {
+        const r = y.rival, p = r.feastPit;
+        if (r.state === 'feast' && p) { if (Math.hypot(r.head.x - p.x, r.head.z - p.z) < p.r * 1.3) eat++; else coming++; }
+        continue;
+      }
+      const p = this.familyPit(y);
+      if (!p) continue;
+      if (Math.hypot(y.x - p.x, y.z - p.z) < p.r) eat++; else coming++;
+    }
+    const G = '#bff0c8';
+    if (eat || coming) return ` · <b style="color:${G}">${eat} feeding in your funnel</b>${eat ? ' (growing fast)' : ''}${coming ? `, ${coming} on the way` : ''}`;
+    return ' · <span class="dim">your funnel is too far for them (larvae come from 60 m, sandlings 250 m, grown young 1 km)</span>';
+  }
+
+  // HUD line.
+  status() {
+    const n = this.young.length, c = this.clutches[0];
+    if (!n && !c) return '';
+    let s = '';
+    if (n) {
+      const k = { larva: 0, sandling: 0, worm: 0 };
+      for (const y of this.young) k[y.stage]++;
+      const parts = [k.larva && `${k.larva} larva${k.larva > 1 ? 'e' : ''}`, k.sandling && `${k.sandling} sandling${k.sandling > 1 ? 's' : ''}`, k.worm && `${k.worm} worm${k.worm > 1 ? 's' : ''}`].filter(Boolean).join(', ');
+      s += `<b style="color:#bff0c8">Your young</b>: ${n} (${parts})${this.funnelText()}<br>`;
+    }
+    if (c) {
+      const left = Math.max(0, HATCH - c.t), d = Math.hypot(this.player.x - c.x, this.player.z - c.z);
+      s += `<b style="color:#f1e6cf">Eggs</b> hatch in ${Math.floor(left / 60)}:${String(Math.floor(left % 60)).padStart(2, '0')}, ${d > 1000 ? (d / 1000).toFixed(1) + ' km' : Math.round(d) + ' m'} away${c.guard === 'player' ? (d < 300 ? ' · <i>guarding</i>' : ' · <b style="color:#ff8a70">unguarded!</b>') : ''}<br>`;
+    }
+    return s;
+  }
+
+  // J after dying: carry on as your biggest youngster.
+  takeOver() {
+    const P = this.player;
+    if (!this.young.length) return false;
+    const rank = (y) => (y.stage === 'worm' ? 2000 + y.level : y.stage === 'sandling' ? 1000 + y.g : y.g);
+    let y = this.young[0];
+    for (const o of this.young) if (rank(o) > rank(y)) y = o;
+    this.young = this.young.filter((o) => o !== y);
+    this.rivals.clear();
+    for (const o of this.young) o.rival = null;
+    P.sex = y.sex; P.mates = []; P.gravid = false; P.dancing = false; P.mating = false; P.takeOverT = 0;
+    P.x = y.x; P.z = y.z; P.yaw = y.yaw;
+    if (y.stage === 'worm') {
+      P.debugStage('worm', y.level); P.xp = y.xp; P.scars = []; P.applyScars();
+      if (this.world.mating) this.world.mating.amt = 0;
+    } else if (y.stage === 'sandling') { P.debugStage('maker'); P.fed = Math.max(1, y.g * 45); }
+    else { P.debugStage('plankton'); P.growth = Math.max(1, y.g * 100); }
+    const what = y.stage === 'worm' ? `a ${bodyLength(levelSize(y.level))} m worm` : y.stage === 'sandling' ? 'a sandling' : 'a larva';
+    P.say(`You carry on as one of your young: ${what}, ${y.sex === 'F' ? 'female' : 'male'}. Your other young are still out there.`, 7);
+    return true;
+  }
+
+  // For saving.
+  toJSON() {
+    return {
+      young: this.young.map((y) => ({ x: Math.round(y.x), z: Math.round(y.z), yaw: y.yaw, sex: y.sex, stage: y.stage, g: y.g, level: y.level, xp: y.xp, tough: y.tough || 0 })),
+      clutches: this.clutches.map((c) => ({ x: c.x, z: c.z, R: c.R, t: c.t, n: c.n, mine: c.guard === 'player', guarded: c.guarded, father: c.father || 0 })),
+    };
+  }
+  load(s) {
+    if (!s) return;
+    for (const y of s.young || []) this.young.push({ ...y, id: this.nextId++, moveT: 0, rival: null });
+    for (const c of s.clutches || []) {
+      // A wild mother isn't saved: those eggs count as guarded.
+      const k = this.addClutch(c.x, c.z, c.R, c.mine ? 'player' : null, c.t, c.n);
+      k.guarded = c.mine ? c.guarded : HATCH; k.father = c.father || 0;
+    }
+  }
+}

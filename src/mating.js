@@ -1,0 +1,679 @@
+// Courtship and mating. (Nothing in the old stories says how these worms
+// breed: all of this is our own invention.)
+//
+// K: you rear up like a cobra, mouth to the sky, swaying, and slither in place.
+// A worm of the other sex close enough to see you watches for a few seconds.
+// Only worms of about the same size court: a much bigger or smaller one just
+// ignores you. One looking for a fight (coming for your patch, fighting you)
+// is far less likely to say yes (15% instead of 40%); every scar you carry
+// adds 5% (proof you survive fights).
+//  - Yes: it dances back, face to face; you rear up together, sway, then wind
+//    round one another in a rising spiral and sink back down.
+//  - No: it turns away and leaves, or (a female) attacks you. Stay deep (Z)
+//    for 15 s and she forgets about you.
+// Afterwards the female lays a clump of eggs in the sand (as a female, you do
+// that: dive and press G) and guards it until it hatches (brood.js).
+//
+// Playing a female, now and then a male about your size comes to dance for
+// you, and a territorial one sometimes courts you instead of fighting. Dance
+// back (K) to accept; swim away or attack him to refuse: he won't fight back.
+import { groundAt } from './ecology.js';
+import { surfaceInfo } from './terrain.js';
+import { bodyLength, cruiseSpeed, nextL, xpNeeded, foodK, BODY } from './player.js';
+import { food } from './ecology.js';
+
+const rnd = (a, b) => a + Math.random() * (b - a);
+const SIMILAR = 1.33;          // the bigger may be at most a third longer
+const WATCH = 3;               // seconds a worm watches you dance before it decides
+export const similar = (a, b) => Math.max(a, b) / Math.min(a, b) <= SIMILAR;
+// Old enough to mate: at least 40 m long (you, and your partner).
+export const MATE_MIN_M = 40;
+export const adult = (L) => L * BODY >= MATE_MIN_M - 0.5;
+const ADULT_L = MATE_MIN_M / BODY;
+const busy = ['eaten', 'beaten', 'court', 'suitor', 'nest', 'laying', 'guard', 'home', 'duel', 'defend', 'brawl', 'feast'];
+const smooth = (x) => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x));
+const COMPASS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
+const compass = (dx, dz) => COMPASS[Math.round((Math.atan2(dx, -dz) / (Math.PI * 2)) * 8 + 8) % 8];   // as on the map (north = −z)
+
+// What a father's scars do for your young (brood.js): each scar, up to 6,
+// is +15% more young surviving the hatch, and +8% faster growing.
+export const fatherText = (n) => n ? `Young from him: +${Math.min(6, n) * 15}% survive, grow ${Math.min(6, n) * 8}% faster.` : 'An untested male: no bonus for your young. Scarred males make tougher young.';
+const courting = (q) => q.state === 'suitor' || q.state === 'duel';
+export class Mating {
+  constructor(world, player) {
+    this.world = world; this.player = player;
+    this.pair = null;       // a courtship that said yes: { r, phase, t, … }
+    this.suitorT = rnd(30, 60);
+    this.secondT = rnd(20, 45);
+    this.spawnCD = 0;       // when a male may next be brought in (see newMale)
+    this.rivalComing = false;   // this time, a second male will turn up (30% of courtships)
+    this.second = null;     // a second male courting you (a female): if the two meet, they fight
+    this.duel = null;       // two males fighting over you: { a, b, t }
+    this.contest = null;    // a rival male fighting you for a female: { f, m, t }
+    this.amt = 0; this.t = 0;
+  }
+  get rivals() { return this.world.rivals; }
+  sees(r) { const pw = this.player.worm; return 80 + pw.len * 2; }
+  dist(r) { const h = this.player.worm.head; return Math.hypot(r.head.x - h.x, r.head.z - h.z); }
+  word(r, cap) { const s = r.sex === 'F' ? 'she' : 'he'; return cap ? s[0].toUpperCase() + s.slice(1) : s; }
+
+  // How far off a male may be when he sets out to court you: about 6 of your
+  // body lengths plus 100 m (a 10 m worm: 180 m; a 30 m worm: 280 m; 600 m at the most).
+  courtRange() { return Math.min(600, Math.max(180, 100 + this.player.worm.len * 6)); }
+  // Would this male court you (a female)? About your size, close enough, free, not one of your young.
+  wouldCourt(r) {
+    const P = this.player;
+    return !this.pair && !this.duel && !this.contest && !(this.suitorR && this.second) && P.worm && !r.child && adult(P.worm.L) && adult(r.L) && similar(r.L, P.worm.L) && !(r.courtCD > 0) && this.dist(r) <= this.courtRange();
+  }
+
+  // Chance a worm about your size says yes: 40% (15% if it's looking for a
+  // fight), +5% for every scar you carry (proof you survive fights), at most 80%.
+  // You won her in a fight with a rival male: 95%. Males are keener on a
+  // female dancing for them: +20%.
+  // A female hardly ever dances first, so a male she dances for always says yes.
+  chance(r) {
+    if (this.player.sex === 'F') return 1;
+    if (r && r.contestWon) return 0.95;
+    const mgr = this.rivals, scars = (this.player.scars || []).length;
+    const territorial = r && (mgr.engaged === r || ['approach', 'challenge', 'fight', 'chase', 'victor'].includes(r.state));
+    return Math.min(0.8, (territorial ? 0.15 : 0.4) + 0.05 * scars + (this.player.sex === 'F' ? 0.2 : 0));
+  }
+
+  // A male free to come and court you: about your size, close enough, not busy, not one of your young.
+  eligibleMale(q) {
+    return !q.removed && q.sex === 'M' && q.state === 'roam' && !q.flee && !(q.cooldown > 0) && !q.child && !(q.courtCD > 0) &&
+      adult(q.L) && adult(this.player.worm.L) && similar(q.L, this.player.worm.L) && this.dist(q) <= this.courtRange() && q !== this.suitorR && q !== this.second;
+  }
+  // No male free nearby: one about your size comes up out of the sand a little way off.
+  // Only now and then (5–8 minutes apart at the least), and never where you
+  // can see: he starts behind you, under the sand, and surfaces as he nears.
+  newMale() {
+    if (this.spawnCD > 0 || !adult(this.player.worm.L)) return null;
+    const pw = this.player.worm, k = this.courtRange(), sp = pw.spine;
+    const bx = sp[8].x - sp[0].x, bz = sp[8].z - sp[0].z, bl = Math.hypot(bx, bz) || 1;   // the way behind you
+    for (let tries = 0; tries < 10; tries++) {
+      const r = this.rivals.spawn(k * 0.75, k, Math.max(ADULT_L, Math.round(pw.L * rnd(0.9, 1.15) * 10) / 10));
+      if (!r) return null;
+      const dx = r.head.x - pw.head.x, dz = r.head.z - pw.head.z;
+      if ((dx * bx + dz * bz) / (Math.hypot(dx, dz) * bl) < 0.5 && tries < 9) { r.dispose(); continue; }
+      r.sex = 'M'; r.cooldown = 0; r.courtCD = 0; r.arriveDeep = true; r.deep = true;
+      this.spawnCD = rnd(300, 480);
+      return r;
+    }
+    return null;
+  }
+
+  // K pressed.
+  toggleDance() {
+    const P = this.player;
+    if (P.stage !== 'worm' || !P.worm) { P.say('Only grown worms dance to court.', 3); return; }
+    if (this.pair && this.pair.phase !== 'answer') return;
+    if (P.dancing) { P.dancing = false; P.say('You stop dancing.', 2); return; }
+    if (P.deep || P.air) { P.say('Come up to the surface (Z) to dance.', 2.5); return; }
+    if (P.ridden || P.lurk || P.trappedIn) { P.say('You can\'t dance right now.', 2); return; }
+    if (!adult(P.worm.L)) { P.say(`You're too young to mate: grow to ${MATE_MIN_M} m long first (you're ${bodyLength(P.worm.L)} m).`, 4); return; }
+    P.dancing = true; this.hintT = 6;
+    for (const r of this.rivals.list) r.watchT = 0;
+    const other = P.sex === 'F' ? 'male (blue M)' : 'female (pink F)';
+    P.say(`You rear up and dance! A ${other} about your size, close enough to see you, may answer. K again to stop.`, 5);
+  }
+
+  // A male sets out to court you.
+  suitor(r, wasAngry) {
+    const P = this.player, mgr = this.rivals;
+    if (mgr.engaged === r) mgr.release(r);
+    r.setState('suitor'); r.flee = false; r.lurkPit = null; r.path = null; r.courtT = 0; r.danceT = 0; r.seenNear = false;
+    const d = this.dist(r);
+    if (this.suitorR && this.suitorR !== r) {
+      this.second = r;
+      P.say(`Another male (M, ${bodyLength(r.L)} m) is coming to court you too! If the two of them meet, they'll fight over you.`, 7);
+      return;
+    }
+    this.suitorR = r;
+    this.rivalComing = P.sex === 'F' && Math.random() < 0.3; this.secondT = rnd(20, 45);
+    const sc = P.sex === 'F' ? ' Swim a full circle round him to look him over first: a scarred father gives tougher young.' : '';
+    P.say((wasAngry ? `The male coming for you (M, ${bodyLength(r.L)} m) changes his mind: he's come to court you instead!`
+      : `A male worm (M, ${bodyLength(r.L)} m) is coming to court you, ${d > 1000 ? (d / 1000).toFixed(1) + ' km' : Math.round(d) + ' m'} away. Dance back (K) to accept; swim away or attack him to refuse.`) + sc, 9);
+  }
+
+  update(dt) {
+    const P = this.player, mgr = this.rivals;
+    if (P.stage !== 'worm' || !P.worm) { P.dancing = false; P.mating = false; this.pair = null; this.suitorR = null; return; }
+    this.t += dt;
+    for (const r of mgr.list) { if (r.courtCD > 0) r.courtCD -= dt; }
+    if (P.dancing && (P.deep || P.air || P.ridden)) P.dancing = false;
+
+    // Your own dance pose eases in and out.
+    if (!this.pair || this.pair.phase === 'answer') {
+      this.amt += Math.max(-dt * 1.2, Math.min(dt * 0.8, (P.dancing ? 1 : 0) - this.amt));
+      const tgt = this.pair ? this.pair.r : this.target;
+      const f = tgt && !tgt.removed ? this.face(P.worm.head, tgt.head) : {};
+      const cur = P.worm.pose;
+      if (this.amt > 0.001) P.worm.pose = { kind: 'dance', amt: this.amt, t: this.t, fx: f.x, fz: f.z };
+      else if (cur && cur.kind === 'dance' && !cur.fade) P.worm.pose = null;
+    }
+
+    // Any pose left on a worm that's no longer dancing with you fades away.
+    for (const r of mgr.list) {
+      const pz = r.worm.pose;
+      if (pz && !pz.fade && !(this.pair && this.pair.r === r) && r !== this.suitorR) { pz.amt -= dt; if (pz.amt <= 0) r.worm.pose = null; }
+      if (r.worm.pose2 && !(this.pair && this.pair.r === r)) r.worm.pose2 = null;
+    }
+    this.scorned(dt);
+    if (this.pair) this.updatePair(dt);
+    else if (P.dancing && !(this.suitorR && !this.suitorR.removed)) this.watch(dt);   // (a male already courting you: your dance is for him)
+    else this.target = null;
+    this.spawnCD -= dt;
+    this.updateSuitor(dt);
+    if (P.sex === 'F' && P.stage === 'worm' && P.worm) this.inspectMales(dt);
+    this.updateDuel(dt);
+    this.updateMate(dt);
+    this.updateContest(dt);
+  }
+
+  face(a, b) { const dx = b.x - a.x, dz = b.z - a.z, l = Math.hypot(dx, dz) || 1; return { x: dx / l, z: dz / l }; }
+
+  // Dancing: the nearest worm of the other sex that can see you watches, then decides.
+  watch(dt) {
+    const P = this.player, mgr = this.rivals;
+    let best = null, bd = Infinity;
+    for (const r of mgr.list) {
+      if (r.removed || r.child || r.myMate || r.sex === P.sex || busy.includes(r.state) || (r.state === 'await' && !r.contestWon) || r.ridden || r.isDeep || r.trapped) continue;
+      const d = this.dist(r);
+      if (d < this.sees(r) && d < bd) { bd = d; best = r; }
+    }
+    if (best !== this.target) { if (this.target) this.target.watchT = 0; this.target = best; }
+    if (!best) {
+      this.hintT -= dt;
+      if (this.hintT <= 0) { this.hintT = 15; P.say(`No ${P.sex === 'F' ? 'male' : 'female'} is close enough to see your dance. The Nearest worm line shows M or F and how far.`, 4); }
+      return;
+    }
+    const r = best;
+    r.watchT = (r.watchT || 0) + dt;
+    if (r.watchT < WATCH) return;
+    const He = this.word(r, true), he = this.word(r);
+    const pl = P.worm.L;
+    if (r.state !== 'inspect') {
+      r.watchT = -1e9;   // decided (until you stop and dance again)
+      if (!similar(r.L, pl)) {
+        r.courtCD = 30;
+        P.say(`${He} ignores you: worms only court partners about their own size, and you're ${r.L > pl ? 'much smaller' : 'much bigger'} (${bodyLength(pl)} m; ${he}'s ${bodyLength(r.L)} m).`, 6);
+        return;
+      }
+      if (mgr.engaged === r && ['fight', 'challenge', 'chase'].includes(r.state)) { r.watchT = -10; P.say(`${He}'s fighting you: no worm courts in the middle of a fight. Win it or get away first.`, 4); return; }
+      if (r.courtCD > 0) { P.say(`${He} isn't interested right now${r.courtWhy ? ` (${r.courtWhy})` : ''}. Try again in about ${r.courtCD > 90 ? Math.ceil(r.courtCD / 60) + ' minutes' : Math.ceil(r.courtCD) + ' s'}.`, 5); return; }
+      // A female looks you over first: she swims a full circle round you.
+      if (r.sex === 'F' && !r.contestWon) {
+        if (mgr.engaged === r) mgr.release(r);
+        r.setState('inspect'); r.insA = null; r.insSwept = 0; r.watchT = WATCH;
+        P.say(`She swims over and circles you, looking you over (your scars count: ${(P.scars || []).length}). Keep dancing.`, 5);
+        return;
+      }
+    } else {
+      // Circling you: she decides once she's been all the way round.
+      const a = Math.atan2(r.head.x - P.worm.head.x, r.head.z - P.worm.head.z);
+      if (r.insA != null) { let da = a - r.insA; da = Math.atan2(Math.sin(da), Math.cos(da)); r.insSwept += da; }
+      r.insA = a; r.watchT = WATCH;
+      if (Math.abs(r.insSwept) < Math.PI * 2 * 0.9 && r.t < 45) return;
+      r.watchT = -1e9; r.setState('roam');
+    }
+    if (P.sex === 'M' && r.sex === 'F' && !r.contestWon && !mgr.engaged && Math.random() < 0.3 && this.startContest(r)) return;
+    if (Math.random() < this.chance(r)) { r.contestWon = false; this.startPair(r, false); return; }
+    r.courtCD = 90; r.courtWhy = `${he} just turned you down`;
+    if (r.contestWon) {
+      r.contestWon = false; r.setState('roam'); r.cooldown = 60;
+      P.say('You won the fight, but she swims off anyway. (It happens 1 time in 20.)', 4);
+      return;
+    }
+    if (r.sex === 'F' && Math.random() < 0.5) {
+      // She doesn't care for it: she attacks.
+      r.scorned = true; r.deepT = 0;
+      if (mgr.engaged !== r) { if (mgr.engaged) mgr.release(mgr.engaged); mgr.engage(r); }
+      r.lurkPit = null; r.flee = false; r.cooldown = 0; r.giveUpT = 120;
+      r.setState('fight'); r.pt = 1;
+      P.dancing = false;
+      if (this.world.sfx) this.world.sfx.play('roar', 0.8);
+      P.say('She doesn\'t like your dance one bit, and attacks! Fight, swim off, or dive deep (Z) and stay down 15 s until she forgets you.', 6);
+    } else {
+      if (mgr.engaged === r) { mgr.release(r); }
+      r.setState('roam'); r.flee = true; r.cooldown = 60;
+      P.say(`${He} turns away and leaves.`, 3);
+    }
+  }
+
+  // A scorned female forgets you if you stay deep long enough.
+  scorned(dt) {
+    const P = this.player, mgr = this.rivals, r = mgr.engaged;
+    if (!r || !r.scorned) return;
+    // Time deep adds up; coming up for a moment (or being pushed up by thin
+    // sand) only loses a little of it, not all.
+    if (P.deep) {
+      r.deepT = (r.deepT || 0) + dt;
+      if (r.deepT > 15) {
+        r.scorned = false; r.deepT = 0; r.setState('roam'); r.cooldown = 60; r.courtCD = 120; mgr.release(r);
+        P.say('She has forgotten about you.', 3);
+      }
+    } else r.deepT = Math.max(0, (r.deepT || 0) - dt * 0.5);
+  }
+
+  // It said yes: it dances back, you come face to face, and mate.
+  startPair(r, suitor) {
+    const P = this.player, mgr = this.rivals, pw = P.worm;
+    if (mgr.engaged === r) mgr.release(r);
+    r.scorned = false; r.flee = false; r.lurkPit = null; r.path = null;
+    r.setState('court');
+    r.courtGap = (r.R + pw.R) * 2.4 + 1;
+    this.target = null; this.suitorR = null;
+    if (this.second && this.second !== r && !this.second.removed) { const s = this.second; s.setState('roam'); s.cooldown = 120; s.courtCD = 300; }
+    this.second = null;
+    this.pair = { r, phase: 'answer', t: 0, close: 0, ra: 0, away: 0 };
+    P.dancing = true;
+    P.say(suitor ? 'You dance back for him! He comes close…' : `${this.word(r, true)} rears up and dances back! Keep dancing while ${this.word(r)} comes close.`, 5);
+  }
+
+  endPair(msg) {
+    const P = this.player, p = this.pair;
+    // Poses ease out rather than snap off.
+    const ease = (w) => { if (!w) return; if (w.pose2) { w.pose = w.pose2; w.pose2 = null; } if (w.pose && w.pose.kind === 'mate') { w.pose.fade = 1; w.pose.hold = 0; w.pose.bury = undefined; } };
+    if (p && !p.r.removed) { ease(p.r.worm); if (p.r.state === 'court') { p.r.setState('roam'); p.r.cooldown = 60; } }
+    ease(P.worm);
+    if (P.worm && P.worm.pose && P.worm.pose.kind === 'mate') this.amt = 0;
+    P.dancing = false; P.mating = false; this.pair = null;
+    if (msg) P.say(msg, 4);
+  }
+
+  updatePair(dt) {
+    const p = this.pair, r = p.r, P = this.player, pw = P.worm;
+    if (r.removed || r.state !== 'court') { this.endPair(); return; }
+    p.t += dt;
+    const d = this.dist(r), gap = r.courtGap;
+    const f = this.face(r.head, pw.head);
+    if (p.phase === 'answer') {
+      // It dances back as it comes close; you must keep dancing.
+      const want = d < gap * 2.2 ? 1 : 0.35;   // half reared while it swims over, fully once close
+      p.ra += Math.max(-dt * 0.8, Math.min(dt * 0.8, want - p.ra));
+      r.worm.pose = { kind: 'dance', amt: p.ra, t: this.t + 1.3, fx: f.x, fz: f.z };
+      if (!P.dancing) { r.courtCD = 60; r.courtWhy = 'you stopped dancing'; this.endPair(`You stopped dancing: ${this.word(r)} loses interest.`); return; }
+      if (d > gap * 6 + 150) { p.away += dt; if (p.away > 5) { r.courtCD = 60; r.courtWhy = 'you swam off'; this.endPair(`${this.word(r, true)} loses interest.`); return; } } else p.away = 0;
+      if (d < gap * 1.25) p.close += dt;
+      if (p.close > 4 || (p.t > 40 && d < gap * 2.5)) {
+        // Face to face: now you're bound up in it (controls lock until it's over).
+        P.mating = true; p.phase = 'twist'; p.t = 0;
+        const a = pw.head, b = r.head;
+        p.C = { x: (a.x + b.x) / 2, z: (a.z + b.z) / 2 };
+        p.C.y = groundAt(p.C.x, p.C.z);
+        p.rr = (pw.R + r.R) * 0.6 + 0.05;
+        p.rr0 = Math.max(p.rr, Math.hypot(a.x - b.x, a.z - b.z) / 2);   // the columns start where they stand
+        // One spiral for the two of them: the length of the shorter body's
+        // (the longer one's extra goes on down under the sand).
+        const Lown = (w) => 0.8 * Math.round(0.6 * (w.spine.length - 1)) * w.len / (w.spine.length - 1);
+        p.Lsh = Math.min(Lown(pw), Lown(r.worm));
+        p.phiP = Math.atan2(a.z - p.C.z, a.x - p.C.x); p.phiR = p.phiP + Math.PI;
+        P.say('Face to face, you rise and sway together, then wind round one another…', 6);
+      }
+      return;
+    }
+    // The spiral: the dance lowers as the twist rises; then you sink back down together.
+    // The dance flows into the spiral; they wind round one another, turning
+    // slowly together; then they screw back down into the sand as one.
+    const T = p.t, TW = 11, SINK = 5;
+    const twist = smooth(Math.min(1, T / 2.5));
+    const dance = twist < 1 ? 1 : 0;   // the dance holds while the spiral takes shape over it
+    // The spiral starts with as much body as the dance had up (60%), grows out of the sand to its full height, then sinks.
+    const rise = T < TW ? 0.6 + 0.4 * smooth(Math.min(1, T / 6)) : 1 - smooth(Math.min(1, (T - TW) / SINK));
+    // First the dance straightens into two columns side by side (no winding
+    // yet, so nothing crosses), then they wind round one another.
+    const wind = smooth(Math.min(1, Math.max(0, (T - 2.5) / 3.5)));
+    const spin = Math.max(0, T - 2.5) * 0.35 + (T > TW ? (T - TW) * 0.5 : 0);   // turning faster as they go down
+    // As the spiral takes shape the two columns close in and wind up together,
+    // always opposite one another, so they never pass through each other.
+    const mk = (phi) => ({ kind: 'mate', amt: twist, bury: 1, t: this.t, cx: p.C.x, cy: p.C.y, cz: p.C.z, rr: p.rr0 + (p.rr - p.rr0) * twist, rise, turns: 0.02 + 0.78 * wind, phi, spin, Lsh: p.Lsh });
+    p.lastP = mk(p.phiP); p.lastR = mk(p.phiR);
+    if (dance > 0.001) {
+      const fp = this.face(pw.head, r.head);
+      // (the bodies stay right down under the sand while one pose blends into the other)
+      pw.pose = { kind: 'dance', amt: dance, bury: 1, t: this.t, fx: fp.x, fz: fp.z }; pw.pose2 = Object.assign(p.lastP, { bury: 1 });
+      r.worm.pose = { kind: 'dance', amt: dance, bury: 1, t: this.t + 1.3, fx: f.x, fz: f.z }; r.worm.pose2 = Object.assign(p.lastR, { bury: 1 });
+    } else { pw.pose = p.lastP; pw.pose2 = null; r.worm.pose = p.lastR; r.worm.pose2 = null; }
+    if (T > TW + SINK) this.finish();
+  }
+
+  finish() {
+    const p = this.pair, r = p.r, P = this.player;
+    // Both stay down under the sand until they move off, then come up out of it as they swim.
+    r.worm.pose = Object.assign(p.lastR, { amt: 1, rise: 0, bury: undefined, fade: 0.7, hold: 6 }); r.worm.pose2 = null;
+    P.worm.pose = Object.assign(p.lastP, { amt: 1, rise: 0, bury: undefined, fade: 0.7, hold: 6 }); P.worm.pose2 = null;
+    this.amt = 0; P.dancing = false; P.mating = false; this.pair = null;
+    r.courtCD = 600; r.courtWhy = 'you just mated'; r.scorned = false;
+    // Your mate from now on (purple on the map). You can have several: each
+    // keeps watch over you or the eggs, and they never fight each other.
+    r.myMate = true; P.mates = (P.mates || []).filter((m) => !m.removed && m !== r); P.mates.push(r);
+    if (this.world.sfx) this.world.sfx.play('gulp', 0.4);
+    if (r.sex === 'F') {
+      // She goes off to lay the eggs.
+      // A spot a little way off that she can swim straight to (no rock or water between).
+      let s = { x: r.head.x, z: r.head.z };
+      for (let k = 0; k < 16; k++) {
+        const a = Math.random() * Math.PI * 2, dd = (60 + r.worm.len * 0.8) * (1 - k / 24);
+        const x = r.head.x + Math.sin(a) * dd, z = r.head.z + Math.cos(a) * dd, info = surfaceInfo(x, z);
+        const ring = r.R * 5 + 8;
+        let roomy = true;
+        for (let j = 0; j < 8 && roomy; j++) { const b = j / 8 * Math.PI * 2; if (surfaceInfo(x + Math.sin(b) * ring, z + Math.cos(b) * ring).rock) roomy = false; }
+        if (!info.rock && roomy && info.depth > 2 + r.R * 2 && r.clearFar(a, dd)) { s = { x, z }; break; }
+      }
+      r.nest = s; r.father = (P.scars || []).length; r.setState('nest');
+      P.say('You mated! She swims off to lay her eggs in the sand nearby and guards them for 2 minutes (the egg mark on your map). After they hatch she stays by the nest, feeding and keeping watch. They\'re your young too.', 9);
+    } else {
+      // He stays with you, and drives off any other worm that comes near.
+      r.setState('escort'); r.escortT = 0; r.flee = false;
+      P.gravid = true; P.eggFather = (r.scars || []).length;
+      P.say('You mated! He stays close and will drive off other worms. Now dive (Z) and press G to lay your eggs deep in the sand.', 8);
+    }
+  }
+
+  // G pressed (a female carrying eggs).
+  layEggs() {
+    const P = this.player;
+    if (P.stage !== 'worm' || !P.worm) return;
+    if (!P.gravid) { P.say(P.sex === 'F' ? 'You have no eggs to lay. Mate first: dance (K) near a male about your size.' : 'Only females lay eggs.', 4); return; }
+    if (!P.deep) { P.say('Dive (Z) first: eggs are laid deep in the sand.', 3); return; }
+    const w = P.worm;
+    P.gravid = false;
+    P.layingT = 7.5; P.speed = 0;   // you lie still while they come out
+    const c = this.world.brood.layFrom(w, 'player');
+    c.father = P.eggFather || 0;
+    P.say(`You hold still as ${c.n} eggs pour out of you near your tail, into a heap deep in the sand. Then guard them: stay within 300 m for 2 minutes until they hatch.`, 8);
+  }
+
+  // A male courting you (a female).
+  updateSuitor(dt) {
+    const P = this.player, mgr = this.rivals, pw = P.worm;
+    if (!this.suitorR && this.second && !this.duel) { this.suitorR = this.second; this.second = null; }
+    let r = this.suitorR;
+    if (!r) {
+      // Now and then a male about your size comes to court you.
+      if (P.sex !== 'F' || !adult(pw.L) || this.pair || this.duel || mgr.engaged || P.gravid || (P.wormTime || 0) < 30) return;
+      this.suitorT -= dt;
+      if (this.suitorT > 0) return;
+      this.suitorT = rnd(40, 90);
+      const best = this.nearestFree() || this.newMale();
+      if (best) this.suitor(best, false);
+      return;
+    }
+    // Now and then a second male turns up while one is courting you.
+    if (this.rivalComing && !this.second && !this.duel && P.sex === 'F') {
+      this.secondT -= dt;
+      if (this.secondT <= 0) {
+        this.secondT = rnd(20, 40);
+        const q = this.nearestFree() || this.newMale();
+        if (q) { this.rivalComing = false; this.suitor(q, false); }
+      }
+    }
+    // Both close to you: they fight it out.
+    const s2 = this.second;
+    if (s2 && (s2.removed || s2.state !== 'suitor')) this.second = null;
+    else if (s2 && r && !r.removed && r.state === 'suitor') {
+      const meet = pw.R * 2 + Math.max(r.R, s2.R) * 10 + 60;
+      if (this.dist(r) < meet && this.dist(s2) < meet) { this.startDuel(r, s2); return; }
+    }
+    if (r.removed || r.state !== 'suitor') { this.suitorR = null; return; }   // any pose left eases out (see update)
+    const d = this.dist(r), gap = (r.R + pw.R) * 2.6, near = d < gap * 2;
+    r.courtT += dt;
+    if (near) r.seenNear = true;
+    // He dances once he's close.
+    r.danceA = Math.max(0, Math.min(1, (r.danceA || 0) + (near ? dt * 0.8 : -dt)));
+    // He turns to face you, except while you're circling him (looking him
+    // over): then he holds still and lets you, and turns back once you straighten out.
+    const a = Math.atan2(pw.head.x - r.head.x, pw.head.z - r.head.z);
+    const da = r.lastA == null ? 0 : Math.atan2(Math.sin(a - r.lastA), Math.cos(a - r.lastA)); r.lastA = a;
+    r.circRate = (r.circRate || 0) + (Math.abs(da) / Math.max(dt, 1e-3) - (r.circRate || 0)) * Math.min(1, dt * 3);
+    r.holdFace = r.circRate > 0.06 && d < this.inspectRange(r) * 1.5;
+    if (r.faceA == null) r.faceA = a;
+    if (!r.holdFace) { const e = Math.atan2(Math.sin(a - r.faceA), Math.cos(a - r.faceA)); r.faceA += Math.max(-dt * 1.2, Math.min(dt * 1.2, e)); }
+    const f = { x: Math.sin(r.faceA), z: Math.cos(r.faceA) };
+    r.worm.pose = r.danceA > 0.001 ? { kind: 'dance', amt: r.danceA, t: this.t + 0.7, fx: f.x, fz: f.z } : null;
+    const giveUp = (msg) => { r.danceA = 0; r.setState('roam'); r.cooldown = 120; r.courtCD = 300; r.courtWhy = 'you refused him'; this.suitorR = null; P.say(msg, 4); };
+    // You attack him: he won't fight back.
+    const hit = r.bodyDist(pw.head.x, pw.head.z, 0).d < pw.R + 0.5 && P.speed > cruiseSpeed(pw.L) * 1.2 && !P.deep;
+    if (hit || (P.air && r.bodyDist(pw.head.x, pw.head.z, 0).d < pw.R * 1.5)) {
+      r.hp -= 12; r.flee = true; r.fleeFast = true;
+      if (this.world.sfx) this.world.sfx.play('ram', 0.7);
+      giveUp('You drive him off. He won\'t fight a female he\'s courting.');
+      return;
+    }
+    // You swim away from him: he gives up.
+    if ((r.seenNear && d > 400 + pw.len * 2) || r.courtT > 150) { giveUp('He gives up and swims off.'); return; }
+    // You dance back: yes.
+    if (P.dancing && near && r.danceA > 0.5) { r.danceA = 0; this.startPair(r, true); }
+  }
+
+  // Looking a male over: swim a full circle round him (close, within a few
+  // of your lengths) and you see what he's worth: his scars, his health.
+  inspectRange(r) { return (r.R + this.player.worm.R) * 8 + 30; }
+  inspectMales(dt) {
+    const P = this.player, pw = P.worm;
+    for (const r of this.rivals.list) {
+      if (r.removed || r.sex !== 'M' || r.child || r.myMate || r.evaluated || r.giant) continue;
+      const d = this.dist(r), R = this.inspectRange(r);
+      if (d > R * 1.5) { r.insSwept = 0; r.insA = null; continue; }
+      if (d > R) continue;
+      const a = Math.atan2(pw.head.x - r.head.x, pw.head.z - r.head.z);
+      if (r.insA != null) { let da = a - r.insA; da = Math.atan2(Math.sin(da), Math.cos(da)); r.insSwept = (r.insSwept || 0) + da; }
+      r.insA = a;
+      if (Math.abs(r.insSwept || 0) < Math.PI * 2 * 0.9) continue;
+      r.evaluated = true;
+      const n = (r.scars || []).length;
+      const fighter = n >= 5 ? 'a seasoned fighter' : n >= 3 ? 'a proven fighter' : n ? 'he has fought a little' : 'never tested in a fight';
+      const health = r.hp >= 80 ? 'strong and healthy' : r.hp >= 50 ? 'a bit worn' : 'badly hurt';
+      P.say(`You circle him and look him over: ${bodyLength(r.L)} m, ${n} scar${n === 1 ? '' : 's'} (${fighter}), ${health}. ${fatherText(n)}`, 8);
+    }
+  }
+  // Circling progress, for the HUD (0 … 1).
+  inspectShare(r) { return r.evaluated ? 1 : Math.min(1, Math.abs(r.insSwept || 0) / (Math.PI * 2 * 0.9)); }
+
+  nearestFree() {
+    let best = null, bd = Infinity;
+    for (const q of this.rivals.list) {
+      if (!this.eligibleMale(q)) continue;
+      const d = this.dist(q);
+      if (d < bd) { bd = d; best = q; }
+    }
+    return best;
+  }
+
+  // ---- two males fighting over you (a female)
+  startDuel(a, b) {
+    const P = this.player;
+    for (const [x, o] of [[a, b], [b, a]]) {
+      x.danceA = 0; x.duelFoe = o; x.setState('duel'); x.hp = Math.max(x.hp, 70);
+    }
+    this.duel = { a, b, t: 0 }; this.suitorR = null; this.second = null;
+    if (this.world.sfx) this.world.sfx.play('roar', 0.9);
+    P.say(`Two males are fighting over you (${bodyLength(a.L)} m and ${bodyLength(b.L)} m)! The winner will court you.`, 6);
+  }
+  duelHit(by, o) {
+    const S = this.world.sfx, d = this.dist(o);
+    if (S) S.play('ram', Math.max(0, Math.min(0.8, 1 - d / 1500)));
+  }
+  updateDuel(dt) {
+    const D = this.duel, P = this.player;
+    if (!D) return;
+    D.t += dt;
+    const { a, b } = D, aIn = !a.removed && a.state === 'duel', bIn = !b.removed && b.state === 'duel';
+    let lose = null;
+    if (!aIn || !bIn) lose = !aIn ? a : b;
+    else if (a.hp < 35 || b.hp < 35 || D.t > 60) lose = a.hp < b.hp ? a : b;
+    if (!lose) return;
+    const win = lose === a ? b : a;
+    this.duel = null;
+    if (!lose.removed) { lose.duelFoe = null; lose.setState('roam'); lose.flee = true; lose.fleeFast = true; lose.cooldown = 120; lose.courtCD = 600; lose.courtWhy = 'he lost the fight over you'; lose.hp = Math.max(lose.hp, 15); }
+    if (win.removed || win.state !== 'duel') return;
+    win.duelFoe = null; win.setState('suitor'); win.courtT = 0; win.danceA = 0; win.seenNear = false;
+    this.suitorR = win;
+    P.say(`The ${bodyLength(win.L)} m male wins and drives his rival off. He turns back to court you: dance (K) to accept him.`, 6);
+  }
+
+  // ---- your mate: never turns on you, and keeps other worms away from you
+  // (a male, staying near you) or from her eggs (a female, guarding them)
+  updateMate(dt) {
+    const P = this.player;
+    P.mates = (P.mates || []).filter((m) => !m.removed);
+    for (const m of P.mates) this.updateOneMate(m, dt);
+  }
+  updateOneMate(m, dt) {
+    const P = this.player, mgr = this.rivals, pw = P.worm;
+    this.growMate(m, dt);
+    if (m.state === 'escort') {
+      m.escortT = (m.escortT || 0) + dt;
+      // After a good while (15 minutes), or if you leave him far behind, he goes his own way.
+      if (m.escortT > 900 || this.dist(m) > 3000) { m.setState('roam'); m.cooldown = 60; return; }
+    }
+    if (!['escort', 'guard', 'home', 'defend', 'feast'].includes(m.state)) return;
+    // (feeding in your funnel, he still keeps watch)
+    let home = m.state === 'defend' || m.state === 'feast' ? m.backTo : m.state;
+    if (home === 'feast') home = m.feastFrom || 'escort';
+    // A female mate stays by her nest: the eggs while they last, then the spot they were laid.
+    const c = home === 'guard' ? m.clutch : home === 'home' ? m.homeAt : null;
+    const cx = c ? c.x : pw.head.x, cz = c ? c.z : pw.head.z;
+    const rad = c ? (m.R * 5 + 8) * 3 + 60 : Math.max(150, pw.len * 5 + m.worm.len * 1.5);
+    const fromHome = (q) => Math.hypot(q.head.x - cx, q.head.z - cz);
+    if (m.state === 'defend') {
+      // A rival fighting you comes first.
+      const e = mgr.engaged;
+      if (e && e !== m.defFoe && !e.removed && fromHome(e) < rad * 2) { m.defFoe = e; e.defHits = 0; return; }
+      const f = m.defFoe;
+      if (f && !f.removed && this.accepted(f)) {
+        m.defFoe = null; m.setState(home); m.hp = Math.max(m.hp, 60);
+        P.say(`You're dancing with him: your mate backs off and lets him court you.`, 4);
+        return;
+      }
+      if (!f || f.removed || ['eaten', 'beaten'].includes(f.state) || (f.flee && f !== mgr.engaged) || fromHome(f) > rad * 2.5) {
+        m.defFoe = null; m.setState(home); m.hp = Math.max(m.hp, 60);
+      }
+      return;
+    }
+    m.scanT = (m.scanT || 0) - dt;
+    if (m.scanT > 0) return;
+    m.scanT = 0.5;
+    let foe = null, bd = Infinity;
+    for (const q of mgr.list) {
+      if (q === m || q.removed || q.child || q.myMate || ['eaten', 'beaten', 'court'].includes(q.state) || (q.flee && q !== mgr.engaged)) continue;
+      if (q.L < m.L * 0.3) continue;   // too small to bother with
+      if (this.accepted(q)) continue;   // you're dancing with him: your mate lets him be
+      const d = fromHome(q), lim = q === mgr.engaged ? rad * 2 : rad;
+      if (d < lim && d < bd) { bd = d; foe = q; }
+    }
+    if (!foe) return;
+    if (m.state === 'feast') m.feastFrom = home;
+    m.defFoe = foe; m.backTo = home; m.guardR = rad + Math.hypot(cx - pw.head.x, cz - pw.head.z); m.setState('defend'); m.hp = Math.max(m.hp, 80); foe.defHits = 0;
+    if (this.world.sfx) this.world.sfx.play('roar', Math.max(0.2, Math.min(0.8, 1 - this.dist(m) / 1500)));
+    P.say(`Your mate charges at ${foe === mgr.engaged ? 'the rival fighting you' : courting(foe) ? `the ${foe.sex === 'M' ? 'male' : 'female'} courting you` : `a ${bodyLength(foe.L)} m worm that came too close`}!${courting(foe) ? ' (Dance with him (K) if you want him: your mate will back off.)' : ''}`, 6);
+  }
+  // Your mate grows as you do: filtering plankton as it swims (a bit faster than
+  // you'd get from the same sand, as it never stops to fight or explore).
+  growMate(m, dt) {
+    if (m.giant || m.worm.pose || (this.pair && this.pair.r === m)) return;
+    const w = m.worm, f = food(w.head.x, w.head.z);
+    const swim = Math.max(0.35, Math.min(1.5, m.speed / cruiseSpeed(m.L)));
+    m.xp = (m.xp || 0) + f * 21 * Math.pow(m.L, 0.8) * swim * dt * foodK(w) * 1.3;
+    if (m.xp < xpNeeded(m.L)) return;
+    m.xp -= xpNeeded(m.L);
+    const before = bodyLength(m.L);
+    m.grow(nextL(m.L));
+    const after = bodyLength(m.L);
+    if (Math.floor(after / 10) > Math.floor(before / 10)) this.player.say(`Your mate has grown: ${after} m long now.`, 3);
+  }
+
+  // A partner you've chosen: you're dancing with him (he's courting you, or
+  // watching your dance), or already mating. Your mates leave him be.
+  accepted(q) {
+    const P = this.player;
+    return q !== this.rivals.engaged && ((this.pair && this.pair.r === q) || (P.dancing && (q === this.suitorR || q === this.target)));
+  }
+
+  defendHit(m, o) {
+    const P = this.player, mgr = this.rivals, S = this.world.sfx;
+    if (S) S.play('ram', Math.max(0, Math.min(0.8, 1 - this.dist(o) / 1500)));
+    o.defHits = (o.defHits || 0) + 1;
+    if (o === mgr.engaged) return;   // fighting you: every blow counts toward your win
+    if (o.hp < 70 || o.defHits >= 2) {
+      // Driven off.
+      if (this.suitorR === o) this.suitorR = null;
+      if (this.second === o) this.second = null;
+      if (this.duel && (this.duel.a === o || this.duel.b === o)) this.duel = null;
+      o.duelFoe = null; o.setState('roam'); o.flee = true; o.fleeFast = true; o.fleeFar = (m.guardR || 300) * 1.6; o.cooldown = 120; o.courtCD = 600; o.courtWhy = 'your mate drove him off'; o.hp = Math.max(o.hp, 20);
+      P.say(`Your mate drives the ${bodyLength(o.L)} m worm away!`, 4);
+    }
+  }
+
+  // ---- a rival male fighting you (a male) for a female
+  startContest(f) {
+    const P = this.player, mgr = this.rivals, pw = P.worm;
+    let m = null, bd = Infinity;
+    for (const q of mgr.list) {
+      if (q.removed || q.sex !== 'M' || q.child || q.state !== 'roam' || !similar(q.L, pw.L) || q.myMate) continue;
+      const d = this.dist(q);
+      if (d < this.courtRange() && d < bd) { bd = d; m = q; }
+    }
+    if (!m) { const k = Math.min(400, this.courtRange()); m = mgr.spawn(k * 0.5, k, Math.max(ADULT_L, Math.round(pw.L * rnd(0.95, 1.2) * 10) / 10)); if (m) m.sex = 'M'; }
+    if (!m) return false;
+    mgr.engage(m);
+    m.flee = false; m.lurkPit = null; m.cooldown = 0; m.path = null; m.bestD = Infinity; m.stuckT = 0; m.blockedT = 0; m.planT = 0;
+    m.giveUpT = 200; m.setState('approach');
+    f.setState('await'); f.contestWon = false;
+    P.dancing = false;
+    this.contest = { f, m, t: 0 };
+    if (this.world.sfx) this.world.sfx.play('roar', 0.9);
+    P.say(`Before she can answer, a rival male (M, ${bodyLength(m.L)} m) charges in to fight you for her! Beat him and she'll almost surely (95%) dance with you.`, 7);
+    return true;
+  }
+  updateContest(dt) {
+    const C = this.contest, P = this.player, mgr = this.rivals;
+    if (!C) return;
+    C.t += dt;
+    const { f, m } = C;
+    if (f.removed || f.state !== 'await') { this.contest = null; return; }
+    if (m.state === 'beaten' || m.hp <= 0) {
+      this.contest = null;
+      f.contestWon = true; f.t = 0;
+      return;
+    }
+    if (C.lost || m.removed || mgr.engaged !== m || C.t > 240) {
+      this.contest = null;
+      f.setState('roam'); f.courtCD = 300; f.cooldown = 60;
+      if (!C.lost) P.say('You didn\'t fight for her, so she has lost interest.', 5);
+    }
+  }
+
+  // A line for the HUD.
+  status() {
+    const P = this.player;
+    if (P.stage !== 'worm') return '';
+    if (this.duel) return `<b style="color:#6fa8ff">Two males are fighting over you!</b> The winner will court you<br>`;
+    if (this.contest) return `<b style="color:#ffb347">Fight the rival male for her!</b> Win, and she says yes 95% of the time<br>`;
+    const won = this.rivals.list.find((r) => r.contestWon && r.state === 'await' && !r.removed);
+    if (won && !P.dancing) return `<b style="color:#ffb3d9">She's waiting for you</b>: dance (K) near her, 95% chance of a yes<br>`;
+    const sc = this.rivals.engaged;
+    if (sc && sc.scorned) {
+      const left = Math.ceil(15 - (sc.deepT || 0));
+      const w = P.worm, thin = !P.deep && surfaceInfo(w.head.x, w.head.z).depth <= w.R * 2 + w.D + 1;
+      return `<b style="color:#ff8a70">She's furious!</b> ${P.deep ? `Hiding deep: she forgets you in <b>${left} s</b>` : thin ? `The sand here is too thin to hide in: find deeper sand, then dive (Z) and stay down ${left} s` : `Dive (Z) and stay deep: she forgets you after ${left} s down`}<br>`;
+    }
+    if (this.pair) return this.pair.phase === 'answer' ? `<b style="color:#ffb3d9">Courting</b>: ${this.word(this.pair.r)} dances back, keep dancing (K)<br>` : '<b style="color:#ffb3d9">Mating…</b><br>';
+    if (this.suitorR) {
+      const r = this.suitorR, h = P.worm.head, ns = (r.scars || []).length;
+      return `<b style="color:#6fa8ff">A male is courting you</b>, ${Math.round(this.dist(r))} m ${compass(r.head.x - h.x, r.head.z - h.z)}${r.isDeep ? ' (coming under the sand)' : ''}: K dance back · swim away or attack to refuse<br>` +
+        (r.evaluated ? `<span class="dim">His scars: <b style="color:#ffcf8a">${ns}</b>. ${fatherText(ns)}</span><br>`
+          : `<span class="dim">Swim a full circle round him to look him over: ${Math.round(this.inspectShare(r) * 100)}%</span><br>`);
+    }
+    if (P.dancing) {
+      const t = this.target;
+      const n = (P.scars || []).length;
+      return `<b style="color:#ffb3d9">Dancing</b> (K to stop)${t ? (t.state === 'inspect' ? `: she's circling you, looking you over: ${Math.round(Math.min(1, Math.abs(t.insSwept || 0) / (Math.PI * 2 * 0.9)) * 100)}%` : `: a ${t.sex === 'F' ? 'female' : 'male'} is watching${t.watchT > 0 ? '…' : ''}`) : ''}<br>` +
+        (P.sex === 'F' ? '<span class="dim">Chance of a yes: 100% (a male never turns down a female who dances for him)</span><br>'
+          : `<span class="dim">Chance of a yes: ${Math.round(this.chance(t) * 100)}%${t && t.contestWon ? ' (you won her in a fight)' : n ? ` (${n} scar${n > 1 ? 's' : ''}: +${n * 5}%)` : ' (each scar adds 5%)'}</span><br>`);
+    }
+    if (P.gravid) return '<b style="color:#ffb3d9">Carrying eggs</b>: dive (Z) and press G to lay them<br>';
+    return '';
+  }
+}

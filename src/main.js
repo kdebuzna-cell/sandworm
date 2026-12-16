@@ -1,0 +1,719 @@
+import * as THREE from 'three';
+import { HALF, surfaceInfo, SEED, BASE } from './terrain.js';
+import { ChunkManager } from './chunks.js';
+import { makeTerrainMaterial } from './material.js';
+import { buildBase } from './base.js';
+import { SpiceFields } from './spice.js';
+import { Particles, Tracers, Shadows } from './effects.js';
+import { ConvoyManager } from './convoy.js';
+import { WormManager } from './worms.js';
+import { Debris } from './debris.js';
+import { animateKit } from './kit.js';
+import { Minimap } from './minimap.js';
+import { ScalePanel } from './scale.js';
+import { setSpiceFields, tickEcology, WaterView, senseImage, PlanktonCarpet } from './ecology.js';
+import { PlanktonSwarm, Grains } from './plankton.js';
+import { MakerFlocks } from './makers.js';
+import { Pits, DIG_TIME, PIT_LIFE } from './pits.js';
+import { SandFolk } from './folk.js';
+import { Player, xpNeeded, bodyLength, mouthText, WORM_SENSE_SPAN } from './player.js';
+import { Rivals } from './rivals.js';
+import { critterTime } from './critters.js';
+import { Weather, STORM_FOG } from './weather.js';
+import { Mating } from './mating.js';
+import { Brood } from './brood.js';
+import { Net } from './net.js';
+import { Sound } from './audio.js';
+import { readSave, writeSave, clearSave, applySave, describe as describeSave, canSave } from './save.js';
+
+// ---------- renderer & scene ----------
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+// Sharpness: on a high-resolution screen, drawing every pixel can cost more
+// than the game can afford. The pixel ratio starts at the screen's own (up
+// to 2) and is eased down when frames run slow, back up when there's room.
+const PR_MAX = Math.min(window.devicePixelRatio, 2), PR_MIN = Math.min(PR_MAX, 1);
+let pixelRatio = PR_MAX;
+renderer.setPixelRatio(pixelRatio);
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.0;
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+const HAZE = new THREE.Color('#e0a27c');
+scene.background = HAZE.clone();
+scene.fog = new THREE.Fog(HAZE, 1500, 4000);
+
+const camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.05, 14000);
+
+// Low afternoon sun so the dunes cast strong light/shade contrast.
+const sun = new THREE.DirectionalLight('#ffe6c8', 3.6);
+sun.position.set(-0.55, 0.42, 0.72).multiplyScalar(1000);
+scene.add(sun);
+scene.add(new THREE.HemisphereLight('#ffc9a0', '#8a3a18', 0.7));
+
+const { material, uSeismic, uSpice, uPlank, uPlankRect, uPits, uCaves } = makeTerrainMaterial(renderer);
+const chunks = new ChunkManager(scene, material);
+
+// ---------- world: stronghold, spice, convoys ----------
+const world = { scene, threats: [] };
+world.dust = new Particles(scene, 16000);   // room for a huge worm's sandstorm
+world.sparks = new Particles(scene, 3000, true);
+world.tracers = new Tracers(scene, world.dust, world.sparks);
+world.shadows = new Shadows(scene);
+const base = buildBase(scene);
+world.fields = new SpiceFields(scene);
+world.fields.uSpice = uSpice;
+const carpet = new PlanktonCarpet({ uPlank, uPlankRect });
+world.convoys = new ConvoyManager(world);
+world.sand = new Particles(scene, 9000);
+world.worms = new WormManager(world, material);
+world.debris = new Debris(world);
+world.threats = [...world.worms.list];      // gunships shoot at worms near the surface
+
+// ---------- the small life of the sand, and you ----------
+setSpiceFields(world.fields.list);
+world.swarm = new PlanktonSwarm(scene);
+world.grains = new Grains(scene);
+world.flocks = new MakerFlocks(world);
+world.water = new WaterView(scene);
+const player = new Player(world, world.swarm, world.grains, world.flocks);
+world.weather = new Weather(world);
+world.mating = new Mating(world, player);
+world.brood = new Brood(world, player);
+const net = new Net(world, player);   // multiplayer (net.js)
+world.net = net;
+world.sfx = new Sound();
+let atHome = true;   // the home screen is up: the desert turns slowly behind it
+world.player = player;
+world.rivals = new Rivals(world, player);
+world.pits = new Pits(world, material, uPits);
+world.folk = new SandFolk(world, uCaves);
+world.swarm.pits = world.pits;
+world.threats.push(player);
+let playing = true, lastStage = 'plankton', lastL = null, zoomTo = 0;
+const input = { f: 0, r: 0, sprint: false, action: false, hold: false, dive: false, lurk: false };
+
+// ---------- camera rig ----------
+// The camera orbits a target point on the ground, always looking down at it.
+// Lowest camera tilt (F, or dragging): about 5° above the sand, a side-on view.
+const PITCH_MIN = 0.09;
+const rig = { x: BASE.x, z: BASE.z + 150, y: BASE.h, dist: 2600, yaw: 0.5, pitch: 0.75 };
+let follow = null;          // convoy or worm the camera is tracking (C / N keys)
+let followIndex = -1;
+const MIN_DIST = 20, MAX_DIST = 2200;
+const keys = new Set();
+// The same name for a key whether Shift is down or not: '+' is '=', '_' is '-'.
+// (Otherwise pressing '=' with Shift and letting go of Shift first left '+'
+// held for ever, and the camera zoomed in or out with no end.)
+const SHIFTED = { '+': '=', '_': '-' };
+const keyName = (e) => { const k = e.key.toLowerCase(); return SHIFTED[k] || k; };
+
+window.addEventListener('keydown', (e) => {
+  if (e.target !== document.body || atHome) return;
+  const k = keyName(e);
+  // Cmd shortcuts (like Cmd + or Cmd - to zoom the page) aren't game keys: on
+  // a Mac the browser never says when you let go of the key held with Cmd.
+  if (e.metaKey && k !== 'meta') return;
+  // Ctrl+Shift+X: fill your bar and move on to the next stage (or level).
+  if (k === 'x' && e.ctrlKey && e.shiftKey) {
+    e.preventDefault();
+    if (e.repeat) return;
+    if (playing) { player.skipAhead(); flash('Bar filled: on to the next stage'); }
+    else flash('Press P to take control of your creature first');
+    return;
+  }
+  if (k === ' ') e.preventDefault();
+  if (!e.repeat) {
+    if (k === ' ') input.action = true;
+    if (k === 'z') input.dive = true;
+    if (k === 'l') input.lurk = true;
+  }
+  keys.add(k);
+  if (k === 'p') setPlaying(!playing);
+  if (k === 'm') flash(world.sfx.toggleMute() ? 'Sound off (M)' : 'Sound on (M)');
+  if (playing && !e.repeat) {
+    if (k === 'k') world.mating.toggleDance();
+    if (k === 'g') world.mating.layEggs();
+    if (k === 'j') { if (player.takeOverT > 0) world.brood.takeOver(); else flash(world.brood.young.length ? 'J works just after you die: carry on as one of your young' : 'You have no young yet'); }
+  }
+  if (k === 'o' && playing && !e.repeat) { player.passive = !player.passive; flash(player.passive ? 'Passive ON: you won\'t hurt worms that aren\'t attacking you (O)' : 'Passive OFF (O)'); }
+  if (k === 'u' && playing && !e.repeat) { player.noDig = !player.noDig; if (player.noDig) player.digS = null; flash(player.noDig ? 'Funnel digging OFF: circling under the sand won\'t dig a pit (U)' : 'Funnel digging ON (U)'); }
+  if (k === 'v') { minimap.sense = !minimap.sense; minimapTimer = 0; }
+  if (playing && 'cbtn'.includes(k)) { flash('Press P to leave your creature and watch the wider desert'); return; }
+  if (k === 'x') toggleSeismic();
+  if (k === 'h') document.getElementById('help').classList.toggle('hidden');
+  if (k === 'c') cycleFollow();
+  if (k === 'b') { follow = null; rig.x = BASE.x; rig.z = BASE.z + 150; rig.dist = Math.max(rig.dist, 2200); }
+  if (k === 't') {
+    const w = world.worms.summon(rig.x, rig.z);
+    flash(w ? 'A worm is coming…' : 'Sand too shallow here for a worm');
+  }
+  if (k === 'n') followNearestWorm();
+});
+
+function setPlaying(on) {
+  playing = on;
+  document.body.classList.toggle('playing', on);
+  if (on) {
+    if (!player.placed) player.place();
+    follow = player; const r = player.camRange(); rig.dist = r.def; rig.pitch = 0.95;
+    const f = player.focus(); rig.x = f.x; rig.z = f.z; rig.y = f.y;
+  }
+  else { follow = null; rig.dist = Math.max(rig.dist, 300); }
+}
+
+function followNearestWorm() {
+  let best = null, bd = Infinity;
+  for (const w of world.worms.list) {
+    if (w.dormant) continue;
+    const d = Math.hypot(w.head.x - rig.x, w.head.z - rig.z) * (w.state === 'deep' ? 3 : 1);
+    if (d < bd) { bd = d; best = w; }
+  }
+  follow = best;
+  rig.dist = Math.min(Math.max(rig.dist, 700), 1400);
+}
+
+let flashText = '', flashTime = 0;
+function flash(text) { flashText = text; flashTime = 3; }
+
+function cycleFollow() {
+  const list = world.convoys.list;
+  if (!list.length) return;
+  followIndex = (followIndex + 1) % list.length;
+  follow = list[followIndex];
+  rig.dist = Math.min(Math.max(rig.dist, 500), 900);
+}
+window.addEventListener('keyup', (e) => {
+  const k = keyName(e);
+  keys.delete(k);
+  if (k === 'meta') keys.clear();   // anything pressed with Cmd won't report its release
+});
+window.addEventListener('blur', () => keys.clear());
+document.addEventListener('visibilitychange', () => keys.clear());
+
+renderer.domElement.addEventListener('wheel', (e) => {
+  e.preventDefault();
+  zoomTo = 0;
+  const lim = playing ? player.camRange() : { min: MIN_DIST, max: MAX_DIST };
+  rig.dist = THREE.MathUtils.clamp(rig.dist * Math.exp(e.deltaY * 0.0012), lim.min, lim.max);
+}, { passive: false });
+
+let drag = null;
+// Two-finger press-and-drag on a trackpad (right button; Control-click works
+// too) turns the camera. While playing, that also sets which way is forward:
+// your creature turns to face where the camera looks, and W swims that way.
+renderer.domElement.addEventListener('pointerdown', (e) => {
+  const look = e.button === 2 || (e.button === 0 && e.ctrlKey);
+  drag = { x: e.clientX, y: e.clientY, button: look ? 2 : e.button };
+  if (look && playing) document.body.classList.add('looking');
+  renderer.domElement.setPointerCapture(e.pointerId);
+});
+renderer.domElement.addEventListener('pointermove', (e) => {
+  if (!drag) return;
+  const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+  drag.x = e.clientX; drag.y = e.clientY;
+  if (drag.button === 2 || e.shiftKey) {           // right-drag: rotate / tilt
+    rig.yaw -= dx * 0.013;
+    rig.pitch = THREE.MathUtils.clamp(rig.pitch + dy * 0.008, PITCH_MIN, 1.55);
+  } else if (!playing) {                            // left-drag: pan
+    follow = null;
+    const mPerPx = (2 * rig.dist * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2))) / window.innerHeight;
+    const fx = -Math.sin(rig.yaw), fz = -Math.cos(rig.yaw);
+    const rx = Math.cos(rig.yaw), rz = -Math.sin(rig.yaw);
+    const fwd = dy * mPerPx / Math.max(0.35, Math.sin(rig.pitch));
+    rig.x += -rx * dx * mPerPx + fx * fwd;
+    rig.z += -rz * dx * mPerPx + fz * fwd;
+  }
+});
+const endDrag = () => { drag = null; document.body.classList.remove('looking'); };
+renderer.domElement.addEventListener('pointerup', endDrag);
+renderer.domElement.addEventListener('pointercancel', endDrag);
+window.addEventListener('blur', endDrag);
+renderer.domElement.addEventListener('contextmenu', (e) => e.preventDefault());
+
+function updateRig(dt) {
+  const speed = rig.dist * 0.9 * (keys.has('shift') ? 3 : 1);
+  const fx = -Math.sin(rig.yaw), fz = -Math.cos(rig.yaw);
+  const rx = Math.cos(rig.yaw), rz = -Math.sin(rig.yaw);
+  let mf = 0, mr = 0;
+  if (keys.has('w') || keys.has('arrowup')) mf += 1;
+  if (keys.has('s') || keys.has('arrowdown')) mf -= 1;
+  if (keys.has('d') || keys.has('arrowright')) mr += 1;
+  if (keys.has('a') || keys.has('arrowleft')) mr -= 1;
+  if (playing) {
+    input.f = mf; input.r = mr; input.sprint = keys.has('shift'); input.hold = keys.has(' ');
+    const qe = keys.has('q') || keys.has('e');
+    input.look = !!(drag && drag.button === 2) || qe;
+    // Chase camera: when you steer with the keys, the camera swings round
+    // behind you, so forward on screen stays forward for W.
+    // (Not while S is held: you're swimming toward the camera, so it stays put.)
+    if (!input.look && (mf > 0 || (mr && mf === 0)) && player.placed) {
+      const behind = player.yaw - Math.PI;
+      let d = behind - rig.yaw; d = Math.atan2(Math.sin(d), Math.cos(d));
+      rig.yaw += d * Math.min(1, dt * 2.2);
+    }
+    mf = 0; mr = 0;
+    follow = player;
+  }
+  if (mf || mr) follow = null;
+  if (follow) {
+    if (follow.removed) follow = null;
+    else {
+      const p = follow.focus();
+      const k = playing ? Math.min(1, dt * 10) : Math.min(1, dt * 3);
+      rig.x += (p.x - rig.x) * k;
+      rig.z += (p.z - rig.z) * k;
+    }
+  }
+  rig.x += (fx * mf + rx * mr) * speed * dt;
+  rig.z += (fz * mf + rz * mr) * speed * dt;
+  if (keys.has('q')) rig.yaw += 1.2 * dt;
+  if (keys.has('e')) rig.yaw -= 1.2 * dt;
+  if (keys.has('r')) rig.pitch = Math.min(1.55, rig.pitch + 0.8 * dt);
+  if (keys.has('f')) rig.pitch = Math.max(PITCH_MIN, rig.pitch - 0.8 * dt);
+  const zl = playing ? player.camRange() : { min: MIN_DIST, max: MAX_DIST };
+  if (keys.has('=')) { rig.dist = rig.dist * (1 - 1.5 * dt); zoomTo = 0; }
+  if (keys.has('-')) { rig.dist = rig.dist * (1 + 1.5 * dt); zoomTo = 0; }
+  rig.dist = THREE.MathUtils.clamp(rig.dist, zl.min, zl.max);
+
+  const lim = HALF - 300;
+  rig.x = THREE.MathUtils.clamp(rig.x, -lim, lim);
+  rig.z = THREE.MathUtils.clamp(rig.z, -lim, lim);
+
+  const ground = surfaceInfo(rig.x, rig.z).surface;
+  // When following a convoy, aim at the aircraft rather than the sand below it.
+  const focusY = follow ? follow.focus().y : ground;
+  rig.y += (focusY - rig.y) * Math.min(1, dt * (playing ? 10 : 4));
+  const near = THREE.MathUtils.clamp(rig.dist * 0.02, 0.03, 1);
+  if (Math.abs(camera.near - near) > near * 0.2) { camera.near = near; camera.updateProjectionMatrix(); }
+
+  const cp = Math.cos(rig.pitch), sp = Math.sin(rig.pitch);
+  camera.position.set(
+    rig.x + Math.sin(rig.yaw) * cp * rig.dist,
+    rig.y + sp * rig.dist,
+    rig.z + Math.cos(rig.yaw) * cp * rig.dist,
+  );
+  const below = surfaceInfo(camera.position.x, camera.position.z).surface + Math.min(6, rig.dist * 0.15);
+  // Keep a line of sight: if a dune or rock stands between the camera and
+  // what it's looking at (likely when tilted low), lift the camera over it.
+  // (Seen from the sand above it when it's under; the ground right round it is skipped.)
+  let need = below;
+  const margin = Math.min(8, rig.dist * 0.04);
+  const fy = Math.max(rig.y, surfaceInfo(rig.x, rig.z).surface + margin);
+  for (let i = 2; i < 12; i++) {
+    const t = i / 12, x = rig.x + (camera.position.x - rig.x) * t, z = rig.z + (camera.position.z - rig.z) * t;
+    const h = surfaceInfo(x, z).surface + margin;
+    need = Math.max(need, fy + (h - fy) / t);
+  }
+  need = Math.min(need, fy + rig.dist * 0.7);
+  rig.lift = (rig.lift || 0) + (Math.max(0, need - camera.position.y) - (rig.lift || 0)) * Math.min(1, dt * 5);
+  camera.position.y += rig.lift;
+  if (camera.position.y < below) camera.position.y = below;
+  // A short jolt when your worm bursts out of the sand or slams back in.
+  const sh = playing && !follow && player.stage === 'worm' ? Math.min(1, player.shake || 0) : 0;
+  if (sh > 0.01) {
+    const t = performance.now() / 1000, amp = sh * sh * rig.dist * 0.012;
+    camera.position.x += Math.sin(t * 37) * amp; camera.position.y += Math.sin(t * 43 + 1) * amp; camera.position.z += Math.sin(t * 31 + 2) * amp;
+  }
+  camera.lookAt(rig.x, rig.y, rig.z);
+}
+
+// ---------- HUD ----------
+const hud = document.getElementById('hud');
+const legend = document.getElementById('legend');
+function toggleSeismic() {
+  uSeismic.value = uSeismic.value > 0.5 ? 0 : 1;
+  legend.classList.toggle('hidden', uSeismic.value < 0.5);
+}
+
+function describe(info) {
+  if (info.rock) return 'Rock outcrop';
+  if (info.depth < 15) return 'Thin sand over rock';
+  if (info.depth < 50) return 'Sand over buried rock';
+  return 'Deep sand';
+}
+
+let hudTimer = 0, frames = 0, fps = 0, fpsTimer = 0;
+function updateHud(dt) {
+  frames++; fpsTimer += dt;
+  if (fpsTimer >= 0.5) { fps = Math.round(frames / fpsTimer); frames = 0; fpsTimer = 0; }
+  hudTimer -= dt;
+  if (hudTimer > 0) return;
+  hudTimer = 0.1;
+  if (playing) { const mp = net.hudLine(compass); hud.innerHTML = playerHud() + (mp ? "<br>" + mp : ""); return; }
+  const info = surfaceInfo(rig.x, rig.z);
+  hud.innerHTML =
+    `<b>${describe(info)}</b><br>` +
+    `Sand depth: <b>${info.rock ? '—' : info.depth.toFixed(0) + ' m'}</b><br>` +
+    `Surface elevation: ${info.surface.toFixed(0)} m<br>` +
+    `Bedrock at: ${info.bed.toFixed(0)} m<br>` +
+    `Position: ${(rig.x / 1000).toFixed(2)}, ${(rig.z / 1000).toFixed(2)} km<br>` +
+    `Camera height: ${rig.dist.toFixed(0)} m<br>` +
+    convoyLine() +
+    `<span class="dim">${fps} fps · ${chunks.chunks.size} chunks · seed ${SEED}</span>`;
+}
+
+const STATE_LABEL = {
+  spawn: 'Loading at the stronghold', ascend: 'Climbing', transit: 'In flight', descend: 'Descending',
+  lower: 'Lowering harvester', release: 'Releasing harvester', climbAway: 'Pulling away', standby: 'Standing by',
+  fetch: 'Coming to collect', cablesDown: 'Dropping cables', grab: 'Clamping on', hoist: 'Lifting harvester', home: 'Delivered',
+};
+const COMPASS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
+const WORM_STATE = { deep: 'deep under the sand', surface: 'swimming near the surface', breach: 'BREACHING' };
+function convoyLine() {
+  const n = world.convoys.list.length;
+  let s = `Convoys out: ${n}`;
+  // Nearest tremor.
+  let near = null, nd = Infinity;
+  for (const w of world.worms.list) {
+    if (w.state === 'deep') continue;
+    const d = Math.hypot(w.head.x - rig.x, w.head.z - rig.z);
+    if (d < nd) { nd = d; near = w; }
+  }
+  if (near && nd < 5000) {
+    const dir = COMPASS[Math.round(((Math.atan2(near.head.x - rig.x, -(near.head.z - rig.z)) / (Math.PI * 2)) * 8 + 8)) % 8];
+    s += `<br><b style="color:#ffb27a">${near.state === 'breach' ? 'Worm breaching' : 'Tremor'}</b>: ${(nd / 1000).toFixed(1)} km ${dir}`;
+  }
+  if (flashTime > 0) s += `<br><b>${flashText}</b>`;
+  if (follow && follow.D) {
+    const w = follow;
+    s += `<br><b>Following a worm</b>: ${WORM_STATE[w.state]}` +
+      `<br>${w.D.toFixed(0)} m wide · ${w.L.toFixed(0)} m long` +
+      (w.hunt ? '<br><b style="color:#ff8a70">Hunting a harvester</b>' : w.retreat > 0 ? '<br>Driven off by gunfire' : '');
+  } else if (follow && follow.thopters) {
+    const f = follow;
+    const hv = f.lost ? '<b style="color:#ff8a70">swallowed by a worm</b>' : f.attached ? 'carried' : f.harvesterMode === 'harvest' ? 'harvesting' : f.harvesterMode;
+    s += `<br><b>Following convoy ${f.id + 1}</b>: ${STATE_LABEL[f.carrierState] || f.carrierState}` +
+      `<br>Harvester: ${hv} · escorts: ${f.thopters.length}` +
+      (f.field ? `<br>Field spice left: ${(f.field.amount * 100).toFixed(0)}%` : '') +
+      (f.threat ? '<br><b style="color:#ff8a70">Escorts engaging!</b>' : '');
+  }
+  return s + '<br>';
+}
+
+const bar = (v, color = '#ffd59e') => `<span class="bar"><span style="width:${Math.round(Math.max(0, Math.min(1, v)) * 100)}%;background:${color}"></span></span>`;
+const level = (v) => (v > 0.66 ? 'rich' : v > 0.33 ? 'fair' : v > 0.08 ? 'poor' : 'none');
+// The pit line on the HUD: digging one, lurking in it, stuck in someone else's, or yours nearby.
+const pitClock = (pit) => { const t = Math.max(0, PIT_LIFE - pit.age); return `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`; };
+function pitLine(p) {
+  if (p.ridden) {
+    const r = p.ridden, d = r.dest;
+    return `<b style="color:#ffb86b">Ridden by sand folk!</b> They let go once you're worn out (stamina)<br>` +
+    (r.t < r.grace ? `<span class="dim">Fresh: your stamina holds for ${Math.ceil(r.grace - r.t)} s more</span><br>` : '') +
+    (d && d.home ? `Heading for their settlement ${(Math.hypot(d.x - p.x, d.z - p.z) / 1000).toFixed(1)} km ${compass(d.x - p.x, d.z - p.z)}<br>` : '') +
+    `<span class="dim">A/D: pull against them (tires you faster) · Z: can't dive, it hurts</span><br>`;
+  }
+  if (p.exhaustT > 0) return `<b style="color:#c9b08a">Worn out</b>: you can only crawl for a few seconds<br>`;
+  if (p.lurk) {
+    const pit = p.lurk;
+    return `<b style="color:#e8c9a0">Lurking</b> at the bottom of your pit · food there ${bar(Math.min(1, pit.food / 1.5), '#9be07a')}<br>` +
+      `<span class="dim">Fills in ${pitClock(pit)} · L or W: climb out</span><br>`;
+  }
+  if (p.trappedIn) return `<b style="color:#ff7a5a">Stuck in a rival's pit!</b> Dive (Z) to slip out under the sand<br>`;
+  const s = p.digS;
+  if (p.noDig && p.deep) return `<span class="dim">Funnel digging off · U: turn it back on</span><br>`;
+  if (s && s.prog > 0.4 && p.deep && (s.turnT || 0) < 0.6) { const k = s.pit && !s.pit.removed ? Math.max(s.pit.dig, Math.min(1, s.prog / DIG_TIME)) : Math.min(1, s.prog / DIG_TIME); return `Digging a pit ${bar(k, '#e8c9a0')} ${Math.round(k * 100)}%<br>`; }
+  const own = world.pits.list.find((q) => q.owner === p && !q.collapsing && Math.hypot(q.x - p.x, q.z - p.z) < q.r * 3);
+  if (own) return `Your pit: ${own.digging ? 'digging…' : 'fills in ' + pitClock(own)}${Math.hypot(own.x - p.x, own.z - p.z) < own.r && !own.digging ? ' · <b>L</b>: lurk at the bottom' : ''}<br>`;
+  return '';
+}
+
+const STAGE = { plankton: 'Worm larva (sand plankton)', morph: 'Changing…', maker: 'Sandling', cyst: 'In the cyst', worm: 'Sandworm' };
+function compass(dx, dz) {
+  // Bearing on screen terms is meaningless; use the map's compass (north = −z, as on the minimap).
+  return COMPASS[Math.round(((Math.atan2(dx, -dz) / (Math.PI * 2)) * 8 + 8)) % 8];
+}
+// A wild worm's scars, for the HUD: each one a fight it survived.
+const scarText = (r) => { const n = (r.scars || []).length; return n ? `, <span style="color:#ffcf8a">${n} scar${n > 1 ? 's' : ''}</span>` : ', no scars'; };
+const sexBadge = (x) => x === 'F' ? '<b style="color:#ff7fbf">F</b>' : '<b style="color:#6fa8ff">M</b>';
+// The nearest of the giant wild worms (the ones you can feel as tremors).
+function nearestGiant(p) {
+  let best = null;
+  for (const w of world.worms.list) {
+    if (!w.head || w.dormant) continue;
+    const d = Math.hypot(w.head.x - p.x, w.head.z - p.z);
+    if (!best || d < best.d) best = { w, d };
+  }
+  return best;
+}
+function playerHud() {
+  const p = player;
+  let s = `<b>${STAGE[p.stage]}</b> <b style="color:${p.sex === 'F' ? '#ff7fbf' : '#6fa8ff'}">${p.sex === 'F' ? 'F' : 'M'}</b>${p.passive ? ' <span class="dim">· passive</span>' : ''}<br>`;
+  if (p.stage === 'plankton' || p.stage === 'morph') {
+    s += `Growth ${bar(p.growth / 100)} ${(p.size * 100).toFixed(p.size < 0.1 ? 1 : 0)} cm of 25<br>` +
+      `Sunlight ${bar(p.sun || 0, '#ffe680')} ${p.buried ? '<i>buried</i>' : ''}<br>` +
+      `Minerals here: ${level(p.minerals || 0)}<br>` +
+      `<span class="dim">Eats: sunlight + mineral grains · Space: ${p.buried ? 'surface' : 'burrow (hide)'}</span><br>`;
+  } else if (p.stage === 'maker' || p.stage === 'cyst') {
+    s += `Size ${bar(Math.min(1, p.fed / 45))} ${(p.size * 100).toFixed(0)} cm<br>` +
+      `Water held ${bar(p.water / 100, '#9fd4ee')} ${Math.floor(p.water)}%<br>` +
+      (p.inWater ? 'Sense: <b>water here</b> — stay and soak it up<br>' : p.sense ? `Sense: ${p.sense.label} (${Math.round(p.sense.d)} m)<br>` : 'Sense: no moisture nearby<br>') +
+      `<span class="dim">Eats plankton at the surface · Space: ${p.buried ? 'surface (to eat)' : 'burrow (swim faster)'}</span><br>`;
+  } else {
+    const L = p.worm.L, need = xpNeeded(L);
+    s += `Level <b>${p.level}</b> · ${bodyLength(L)} m long · ${mouthText(L)}<br>` +
+      `Growth ${bar(p.xp / need)} ${Math.floor(p.xp)} / ${need}<br>` +
+      `Health ${bar(p.hp / p.maxHp, p.hp < p.maxHp * 0.4 ? '#ff7a5a' : '#9be07a')} <b>${Math.max(0, Math.round(p.hp))}</b>/${p.maxHp}<br>` +
+      `Plankton here: ${level(p.foodHere || 0)} ${p.deep ? '· <i>deep</i>' : ''}<br>` +
+      (p.thump ? `Vibration: ${p.thump.what === 'thumper' ? 'a thumper beating the sand' : 'a machine thumping'} ${(p.thump.d / 1000).toFixed(1)} km ${compass(p.thump.x - p.x, p.thump.z - p.z)}<br>` : '') +
+      `Feeding: ${p.feeding ? ((p.foodHere || 0) > 0.05 ? '<b style="color:#9be07a">yes</b>' : 'yes, but nothing here') : p.air ? 'no (in the air)' : 'no (too deep)'}<br>` +
+      (p.sense ? `Sense: best plankton ${p.sense.here ? '<b>here</b>' : Math.round(p.sense.d) + ' m ' + compass(p.sense.x - p.x, p.sense.z - p.z)}<br>` : '') +
+      pitLine(p) +
+      (p.ridden ? '' : `<span class="dim">Z: ${p.deep ? 'rise to feed' : 'dive (faster, hidden)'} · ${p.deep ? 'Space: launch out of the sand · ' : ''}Shift: surge</span><br>`);
+    // The nearest worm (or the one fighting you): male or female, size, how far and which way.
+    const rv = world.rivals.status();
+    const gi = nearestGiant(p);
+    const dist = (d) => (d >= 1000 ? (d / 1000).toFixed(1) + ' km' : Math.round(d) + ' m');
+    if (gi && (!rv || (!world.rivals.engaged && gi.d < rv.d))) {
+      s += `<b style="color:#e8c9a0">Nearest worm</b> ${sexBadge(gi.w.sex)}: a giant, ${Math.round(gi.w.L)} m long, ${dist(gi.d)} ${compass(gi.w.head.x - p.x, gi.w.head.z - p.z)}, ${gi.w.state === 'deep' ? 'deep below' : gi.w.state === 'breach' ? '<b style="color:#ff6a50">breaching!</b>' : 'at the surface'}<br>`;
+    } else if (rv) {
+      const engaged = world.rivals.engaged === rv.r;
+      s += `<b style="color:${rv.r.child ? '#bff0c8' : rv.r.myMate ? '#c89bff' : rv.fighting ? '#ffb347' : '#e8c9a0'}">${engaged ? 'Rival' : rv.r.child ? 'Nearest worm (your young)' : rv.r.myMate ? 'Nearest worm (your mate)' : 'Nearest worm'}</b> ${sexBadge(rv.r.sex)}: ${bodyLength(rv.r.L)} m (${rv.size})${rv.r.child ? '' : p.sex === 'F' && rv.r.sex === 'M' && !rv.r.evaluated && !rv.r.myMate ? ', <span class="dim">scars: ? (circle him to look him over)</span>' : scarText(rv.r)}, ${rv.fighting && rv.d < 150 ? '' : dist(rv.d) + ' ' + compass(rv.r.head.x - p.x, rv.r.head.z - p.z) + ', '}${rv.r.phase === 'windup' && rv.r.state === 'fight' ? '<b style="color:#ff6a50">' + rv.doing + '</b>' : rv.doing}<br>`;
+      if (rv.fighting) s += `Rival health ${bar(Math.max(0, rv.hp), '#ffb347')}<br><span class="dim">Ram with Shift · dive (Z) + launch (Space) into it · dodge with A/D or Z · swim away to flee</span><br>`;
+    }
+  }
+  // Current speed, counting the climb or fall during a launch.
+  const kmh = Math.round(Math.hypot(p.speed || 0, p.stage === 'worm' ? p.vy || 0 : 0) * 3.6);
+  // Your mate, wherever it is (purple on the map).
+  const shownR = p.stage === 'worm' ? (world.rivals.status() || {}).r : null;
+  for (const mate of p.stage === 'worm' ? (p.mates || []).filter((m) => !m.removed && m !== shownR) : []) {
+    const md = Math.hypot(mate.head.x - p.x, mate.head.z - p.z);
+    s += `<b style="color:#c89bff">Your mate</b> ${sexBadge(mate.sex)} (${bodyLength(mate.L)} m): ${md >= 1000 ? (md / 1000).toFixed(1) + ' km' : Math.round(md) + ' m'} ${compass(mate.head.x - p.x, mate.head.z - p.z)}, ${world.rivals.doing(mate)}<br>`;
+  }
+  s += world.mating.status() + world.brood.status();
+  s += `Stamina ${bar(p.stamina, '#c9b8ff')} <b>${kmh}</b> km/h<br>`;
+  const ws = p.tremorNear(1500);
+  if (ws) s += `<b style="color:#ffb27a">Tremor</b>: a giant ${Math.round(ws.d)} m away<br>`;
+  if (p.hunted) s += '<b style="color:#ff8a70">A sandling is coming for you! Space to burrow</b><br>';
+  if (p.inWater && p.stage === 'worm') s += '<b style="color:#ff8a70">WATER! It burns — get out!</b><br>';
+  if (p.msgT > 0) s += `<div class="msg">${p.msg}</div>`;
+  if (flashTime > 0) s += `<b>${flashText}</b><br>`;
+  return s + `<span class="dim">${fps} fps · P: watch the desert · V: sense map</span>`;
+}
+
+const senseEl = document.getElementById('sense');
+const veil = document.getElementById('veil');
+function updateSenseArrow() {
+  const sz = playing && !player.inWater && player.sense;
+  senseEl.style.display = sz ? 'block' : 'none';
+  if (sz) {
+    const b = Math.atan2(sz.x - player.x, sz.z - player.z);
+    const rot = rig.yaw + Math.PI - b;
+    senseEl.style.transform = `rotate(${rot}rad) translateY(-70px)`;
+    senseEl.style.opacity = (player.stage === 'worm' ? sz.here : sz.d < 3) ? 0.2 : 0.85;
+    senseEl.classList.toggle('food', player.stage === 'worm');
+  }
+  veil.style.opacity = playing ? (player.veil || 0) : 0;
+  veil.textContent = playing ? (player.veilText || '') : '';
+}
+
+const scalePanel = new ScalePanel();
+const minimap = new Minimap(world, (x, z) => { follow = null; rig.x = x; rig.z = z; });
+
+// ---------- loop ----------
+function viewRadii() {
+  const nearR = 600 + rig.dist * 0.45;
+  const farR = THREE.MathUtils.clamp(1700 + rig.dist * 1.3, 1700, 4300);
+  return { nearR, farR };
+}
+
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+
+const loading = document.getElementById('loading');
+let loaded = false;
+let last = performance.now();
+let minimapTimer = 0;
+
+// Each change is a trial: if the next 1.5 s don't show it was worth it, it's undone.
+const sharp = { t: 0, n: 0, holdUp: 0, holdDown: 0, trial: null };
+function tuneSharpness(raw) {
+  if (!loaded || document.hidden || raw > 250 || PR_MAX <= PR_MIN) { sharp.t = 0; sharp.n = 0; return; }
+  sharp.t += raw; sharp.n++;
+  if (sharp.t < 1500) return;
+  const fps = (sharp.n * 1000) / sharp.t, span = sharp.t; sharp.t = 0; sharp.n = 0;
+  sharp.holdUp -= span; sharp.holdDown -= span;
+  let next = pixelRatio;
+  const tr = sharp.trial;
+  if (tr) {
+    sharp.trial = null;
+    if (tr.down && fps < tr.fps * 1.1) { next = tr.from; sharp.holdDown = 30000; sharp.holdUp = 0; }   // blurrier but no faster: the drawing wasn't what was slow
+    else if (!tr.down && fps < Math.min(tr.fps * 0.92, 50)) { next = tr.from; sharp.holdUp = 30000; }   // sharper cost too much
+  } else if (fps < 48 && pixelRatio > PR_MIN && sharp.holdDown <= 0) {
+    next = Math.max(PR_MIN, pixelRatio - 0.25); sharp.trial = { down: true, from: pixelRatio, fps };
+  } else if (pixelRatio < PR_MAX && sharp.holdUp <= 0) {
+    // Smooth enough: try a little sharper (now and then, even when it isn't).
+    next = Math.min(PR_MAX, pixelRatio + 0.25); sharp.trial = { down: false, from: pixelRatio, fps };
+    sharp.holdUp = fps > 57 ? 3000 : 20000;
+  }
+  if (next !== pixelRatio) { pixelRatio = next; renderer.setPixelRatio(pixelRatio); renderer.setSize(window.innerWidth, window.innerHeight); }
+}
+
+function frame(now) {
+  tuneSharpness(now - last);
+  const dt = Math.min(0.05, (now - last) / 1000);
+  last = now;
+  updateRig(dt);
+
+  const { nearR, farR } = viewRadii();
+  scene.fog.near = farR * 0.45;
+  scene.fog.far = farR * 0.97;
+  chunks.update(rig.x, rig.z, nearR, farR);
+  chunks.process(loaded ? 9 : 40);
+  if (!loaded && chunks.missingWithin(nearR) === 0) {
+    loaded = true;
+    loading.classList.add('gone');
+  }
+
+  // Sandstorms: they close the fog in round you and tint the sky.
+  world.weather.update(dt, rig.x, rig.z, camera.position.y, player);
+  const st = world.weather.here;
+  if (st > 0.001) {
+    const nearS = Math.max(20, rig.dist * 0.35), farS = rig.dist * 1.3 + 160;
+    scene.fog.near += (nearS - scene.fog.near) * st; scene.fog.far += (farS - scene.fog.far) * st;
+  }
+  scene.fog.color.copy(HAZE).lerp(STORM_FOG, st); scene.background.copy(scene.fog.color);
+  if (atHome) rig.yaw += dt * 0.04;
+  // Autosave.
+  if (playing && !atHome && (saveT -= dt) <= 0) { saveT = 10; writeSave(player); }
+
+  const t = now / 1000;
+  flashTime -= dt;
+  critterTime.value = t;
+  tickEcology(dt);
+  if (playing) {
+    player.update(dt, input, rig.yaw);
+    world.rivals.viewR = farR;
+    world.rivals.update(dt);
+    world.mating.update(dt);
+    world.brood.update(dt);
+    // New body, new view: ease the camera to suit the size.
+    if (player.stage !== lastStage || (player.worm && player.worm.L !== lastL)) {
+      lastStage = player.stage; lastL = player.worm && player.worm.L;
+      zoomTo = player.camRange().def;
+    }
+    if (zoomTo) { rig.dist += (zoomTo - rig.dist) * Math.min(1, dt * 1.5); if (Math.abs(zoomTo - rig.dist) < 0.05 * zoomTo) zoomTo = 0; }
+  }
+  input.action = false; input.dive = false; input.lurk = false;
+  const cx = playing ? player.x : rig.x, cz = playing ? player.z : rig.z;
+  world.swarm.setCentre(cx, cz, playing ? player.swarmRadius() : 30);
+  world.swarm.visible = rig.dist < 120;
+  world.swarm.update(dt, t);
+  world.grains.update(dt, cx, cz, playing && player.stage === 'plankton');
+  world.pits.update(dt, player, cx, cz);
+  world.folk.update(dt, player, rig);
+  world.flocks.update(dt, { x: cx, z: cz }, world.swarm);
+  world.water.update({ x: cx, z: cz });
+  carpet.update(dt, cx, cz, playing && player.stage === 'worm' ? 1 : 0);
+  updateSenseArrow();
+  animateKit(t);
+  base.update(t);
+  world.worms.update(dt, rig, uSeismic.value > 0.5);
+  world.convoys.update(dt, t);
+  world.debris.update(dt);
+  world.tracers.update(dt, world.threats);
+  world.fields.update(dt, rig, world.sparks);
+  world.shadows.update();
+  world.dust.update(dt, camera, scene.fog);
+  world.sand.update(dt, camera, scene.fog);
+  world.sparks.update(dt, camera, scene.fog);
+
+  net.update(dt);
+  updateHud(dt);
+  soundLevels(dt);
+  // The sense map turns with you, so it's redrawn every frame while open.
+  if ((minimapTimer -= dt) <= 0 || minimap.sense) {
+    const slow = minimapTimer <= 0;
+    if (slow) minimapTimer = 0.25;
+    minimap.seismic = uSeismic.value > 0.5; minimap.storms = world.weather.list; minimap.brood = world.brood; minimap.player = player; minimap.rivals = world.rivals.list; minimap.players = net.mapDots(); minimap.senseSpan = player.stage === 'worm' ? WORM_SENSE_SPAN : player.stage === 'maker' ? 1200 : 400; minimap.draw(rig);
+    if (slow && playing) scalePanel.update(player);
+  }
+  renderer.render(scene, camera);
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+// Handy for debugging from the console.
+window.__desert = { net, renderer, sharpness: () => pixelRatio, scene, minimap, updateHud: () => updateHud, rig, camera, chunks, surfaceInfo, world, player, input, keys, setFollow: (c) => { follow = c; }, setPlaying, startGame: (s) => startGame(s) };
+
+// The steady sounds follow what's going on round you.
+function soundLevels() {
+  const S = world.sfx;
+  if (!S.ctx) return;
+  const p = player, w = p.worm;
+  let hiss = 0, rumble = 0, drone = 0;
+  if (playing && p.stage === 'worm' && w) {
+    const k = Math.min(1.5, p.speed / Math.max(1, p.cruise || p.speed || 1));
+    const big = Math.min(1, w.len / 300);
+    if (p.deep) rumble = Math.min(1, 0.25 + 0.5 * big) * Math.min(1, p.speed / 8);
+    else { hiss = Math.min(1, p.speed / 12) * (0.6 + 0.4 * big); rumble = 0.35 * big * Math.min(1, p.speed / 8); }
+  }
+  const cx = playing ? p.x : rig.x, cz = playing ? p.z : rig.z;
+  for (const c of world.convoys.list) {
+    if (c.lost || c.harvesterMode !== 'harvest') continue;
+    const d = Math.hypot(c.hvPos.x - cx, c.hvPos.z - cz);
+    drone = Math.max(drone, Math.pow(Math.max(0, 1 - d / 2500), 2));
+  }
+  S.levels({ storm: world.weather.here, hiss, rumble, drone });
+}
+
+// Home screen: Continue (if there's a save) or New game, then male or female.
+let saveT = 10;
+const home = document.getElementById('home');
+function showHome() {
+  const s = readSave();
+  document.getElementById('btn-continue').style.display = s ? '' : 'none';
+  document.getElementById('save-desc').textContent = s ? describeSave(s) : '';
+  document.getElementById('save-note').textContent = !canSave() ? 'Saving isn\'t available in this browser: your progress won\'t be kept.'
+    : s ? 'A new game replaces your saved worm.' : 'Your progress is saved in this browser, on this device.';
+}
+function startGame(save) {
+  world.sfx.start(); world.sfx.play('click');
+  atHome = false; home.classList.add('gone'); document.body.classList.remove('at-home');
+  if (save) applySave(player, save);
+  setPlaying(true);
+  writeSave(player);
+}
+document.getElementById('btn-continue').onclick = () => startGame(readSave());
+document.getElementById('btn-new').onclick = () => { world.sfx.start(); world.sfx.play('click'); document.getElementById('home-main').classList.add('hidden'); document.getElementById('home-sex').classList.remove('hidden'); };
+document.getElementById('btn-back').onclick = () => { document.getElementById('home-sex').classList.add('hidden'); document.getElementById('home-main').classList.remove('hidden'); };
+for (const [id, sex] of [['btn-male', 'M'], ['btn-female', 'F']]) document.getElementById(id).onclick = () => {
+  clearSave(); player.sex = sex; player.passive = false; startGame(null);
+  player.say(`You are a ${sex === 'F' ? 'female' : 'male'} worm larva among the sand plankton. Bask in the sun and eat mineral grains to grow.`, 8);
+};
+// Play with friends (net.js): host a room or join one with its code.
+const mp = { panel: document.getElementById('home-mp'), status: document.getElementById('mp-status'), name: document.getElementById('mp-name'),
+  code: document.getElementById('mp-code'), chip: document.getElementById('mp-chip') };
+mp.name.value = net.name === 'Worm' && !localStorage.getItem('sandworm-name') ? '' : net.name;
+function mpRefresh() {
+  mp.status.textContent = net.status;
+  mp.chip.textContent = net.online ? `${net.mode === 'host' ? 'Hosting' : 'In'} room ${net.code} · ${net.count} player${net.count > 1 ? 's' : ''}` : '';
+  mp.chip.parentElement.style.display = net.online ? '' : 'none';
+  document.getElementById('mp-leave').style.display = net.online ? '' : 'none';
+  document.getElementById('mp-host').disabled = document.getElementById('mp-join').disabled = false;
+}
+net.onChange = mpRefresh;
+const showMp = (on) => { document.getElementById('home-main').classList.toggle('hidden', on); mp.panel.classList.toggle('hidden', !on); mpRefresh(); };
+document.getElementById('btn-mp').onclick = () => { world.sfx.start(); world.sfx.play('click'); showMp(true); };
+document.getElementById('mp-back').onclick = () => showMp(false);
+document.getElementById('mp-host').onclick = async (e) => {
+  e.target.disabled = true;
+  try { if (await net.host(mp.name.value)) showMp(false); } catch (err) { net.changed(err.message); }
+};
+document.getElementById('mp-join').onclick = async (e) => {
+  e.target.disabled = true;
+  try { if (await net.join(mp.code.value, mp.name.value)) { showMp(false); player.say(`You joined room ${net.code}. Other players show with name tags, and as yellow dots on the map. (For now each of you has your own wild worms and harvesters.)`, 9); } } catch (err) { net.changed(err.message); }
+};
+document.getElementById('mp-leave').onclick = () => { net.leave(); mpRefresh(); };
+for (const el of [mp.name, mp.code]) el.addEventListener('keydown', (e) => e.stopPropagation());
+mpRefresh();
+
+window.addEventListener('pagehide', () => { if (!atHome) writeSave(player); });
+document.addEventListener('visibilitychange', () => { if (document.hidden && !atHome) writeSave(player); });
+setPlaying(false);
+rig.dist = 2200; rig.pitch = 0.6;
+showHome();
