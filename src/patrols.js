@@ -40,7 +40,7 @@ const MAX_PATROLS = 2;
 const SPAWN_MIN = 900, SPAWN_MAX = 1400, GONE = 3000;
 const SIGHT = 280;                 // they spot a worm at the surface this close
 const RIFLE_RANGE = 190, GUN_RANGE = 260;
-const RIFLE_DMG = 5, GUN_DMG = 6;  // health per bullet that hits (before the size factor)
+const RIFLE_DMG = 5, GUN_DMG = 8;  // health per bullet that hits (before the size factor)
 const BULLET_SPEED = 420;
 const WALK = 1.4, RUN = 4.6, DRIVE = 4, FLEE_DRIVE = 15;
 const LOSE_SIGHT = 8;              // seconds without seeing the worm before they give up
@@ -420,9 +420,9 @@ class Jeep {
   shoot(dt, t, d) {
     this.shotT -= dt;
     if (this.shotT > 0) return;
-    if (this.burst <= 0) this.burst = Math.floor(rnd(5, 9));
+    if (this.burst <= 0) this.burst = Math.floor(rnd(6, 12));
     this.burst--;
-    this.shotT = this.burst > 0 ? 0.15 : rnd(1.5, 2.5);
+    this.shotT = this.burst > 0 ? 0.11 : rnd(1.2, 2.2);
     const a = this.yaw + this.tYaw, mx = this.x + Math.sin(a) * 0.5 - Math.sin(this.yaw) * 1.05, mz = this.z + Math.cos(a) * 0.5 - Math.cos(this.yaw) * 1.05, my = this.y + 2.0;
     this.pat.mgr.fire(mx, my, mz, this.pat.mgr.aimAt(t, mx, my, mz), 0.018, GUN_DMG, d);
   }
@@ -552,7 +552,7 @@ export class Patrols {
   }
   updateBullets(dt) {
     const P = this.player, w = P.stage === 'worm' && P.worm && !P.deep ? P.worm : null;
-    const sizeK = w ? clamp(Math.pow(11 / bodyLength(w.L), 1.4), 0.12, 1.2) : 1;   // the bigger you are, the less each bullet hurts (a 15 m worm takes 2/3, a 30 m one a quarter, from 50 m an eighth)
+    const sizeK = w ? clamp(14 / bodyLength(w.L), 0.3, 1.2) : 1;   // the bigger you are, the less each bullet hurts (a 15 m worm takes 9/10, a 30 m one half, from 47 m 0.3)
     for (let i = this.bullets.length - 1; i >= 0; i--) {
       const b = this.bullets[i], p = b.m.position;
       const x0 = p.x, y0 = p.y, z0 = p.z;
