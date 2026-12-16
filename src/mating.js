@@ -174,7 +174,7 @@ export class Mating {
     } else this.target = null;
     this.spawnCD -= dt;
     this.updateSuitor(dt);
-    if (P.sex === 'F' && P.stage === 'worm' && P.worm) this.inspectMales(dt);
+    if (P.sex === 'F' && P.stage === 'worm' && P.worm) { this.inspectMales(dt); this.inspectPlayers(); }
     this.updateDuel(dt);
     this.updateMate(dt);
     this.updateContest(dt);
@@ -491,6 +491,44 @@ export class Mating {
       P.say(`You circle him and look him over: ${bodyLength(r.L)} m, ${n} scar${n === 1 ? '' : 's'} (${fighter}), ${health}. ${fatherText(n)}`, 8);
     }
   }
+  // The same for male players near you (multiplayer): circle one to see his
+  // scars and health (his game sends them).
+  inspectPlayers() {
+    const P = this.player, pw = P.worm, net = this.world.net;
+    if (!net || !net.online) return;
+    const ins = this.pIns || (this.pIns = new Map());
+    for (const o of net.wormPlayers()) {
+      if (o.sex !== 'M') continue;
+      const e = ins.get(o.id) || { swept: 0, a: null, done: false };
+      ins.set(o.id, e);
+      e.o = o;
+      const d = Math.hypot(o.head.x - pw.head.x, o.head.z - pw.head.z), R = (o.R + pw.R) * 8 + 30;
+      if (d > R * 1.5) { e.swept = 0; e.a = null; continue; }
+      if (d > R || e.done) continue;
+      const a = Math.atan2(pw.head.x - o.head.x, pw.head.z - o.head.z);
+      if (e.a != null) { let da = a - e.a; da = Math.atan2(Math.sin(da), Math.cos(da)); e.swept += da; }
+      e.a = a;
+      if (Math.abs(e.swept) < Math.PI * 2 * 0.9) continue;
+      e.done = true;
+      const n = (o.s.sc || []).length, hp = Number.isFinite(o.s.hp) ? o.s.hp : 100;
+      const fighter = n >= 5 ? 'a seasoned fighter' : n >= 3 ? 'a proven fighter' : n ? 'he has fought a little' : 'never tested in a fight';
+      const health = hp >= 80 ? 'strong and healthy' : hp >= 50 ? 'a bit worn' : 'badly hurt';
+      P.say(`You circle ${o.name} and look him over: ${bodyLength(o.L)} m, ${n} scar${n === 1 ? '' : 's'} (${fighter}), ${health} (${hp}% health). ${fatherText(n)}`, 8);
+    }
+    for (const id of ins.keys()) if (!net.avatars.has(id)) ins.delete(id);
+  }
+  // A male player dancing for you, close enough to court you: { o, share, done }.
+  playerSuitor() {
+    const P = this.player, net = this.world.net;
+    if (P.sex !== 'F' || !net || !net.online || !this.pIns) return null;
+    let best = null, bd = Infinity;
+    for (const e of this.pIns.values()) {
+      const o = e.o; if (!o || !o.s.dn || !net.avatars.has(o.id)) continue;
+      const d = Math.hypot(o.head.x - P.worm.head.x, o.head.z - P.worm.head.z);
+      if (d < this.sees() + o.R * 8 && d < bd) { bd = d; best = { o, d, done: e.done, share: e.done ? 1 : Math.min(1, Math.abs(e.swept) / (Math.PI * 2 * 0.9)) }; }
+    }
+    return best;
+  }
   // Circling progress, for the HUD (0 … 1).
   inspectShare(r) { return r.evaluated ? 1 : Math.min(1, Math.abs(r.insSwept || 0) / (Math.PI * 2 * 0.9)); }
 
@@ -781,6 +819,13 @@ export class Mating {
       const left = Math.ceil(15 - (sc.deepT || 0));
       const w = P.worm, thin = !P.deep && surfaceInfo(w.head.x, w.head.z).depth <= w.R * 2 + w.D + 1;
       return `<b style="color:#ff8a70">She's furious!</b> ${P.deep ? `Hiding deep: she forgets you in <b>${left} s</b>` : thin ? `The sand here is too thin to hide in: find deeper sand, then dive (Z) and stay down ${left} s` : `Dive (Z) and stay deep: she forgets you after ${left} s down`}<br>`;
+    }
+    const ps = !this.ppair && !this.pair && !P.dancing ? this.playerSuitor() : null;
+    if (ps) {
+      const n = (ps.o.s.sc || []).length, hp = Number.isFinite(ps.o.s.hp) ? ps.o.s.hp : 100;
+      return `<b style="color:#6fa8ff">${esc(ps.o.name)} is dancing for you</b>, ${Math.round(ps.d)} m ${compass(ps.o.head.x - P.worm.head.x, ps.o.head.z - P.worm.head.z)}: K dance back · swim away to refuse<br>` +
+        (ps.done ? `<span class="dim">His scars: <b style="color:#ffcf8a">${n}</b>, health ${hp}%. ${fatherText(n)}</span><br>`
+          : `<span class="dim">Swim a full circle round him to look him over: ${Math.round(ps.share * 100)}%</span><br>`);
     }
     if (this.ppair) return this.ppair.phase === 'answer' ? `<b style="color:#ffb3d9">Courting ${esc(this.ppair.name)}</b>: you're both dancing. Keep dancing (K) and come face to face<br>` : `<b style="color:#ffb3d9">Mating with ${esc(this.ppair.name)}…</b><br>`;
     if (this.pair) return this.pair.phase === 'answer' ? `<b style="color:#ffb3d9">Courting</b>: ${this.word(this.pair.r)} dances back, keep dancing (K)<br>` : '<b style="color:#ffb3d9">Mating…</b><br>';

@@ -23,6 +23,7 @@ import { Weather, STORM_FOG } from './weather.js';
 import { Mating } from './mating.js';
 import { Brood } from './brood.js';
 import { Net } from './net.js';
+import { PvP } from './pvp.js';
 import { Sound } from './audio.js';
 import { readSave, writeSave, clearSave, applySave, describe as describeSave, canSave } from './save.js';
 
@@ -80,6 +81,7 @@ world.water = new WaterView(scene);
 const player = new Player(world, world.swarm, world.grains, world.flocks);
 world.weather = new Weather(world);
 world.mating = new Mating(world, player);
+world.pvp = new PvP(world, player);   // fighting other players (pvp.js)
 world.brood = new Brood(world, player);
 const net = new Net(world, player);   // multiplayer (net.js)
 world.net = net;
@@ -481,7 +483,7 @@ function playerHud() {
     const md = Math.hypot(mate.head.x - p.x, mate.head.z - p.z);
     s += `<b style="color:#c89bff">Your mate</b> ${sexBadge(mate.sex)} (${bodyLength(mate.L)} m): ${md >= 1000 ? (md / 1000).toFixed(1) + ' km' : Math.round(md) + ' m'} ${compass(mate.head.x - p.x, mate.head.z - p.z)}, ${world.rivals.doing(mate)}<br>`;
   }
-  s += world.mating.status() + world.brood.status();
+  s += world.pvp.status() + world.mating.status() + world.brood.status();
   s += `Stamina ${bar(p.stamina, '#c9b8ff')} <b>${kmh}</b> km/h<br>`;
   const ws = p.tremorNear(1500);
   if (ws) s += `<b style="color:#ffb27a">Tremor</b>: a giant ${Math.round(ws.d)} m away<br>`;
@@ -598,6 +600,7 @@ function step(dt, now, live) {
     world.rivals.viewR = farR;
     world.rivals.update(dt);
     world.mating.update(dt);
+    world.pvp.update(dt);
     world.brood.update(dt);
     // New body, new view: ease the camera to suit the size.
     if (player.stage !== lastStage || (player.worm && player.worm.L !== lastL)) {

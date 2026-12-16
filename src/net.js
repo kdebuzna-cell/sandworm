@@ -290,7 +290,8 @@ export class Net {
   }
   fromPlayer(from, m) {
     if (!this.avatars.has(from)) return;   // only players you can see
-    if (this.world.mating) this.world.mating.fromPlayer(from, m);
+    if (m.k === 'mate') { if (this.world.mating) this.world.mating.fromPlayer(from, m); }
+    else if (this.world.pvp) this.world.pvp.fromPlayer(from, m);
   }
   // Another player's worm, if they're a worm: { id, name, a, s, head, R, L, sex }.
   wormPlayers() {
@@ -316,6 +317,7 @@ export class Net {
       const flat = (o) => { const r = {}; for (const k in o) if (typeof o[k] === 'number' || typeof o[k] === 'string') r[k] = o[k]; return r; };
       if (w.pose && w.pose.amt > 0.001) s.ps = flat(w.pose);
       if (s.ps && w.pose2) s.ps2 = flat(w.pose2);
+      s.hp = Math.max(0, Math.round(P.hp / P.maxHp * 100));
       s.dn = P.dancing ? 1 : 0; s.mt = P.mating ? 1 : 0; s.gv = P.gravid ? 1 : 0;
       s.sc = (P.scars || []).map((c) => [r2(c.u), r2(c.ang), r2(c.size), c.type, r2(Math.min(600, c.age || 0)), r2(c.seed)]);
     }
