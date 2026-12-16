@@ -63,7 +63,7 @@ export class Mating {
   // Would this male court you (a female)? About your size, close enough, free, not one of your young.
   wouldCourt(r) {
     const P = this.player;
-    return !this.pair && !this.duel && !this.contest && !(this.suitorR && this.second) && P.worm && !r.child && adult(P.worm.L) && adult(r.L) && similar(r.L, P.worm.L) && !(r.courtCD > 0) && this.dist(r) <= this.courtRange();
+    return !this.pair && !this.duel && !this.contest && !(this.suitorR && this.second) && P.worm && !r.child && !r.remote && adult(P.worm.L) && adult(r.L) && similar(r.L, P.worm.L) && !(r.courtCD > 0) && this.dist(r) <= this.courtRange();
   }
 
   // Chance a worm about your size says yes: 40% (15% if it's looking for a
@@ -71,17 +71,21 @@ export class Mating {
   // You won her in a fight with a rival male: 95%. Males are keener on a
   // female dancing for them: +20%.
   // A female hardly ever dances first, so a male she dances for always says yes.
+  // A worm of the other sex fighting you for your patch, though, rarely
+  // gives in: 5% for a female you (a male) dance for, 15% for a male you (a
+  // female) dance for, +5% for every scar you carry, at most 80%.
+  territorial(r) { return !!r && (this.rivals.engaged === r || ['approach', 'challenge', 'fight', 'chase', 'victor'].includes(r.state)); }
   chance(r) {
+    const scars = (this.player.scars || []).length;
+    if (this.territorial(r)) return Math.min(0.8, (this.player.sex === 'F' ? 0.15 : 0.05) + 0.05 * scars);
     if (this.player.sex === 'F') return 1;
     if (r && r.contestWon) return 0.95;
-    const mgr = this.rivals, scars = (this.player.scars || []).length;
-    const territorial = r && (mgr.engaged === r || ['approach', 'challenge', 'fight', 'chase', 'victor'].includes(r.state));
-    return Math.min(0.8, (territorial ? 0.15 : 0.4) + 0.05 * scars + (this.player.sex === 'F' ? 0.2 : 0));
+    return Math.min(0.8, 0.4 + 0.05 * scars);
   }
 
   // A male free to come and court you: about your size, close enough, not busy, not one of your young.
   eligibleMale(q) {
-    return !q.removed && q.sex === 'M' && q.state === 'roam' && !q.flee && !(q.cooldown > 0) && !q.child && !(q.courtCD > 0) &&
+    return !q.removed && !q.remote && q.sex === 'M' && q.state === 'roam' && !q.flee && !(q.cooldown > 0) && !q.child && !(q.courtCD > 0) &&
       adult(q.L) && adult(this.player.worm.L) && similar(q.L, this.player.worm.L) && this.dist(q) <= this.courtRange() && q !== this.suitorR && q !== this.second;
   }
   // No male free nearby: one about your size comes up out of the sand a little way off.
@@ -178,7 +182,7 @@ export class Mating {
     const P = this.player, mgr = this.rivals;
     let best = null, bd = Infinity;
     for (const r of mgr.list) {
-      if (r.removed || r.child || r.myMate || r.sex === P.sex || busy.includes(r.state) || (r.state === 'await' && !r.contestWon) || r.ridden || r.isDeep || r.trapped) continue;
+      if (r.removed || r.remote || r.child || r.myMate || r.sex === P.sex || busy.includes(r.state) || (r.state === 'await' && !r.contestWon) || r.ridden || r.isDeep || r.trapped) continue;
       const d = this.dist(r);
       if (d < this.sees(r) && d < bd) { bd = d; best = r; }
     }
@@ -200,8 +204,14 @@ export class Mating {
         P.say(`${He} ignores you: worms only court partners about their own size, and you're ${r.L > pl ? 'much smaller' : 'much bigger'} (${bodyLength(pl)} m; ${he}'s ${bodyLength(r.L)} m).`, 6);
         return;
       }
-      if (mgr.engaged === r && ['fight', 'challenge', 'chase'].includes(r.state)) { r.watchT = -10; P.say(`${He}'s fighting you: no worm courts in the middle of a fight. Win it or get away first.`, 4); return; }
       if (r.courtCD > 0) { P.say(`${He} isn't interested right now${r.courtWhy ? ` (${r.courtWhy})` : ''}. Try again in about ${r.courtCD > 90 ? Math.ceil(r.courtCD / 60) + ' minutes' : Math.ceil(r.courtCD) + ' s'}.`, 5); return; }
+      // Fighting you for your patch: it decides there and then, and seldom gives in.
+      if (this.territorial(r)) {
+        if (Math.random() < this.chance(r)) { r.contestWon = false; r.scorned = false; P.say(`${He} stops fighting and dances back!`, 4); this.startPair(r, false); return; }
+        r.courtCD = 90; r.courtWhy = `${he}'s fighting you`;
+        P.say(`${He} ignores your dance and keeps fighting! (${Math.round(this.chance(r) * 100)}% chance: you can try again in 90 s.)`, 5);
+        return;
+      }
       // A female looks you over first: she swims a full circle round you.
       if (r.sex === 'F' && !r.contestWon) {
         if (mgr.engaged === r) mgr.release(r);
@@ -439,6 +449,7 @@ export class Mating {
       r.hp -= 12; r.flee = true; r.fleeFast = true;
       if (this.world.sfx) this.world.sfx.play('ram', 0.7);
       giveUp('You drive him off. He won\'t fight a female he\'s courting.');
+      r.attackedByYou();
       return;
     }
     // You swim away from him: he gives up.
@@ -453,7 +464,7 @@ export class Mating {
   inspectMales(dt) {
     const P = this.player, pw = P.worm;
     for (const r of this.rivals.list) {
-      if (r.removed || r.sex !== 'M' || r.child || r.myMate || r.evaluated || r.giant) continue;
+      if (r.removed || r.remote || r.sex !== 'M' || r.child || r.myMate || r.evaluated || r.giant) continue;
       const d = this.dist(r), R = this.inspectRange(r);
       if (d > R * 1.5) { r.insSwept = 0; r.insA = null; continue; }
       if (d > R) continue;
@@ -670,7 +681,8 @@ export class Mating {
       const t = this.target;
       const n = (P.scars || []).length;
       return `<b style="color:#ffb3d9">Dancing</b> (K to stop)${t ? (t.state === 'inspect' ? `: she's circling you, looking you over: ${Math.round(Math.min(1, Math.abs(t.insSwept || 0) / (Math.PI * 2 * 0.9)) * 100)}%` : `: a ${t.sex === 'F' ? 'female' : 'male'} is watching${t.watchT > 0 ? '…' : ''}`) : ''}<br>` +
-        (P.sex === 'F' ? '<span class="dim">Chance of a yes: 100% (a male never turns down a female who dances for him)</span><br>'
+        (this.territorial(t) ? `<span class="dim">Chance of a yes: ${Math.round(this.chance(t) * 100)}% (${t.sex === 'F' ? 'she' : 'he'}'s fighting you: ${P.sex === 'F' ? 15 : 5}%${n ? ` + ${n * 5}% for your ${n} scar${n > 1 ? 's' : ''}` : ', +5% for each scar'})</span><br>`
+        : P.sex === 'F' ? '<span class="dim">Chance of a yes: 100% (a male never turns down a female who dances for him)</span><br>'
           : `<span class="dim">Chance of a yes: ${Math.round(this.chance(t) * 100)}%${t && t.contestWon ? ' (you won her in a fight)' : n ? ` (${n} scar${n > 1 ? 's' : ''}: +${n * 5}%)` : ' (each scar adds 5%)'}</span><br>`);
     }
     if (P.gravid) return '<b style="color:#ffb3d9">Carrying eggs</b>: dive (Z) and press G to lay them<br>';

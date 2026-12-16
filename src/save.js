@@ -4,6 +4,8 @@
 import { bodyLength } from './player.js';
 
 const KEY = 'sandworm-save-v1';
+// Test pages (address ending ?nosave) never write a save, so testing can't overwrite yours.
+const NOSAVE = /[?&]nosave\b/.test(location.search);
 
 export function readSave() {
   try { const s = JSON.parse(localStorage.getItem(KEY) || 'null'); return s && s.v === 1 ? s : null; } catch { return null; }
@@ -12,7 +14,7 @@ export function clearSave() { try { localStorage.removeItem(KEY); } catch {} }
 export function canSave() { try { localStorage.setItem(KEY + '-test', '1'); localStorage.removeItem(KEY + '-test'); return true; } catch { return false; } }
 
 export function writeSave(P) {
-  if (!P.placed) return;
+  if (!P.placed || NOSAVE) return;
   // Mid-change stages are saved as the one before (you finish the change again).
   const stage = P.stage === 'cyst' ? 'maker' : P.stage === 'morph' ? 'plankton' : P.stage;
   const s = {

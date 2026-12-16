@@ -28,6 +28,7 @@ const CHILD_TINT = new THREE.Color(0.96, 0.84, 0.72);   // your young: paler, li
 const FIGHTING = ['fight', 'challenge', 'chase', 'beaten', 'duel', 'brawl', 'defend'];   // its scars come once a fight's over
 const BRAWL_RATIO = 1.3;   // wild worms this close in size (or closer) may fight each other
 import { wormStorm } from './storm.js';
+import { Worm, GIANT_SIZES } from './worms.js';
 
 const rnd = (a, b) => a + Math.random() * (b - a);
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
@@ -48,9 +49,12 @@ const compass = (dx, dz) => ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'][Math.ro
 const normalMax = cruiseSpeed;   // same cruising speed as yours
 const turnRate = (L) => clamp(2.6 / Math.sqrt(L / 3), 0.5, 2.6);
 
+let NID = 0;
+const ATTACKED_CD = 300;   // seconds after your last blow before a worm will court you again   // a number for each wild worm, so other players' games can tell them apart
+
 class Rival {
   constructor(mgr, L, x, z, yaw, tint = null) {
-    this.mgr = mgr; this.world = mgr.world;
+    this.mgr = mgr; this.world = mgr.world; this.nid = ++NID;
     this.sex = Math.random() < 0.5 ? 'M' : 'F';
     this.L = L;
     const g = groundAt(x, z);
@@ -142,9 +146,6 @@ class Rival {
     const mgr = this.mgr, P = mgr.player, pw = P.worm;
     if (this.myMate) return;   // your mates never come for you
     if (this.L < pw.L * 0.8) { this.flee = true; this.cooldown = 40; return; }
-    // A male about your size, coming for a female's patch, sometimes thinks better of it and courts her instead.
-    const M = this.world.mating;
-    if (P.sex === 'F' && this.sex === 'M' && M && M.wouldCourt(this) && Math.random() < 0.5) { M.suitor(this, true); return; }
     mgr.engage(this);
     this.bestD = Infinity; this.stuckT = 0; this.blockedT = 0; this.planT = 0; this.path = null;
     this.setState('approach');
@@ -175,12 +176,20 @@ class Rival {
   // A blow it took (from you or another worm), remembered for its scars.
   took(n, fx, fz, biterR) {
     this.hp -= n;
+    // Your blow: it won't court you (nor accept your dance) until 5 minutes after the last one.
+    const pw = this.mgr.player.worm;
+    if (pw && fx === pw.head.x && fz === pw.head.z) this.attackedByYou();
     const L = this.fightLog || (this.fightLog = { taken: 0, hits: [], rivalR: biterR });
     L.taken += n; L.rivalR = Math.max(L.rivalR, biterR);
     const b = this.bodyDist(fx, fz, 0), sp = this.worm.spine, i = Math.max(0, b.i);
     const a = sp[Math.max(0, i - 1)], c = sp[Math.min(sp.length - 1, i + 1)];
     const side = Math.sign((a.x - c.x) * (fz - sp[i].z) - (a.z - c.z) * (fx - sp[i].x)) || 1;
     L.hits.push({ u: i / (sp.length - 1), ang: side * rnd(0.2, 1.3), n });
+  }
+
+  attackedByYou() {
+    this.courtCD = Math.max(this.courtCD || 0, ATTACKED_CD);
+    this.courtWhy = `you attacked ${this.sex === 'F' ? 'her' : 'him'}`;
   }
 
   // Her eggs have hatched (or are gone): your mate (a female) stays by the
@@ -332,6 +341,77 @@ class Rival {
     this.isDeep = deep;
   }
 
+  // Head for the richest sand nearby, then meander through it, feeding.
+  forage(dt) {
+    const w = this.worm, R = this.R, max = normalMax(this.L);
+    this.forageT -= dt;
+    if (this.forageT <= 0 || !this.goal) {
+      this.forageT = rnd(6, 12);
+      const hereF = food(w.head.x, w.head.z);
+      let best = hereF > 0.35 ? { x: w.head.x + Math.sin(this.yaw) * 20, z: w.head.z + Math.cos(this.yaw) * 20, f: hereF + 0.1 } : null;
+      for (let k = 0; k < 10; k++) {
+        const a = (k / 10) * Math.PI * 2 + Math.random() * 0.5, r = rnd(60, 400);
+        const x = w.head.x + Math.sin(a) * r, z = w.head.z + Math.cos(a) * r;
+        const info = surfaceInfo(x, z);
+        if (info.rock || pocketAt(x, z)) continue;
+        const f = food(x, z, info) - r / 4000;
+        if (!best || f > best.f) best = { x, z, f };
+      }
+      this.goal = best;
+    }
+    const gd = this.goal ? Math.hypot(this.goal.x - w.head.x, this.goal.z - w.head.z) : 0;
+    const yaw = this.goal && gd > 8 ? bearing(w.head.x, w.head.z, this.goal.x, this.goal.z) : this.yaw + Math.sin(this.t * 0.7) * 0.8;
+    const f = food(w.head.x, w.head.z);
+    let open = 0;
+    if (f > 0.25) {
+      open = 1;
+      grazeWake(w.head.x, w.head.z, Math.sin(this.yaw), Math.cos(this.yaw), Math.max(2, R * 4), this.speed, dt);
+      this.home.x = w.head.x; this.home.z = w.head.z;
+    }
+    return { yaw, speed: max * (f > 0.3 ? 0.45 : 0.7), open, f };
+  }
+
+  // Hosting while you aren't a worm (a larva again, say): the wild worms
+  // round your friends just go on feeding, with no you to react to.
+  wander(dt) {
+    if (this.state === 'eaten') return;
+    this.t += dt; this.cooldown -= dt; this.hitCD -= dt;
+    if (this.state !== 'roam') { this.setState('roam'); this.flee = false; this.lurkPit = null; this.trapped = null; }
+    const fg = this.forage(dt);
+    this.deep = false;
+    this.move(dt, fg.yaw, fg.speed);
+    this.rear += clamp(0 - this.rear, -2.5 * dt, 3 * dt);
+    this.open += clamp(fg.open - this.open, -3 * dt, 3 * dt);
+    this.checkStuck(dt);
+    const P = this.mgr.player;
+    this.draw(dt, P.x, P.z);
+  }
+
+  // Multiplayer: a wild worm that lives in the host's game. Here it just
+  // follows where the host says it is (net.js), a moment behind.
+  puppet(dt) {
+    const n = this.net, w = this.worm, P = this.mgr.player;
+    if (!n) return;
+    const ahead = Math.min(0.4, performance.now() / 1000 - n.t);
+    const tx = n.x + n.vx * ahead, ty = n.y + n.vy * ahead, tz = n.z + n.vz * ahead;
+    if (Math.hypot(tx - w.head.x, tz - w.head.z) > Math.max(60, w.len)) {
+      // A jump (it slipped free of rock, say): a fresh body there.
+      w.dispose();
+      this.worm = new SmallWorm(this.world.scene, this.L, tx, ty, tz, n.yaw, null, this.tint);
+      this.R = this.worm.R; this.yaw = n.yaw; this.reskin();
+    } else {
+      const k = 1 - Math.exp(-10 * dt);
+      w.head.set(w.head.x + (tx - w.head.x) * k, w.head.y + (ty - w.head.y) * k, w.head.z + (tz - w.head.z) * k);
+      this.yaw += angleTo(this.yaw, n.yaw) * Math.min(1, dt * 10);
+    }
+    this.worm.advance();
+    this.speed = n.sp; this.isDeep = !!n.dp; this.state = n.st || 'roam'; this.hp = n.hp * this.maxHp;
+    this.trapped = n.tr ? { x: this.worm.head.x, z: this.worm.head.z } : null;
+    this.open += clamp(n.o - this.open, -3 * dt, 3 * dt); this.rear += clamp(n.rr - this.rear, -2.5 * dt, 3 * dt);
+    const ph = P.worm ? P.worm.head : P;
+    this.draw(dt, ph.x, ph.z);
+  }
+
   // Closest distance from point (x, z) to this worm's body, from ring i0 on.
   bodyDist(x, z, i0 = 0) {
     let best = Infinity, bi = -1;
@@ -361,30 +441,9 @@ class Rival {
     switch (this.ridden ? 'ridden' : this.state) {   // ridden by sand folk: they decide (below)
       case 'roam': {
         // Head for the richest sand nearby, then meander through it, feeding.
-        this.forageT -= dt;
-        if (this.forageT <= 0 || !this.goal) {
-          this.forageT = rnd(6, 12);
-          const hereF = food(w.head.x, w.head.z);
-          let best = hereF > 0.35 ? { x: w.head.x + Math.sin(this.yaw) * 20, z: w.head.z + Math.cos(this.yaw) * 20, f: hereF + 0.1 } : null;
-          for (let k = 0; k < 10; k++) {
-            const a = (k / 10) * Math.PI * 2 + Math.random() * 0.5, r = rnd(60, 400);
-            const x = w.head.x + Math.sin(a) * r, z = w.head.z + Math.cos(a) * r;
-            const info = surfaceInfo(x, z);
-            if (info.rock || pocketAt(x, z)) continue;
-            const f = food(x, z, info) - r / 4000;
-            if (!best || f > best.f) best = { x, z, f };
-          }
-          this.goal = best;
-        }
-        const gd = this.goal ? Math.hypot(this.goal.x - w.head.x, this.goal.z - w.head.z) : 0;
-        wantYaw = this.goal && gd > 8 ? bearing(w.head.x, w.head.z, this.goal.x, this.goal.z) : this.yaw + Math.sin(this.t * 0.7) * 0.8;
-        const f = food(w.head.x, w.head.z);
-        wantSpeed = max * (f > 0.3 ? 0.45 : 0.7);
-        if (f > 0.25) {
-          open = 1;
-          grazeWake(w.head.x, w.head.z, Math.sin(this.yaw), Math.cos(this.yaw), Math.max(2, R * 4), this.speed, dt);
-          this.home.x = w.head.x; this.home.z = w.head.z;
-        }
+        const fg = this.forage(dt);
+        wantYaw = fg.yaw; wantSpeed = fg.speed; open = fg.open;
+        const f = fg.f;
         // Small enough to be eaten: it bolts when it notices you coming (it can't
         // feel you while you're diving deep).
         if (L <= pw.L * PREY && !P.deep && !this.child && d < 20 + pw.R * 14) { this.flee = true; this.fleeFast = true; }
@@ -608,6 +667,10 @@ class Rival {
         // challenges you from where it is.
         const closeEnough = d < Math.max(standoff * 2, 40) && this.stuckT > 6;
         if (d < standoff * 1.15 || closeEnough) {
+          // A male about your size, up close, sees you're female: 1 time in 10
+          // he thinks better of it and courts you instead.
+          const M = this.world.mating;
+          if (P.sex === 'F' && this.sex === 'M' && M && M.wouldCourt(this) && Math.random() < 0.1) { M.suitor(this, true); break; }
           this.setState('challenge');
           if (this.world.sfx) this.world.sfx.play('roar');
           P.say('It rears up to challenge you! FIGHT: ram its side with a surge (Shift), or dive (Z) and launch up into it (Space); dodge its lunge with A/D or by diving. FLEE: swim away.', 9);
@@ -834,8 +897,13 @@ class Rival {
     this.open += clamp(open - this.open, -3 * dt, 3 * dt);
     this.checkStuck(dt);
 
-    // Sand thrown up as it swims at the surface.
-    // Drawn anywhere you could see it through the haze; sand spray only close by.
+    this.draw(dt, px, pz);
+  }
+
+  // Sand thrown up as it swims at the surface.
+  // Drawn anywhere you could see it through the haze; sand spray only close by.
+  draw(dt, px, pz) {
+    const mgr = this.mgr, w = this.worm, R = this.R, max = normalMax(this.L);
     const dist = Math.hypot(w.head.x - px, w.head.z - pz), near = dist < Math.max(600, mgr.viewR * 0.97);
     if (dist < 600 && !this.isDeep && this.speed > 0.5) {
       const S = this.world.sand, fx = Math.sin(this.yaw), fz = Math.cos(this.yaw), g = groundAt(w.head.x, w.head.z);
@@ -863,6 +931,114 @@ export class Rivals {
     this.peaceT = 0;        // after you win, rivals leave you alone for a while
     this.made = 0;
     this.lastDeaths = player.deaths;
+    // Multiplayer (net.js). Hosting: the other players' worms, so wild worms
+    // live round them too. A guest: the wild worms are the host's (remote).
+    this.others = null;          // host: () => [{ id, x, z, L }]
+    this.seededFor = new Set();
+    this.remoteMode = false;     // guest
+    this.remote = new Map();     // guest: host's worm id -> Rival
+  }
+
+  // Everyone whose worm wild worms should live round: you, and (hosting) your guests.
+  wormsOut() {
+    const pw = this.player.stage === 'worm' && this.player.worm, out = pw ? [{ id: 'me', x: pw.head.x, z: pw.head.z, L: pw.L }] : [];
+    if (this.others) for (const o of this.others()) out.push(o);
+    return out;
+  }
+  nearestWorm(x, z) {
+    let best = null, bd = Infinity;
+    for (const o of this.wormsOut()) { const d = Math.hypot(o.x - x, o.z - z); if (d < bd) { bd = d; best = o; } }
+    return { o: best, d: bd };
+  }
+
+  // Hosting: each friend gets their own set of giants out round them, as you have.
+  giantsFor(o) {
+    const G = this.world.worms, P = this.player;
+    if (!G) return;
+    for (const D of GIANT_SIZES) {
+      const w = new Worm(G, D);
+      w.guestOf = o.id; w.sleep(); G.list.push(w);
+      const s = P.safeSpotNear(o.x, o.z, 2500, 6000, D / 9 + 2);
+      this.spawnGiant(w, s.x, s.z, Math.random() * Math.PI * 2);
+    }
+  }
+  // A friend left: their giants go too.
+  dropGiantsOf(id) {
+    const G = this.world.worms;
+    if (!G) return;
+    for (const w of G.list) if (w.guestOf === id) { if (w.twin) { w.twin.dispose(); w.twin = null; } w.remove(); w.gone = true; }
+    G.list = G.list.filter((w) => !w.gone);
+    this.list = this.list.filter((r) => !r.removed);
+  }
+  // Where a giant that went missing turns up again: round the player it belongs to.
+  giantHome(w) {
+    const all = this.wormsOut();
+    return all.find((o) => o.id === (w.guestOf || 'me')) || all[Math.floor(Math.random() * all.length)];
+  }
+
+  // ---- guest side: the host's wild worms ----
+  enterRemote() {
+    if (this.remoteMode) return;
+    this.remoteMode = true;
+    // Your own wild worms go: from now on you see the host's. (Your family stays.)
+    for (const r of this.list) if (!r.child && !r.myMate) r.dispose();
+    this.list = this.list.filter((r) => !r.removed);
+    if (this.engaged && this.engaged.removed) { this.engaged = null; this.player.inFight = false; }
+    if (this.meal && this.meal.r && this.meal.r.removed) { this.meal = null; this.player.swallowing = false; }
+  }
+  exitRemote() {
+    if (!this.remoteMode) return;
+    this.remoteMode = false;
+    for (const r of this.remote.values()) r.dispose();
+    this.remote.clear();
+    this.list = this.list.filter((r) => !r.removed);
+    this.seeded = false;   // the desert fills up again round you
+  }
+  // A fresh list of the host's worms near you.
+  remoteSee(list) {
+    if (!this.remoteMode || this.player.stage !== 'worm' || !this.player.worm) return;
+    const now = performance.now() / 1000, seen = new Set();
+    for (const e of list) {
+      if (!e || !Number.isFinite(e.x) || !Number.isFinite(e.z) || !(e.L > 0)) continue;
+      seen.add(e.i);
+      let r = this.remote.get(e.i);
+      if (r && r.removed) { this.remote.delete(e.i); r = null; }
+      if (!r) {
+        const tint = Array.isArray(e.tn) ? new THREE.Color(e.tn[0], e.tn[1], e.tn[2]) : TINT;
+        r = new Rival(this, e.L, e.x, e.z, e.yw || 0, tint);
+        r.remote = true; r.rid = e.i; r.worm.head.y = e.y;
+        this.remote.set(e.i, r); this.list.push(r);
+      }
+      if (Math.abs(r.L - e.L) > 1e-3) r.grow(e.L);
+      r.sex = e.sx === 'F' ? 'F' : 'M'; r.giant = !!e.g;
+      if (Array.isArray(e.sc)) { r.scars = e.sc.map((a) => ({ u: a[0], ang: a[1], size: a[2], type: a[3], age: a[4], seed: a[5] })); r.reskin(); }
+      const n = r.net, dtn = n ? Math.max(0.05, now - n.t) : 1;
+      const v = n ? { vx: (e.x - n.x) / dtn, vy: (e.y - n.y) / dtn, vz: (e.z - n.z) / dtn } : { vx: 0, vy: 0, vz: 0 };
+      if (Math.hypot(v.vx, v.vz) > 300) v.vx = v.vy = v.vz = 0;
+      r.net = { t: now, x: e.x, y: e.y, z: e.z, ...v, yaw: e.yw || 0, sp: e.sp || 0, dp: e.dp, o: e.o || 0, rr: e.rr || 0, st: e.st, hp: Number.isFinite(e.hp) ? e.hp : 1, tr: e.tr };
+    }
+    for (const [id, r] of this.remote) if (!seen.has(id)) { r.dispose(); this.remote.delete(id); }
+    this.list = this.list.filter((r) => !r.removed);
+  }
+  // ---- host side: the wild worms near a guest, for them to draw ----
+  wildNear(x, z, range, sent) {
+    const out = [];
+    for (const r of this.list) {
+      if (r.removed || r.remote) continue;
+      const h = r.worm.head;
+      if (Math.hypot(h.x - x, h.z - z) > (r.giant ? Math.max(range, 7000) : range)) continue;   // giants: as far as you can feel them
+      const e = { i: r.nid, L: r.L, sx: r.sex, g: r.giant ? 1 : 0, x: +h.x.toFixed(2), y: +h.y.toFixed(2), z: +h.z.toFixed(2), yw: +r.yaw.toFixed(3),
+        sp: +(r.speed || 0).toFixed(2), dp: r.isDeep ? 1 : 0, o: +(r.open || 0).toFixed(2), rr: +(r.rear || 0).toFixed(2), st: r.state, hp: +(Math.max(0, r.hp) / r.maxHp).toFixed(2), tr: r.trapped ? 1 : 0 };
+      // Its colour and scars only when they're new to this player.
+      const key = (r.scars || []).length + ':' + r.L;
+      if (sent.get(r.nid) !== key) {
+        sent.set(r.nid, key);
+        e.tn = [+r.tint.r.toFixed(3), +r.tint.g.toFixed(3), +r.tint.b.toFixed(3)];
+        e.sc = (r.scars || []).map((c) => [+c.u.toFixed(3), +c.ang.toFixed(3), +c.size.toFixed(3), c.type, Math.round(Math.min(600, c.age || 0)), +(c.seed || 0).toFixed(3)]);
+      }
+      out.push(e);
+    }
+    return out;
   }
 
   sizeWord(r) {
@@ -974,9 +1150,9 @@ export class Rivals {
 
   // A new wild worm, out where you can't see it, in whichever size range is
   // short: smaller than you, about your size (most), or a bit bigger.
-  spawn(dMin, dMax, forceL = null) {
-    const P = this.player, pw = P.worm;
-    const live = this.list.filter((r) => !r.removed && !r.child && !r.giant && r.state !== 'beaten');
+  spawn(dMin, dMax, forceL = null, round = null) {
+    const P = this.player, pw = round ? { L: round.L, head: { x: round.x, z: round.z } } : P.worm;
+    const live = this.list.filter((r) => !r.removed && !r.remote && !r.child && !r.giant && r.state !== 'beaten' && (!round || Math.hypot(r.head.x - pw.head.x, r.head.z - pw.head.z) < 3000));
     const count = (a, b) => live.filter((r) => r.L >= pw.L * a && r.L < pw.L * b).length;
     const kinds = [[0.25, 0.5, 2], [0.5, 0.8, 1], [0.9, 1.3, 3], [1.3, 1.6, 2]];   // [smallest, largest (share of your size), how many]
     let pick = kinds[1], gap = -Infinity;
@@ -1054,7 +1230,7 @@ export class Rivals {
     if (this.brawlT > 0 || !pw || P.stage !== 'worm' || list.length >= 2) return;
     this.brawlT = 2;
     const M = this.world.mating;
-    const free = this.list.filter((r) => !r.removed && r.state === 'roam' && !r.child && !r.giant && !r.myMate && r !== this.engaged &&
+    const free = this.list.filter((r) => !r.removed && !r.remote && r.state === 'roam' && !r.child && !r.giant && !r.myMate && r !== this.engaged &&
       !r.flee && !r.trapped && r.cooldown <= 0 && r.hp > 70 && !r.isDeep && !(M && M.pair && M.pair.r === r) &&
       Math.hypot(r.head.x - pw.head.x, r.head.z - pw.head.z) < (this.viewR || 1700) * 1.1);
     for (let i = 0; i < free.length; i++) for (let j = i + 1; j < free.length; j++) {
@@ -1101,14 +1277,14 @@ export class Rivals {
     return r;
   }
   syncGiants(dt) {
-    const G = this.world.worms, P = this.player, pw = P.worm;
-    if (!G) return;
+    const G = this.world.worms, P = this.player;
+    if (!G || !this.wormsOut().length) return;
     for (const w of G.list) {
       const r = w.twin && !w.twin.removed ? w.twin : null;
       if (!w.dormant) {
         // Awake (you've just become a worm, or it went for a harvester): once
         // it's deep and idle, it carries on as a worm like you.
-        const wd = Math.hypot(w.head.x - pw.head.x, w.head.z - pw.head.z);
+        const wd = this.nearestWorm(w.head.x, w.head.z).d;   // (you, or hosting, the nearest of you)
         if (!w.hunt && !w.goal && w.state !== 'breach' && (w.state === 'deep' || wd > this.viewR)) { w.sleep(); this.spawnGiant(w, w.head.x, w.head.z, w.yaw); }
         continue;
       }
@@ -1119,13 +1295,15 @@ export class Rivals {
         w.backT = (w.backT === undefined ? rnd(90, 180) : w.backT) - dt;
         if (w.backT <= 0) {
           w.backT = undefined;
-          const s = P.safeSpotNear(pw.head.x, pw.head.z, 2500, 6000, w.L / BODY / 9 + 2);
+          const o = this.giantHome(w);
+          if (!o) continue;
+          const s = P.safeSpotNear(o.x, o.z, 2500, 6000, w.L / BODY / 9 + 2);
           this.spawnGiant(w, s.x, s.z, Math.random() * Math.PI * 2);
         }
         continue;
       }
       w.head.set(r.head.x, r.head.y, r.head.z); w.yaw = r.yaw;
-      const d = Math.hypot(r.head.x - pw.head.x, r.head.z - pw.head.z);
+      const d = this.nearestWorm(r.head.x, r.head.z).d;
       const M = this.world.mating;
       const busy = r === this.engaged || r.myMate || COURTING.includes(r.state) || ['eaten', 'beaten'].includes(r.state) ||
         r.ridden || r.trapped || (M && M.pair && M.pair.r === r);
@@ -1136,9 +1314,10 @@ export class Rivals {
         continue;
       }
       if (d > 9000 && !busy) {
-        // Wandered far off: it comes back round, out of sight.
+        // Wandered far off: it comes back round, out of sight (round any of the players).
         r.dispose(); w.twin = null;
-        const s = P.safeSpotNear(pw.head.x, pw.head.z, 2500, 6500, r.R * 2 + 2);
+        const o = this.giantHome(w);
+        const s = P.safeSpotNear(o.x, o.z, 2500, 6500, r.R * 2 + 2);
         this.spawnGiant(w, s.x, s.z, Math.random() * Math.PI * 2);
       }
     }
@@ -1150,6 +1329,9 @@ export class Rivals {
   }
 
   clear() {
+    // (Hosting: your friends' worms and giants go too, and come back round them fresh.)
+    for (const id of this.seededFor) this.dropGiantsOf(id);
+    this.seededFor.clear();
     for (const r of this.list) r.dispose();
     this.list = []; this.engaged = null; this.player.inFight = false; this.seeded = false;
     // A meal in progress ends with them (you died, or changed stage).
@@ -1159,7 +1341,11 @@ export class Rivals {
 
   update(dt) {
     const P = this.player;
-    if (P.stage !== 'worm' || !P.worm) { if (this.list.length) this.clear(); this.wakeGiants(); return; }
+    if (P.stage !== 'worm' || !P.worm) {
+      // Hosting, with friends out there as worms: their wild worms carry on without you.
+      if (this.others && !this.remoteMode && this.others().length) { this.hostAway(dt); return; }
+      if (this.list.length) this.clear(); this.wakeGiants(); return;
+    }
     if (P.deaths !== this.lastDeaths) {
       // You died to something else (a giant, water): the quarrel is over.
       this.lastDeaths = P.deaths;
@@ -1168,6 +1354,7 @@ export class Rivals {
     this.peaceT -= dt;
     const pw = P.worm, far = this.viewR * 1.05 + 150;
     const away = (r) => Math.hypot(r.head.x - pw.head.x, r.head.z - pw.head.z);
+    const guest = this.remoteMode;
     // Deep in a sandstorm, a rival coming for you (or chasing you) loses track of you.
     const e = this.engaged;
     if (e && ['approach', 'chase'].includes(e.state) && this.world.weather) {
@@ -1177,8 +1364,21 @@ export class Rivals {
       } else e.lostT = 0;
     }
     // The worms already living out here when you hatch, scattered all round.
-    if (!this.seeded) { this.seeded = true; for (let k = 0; k < POP; k++) this.spawn(450, far * 1.3); }
-    this.syncGiants(dt);
+    if (!this.seeded && !guest) {
+      this.seeded = true;
+      // (Only up to the usual number: hosting, some may still be out here from before.)
+      const have = this.list.filter((r) => !r.remote && !r.child && !r.giant && away(r) < far * 1.4).length;
+      for (let k = have; k < POP; k++) this.spawn(450, far * 1.3);
+    }
+    // Hosting: a friend who's just become a worm finds the desert round them lived in too.
+    if (this.others && !guest) for (const o of this.others()) {
+      if (this.seededFor.has(o.id)) continue;
+      this.seededFor.add(o.id);
+      for (let k = 0; k < POP; k++) this.spawn(450, far * 1.3, null, o);
+      this.giantsFor(o);
+    }
+    if (guest) { const G = this.world.worms; if (G) for (const w of G.list) if (!w.dormant) w.sleep(); }   // the giants are the host's
+    else this.syncGiants(dt);
     this.familyToPits(dt);
     this.updateBrawls(dt);
     // Keep the map lived in: let worms you've left far behind (or long
@@ -1187,12 +1387,19 @@ export class Rivals {
     if (this.spawnT <= 0) {
       this.spawnT = rnd(4, 8);
       for (const r of this.list) {
-        if (r === this.engaged || r.removed || r.state === 'eaten' || r.child || r.giant || r.myMate || COURTING.includes(r.state)) continue;
-        const d = away(r);
-        if (d > far * 1.6 + 800 || (r.L < pw.L * 0.6 && d > far)) { r.dispose(); break; }
+        if (r === this.engaged || r.removed || r.remote || r.state === 'eaten' || r.child || r.giant || r.myMate || COURTING.includes(r.state)) continue;
+        // (Hosting: far from every player, not just you.)
+        const nw = this.others ? this.nearestWorm(r.head.x, r.head.z) : { d: away(r), o: { L: pw.L } };
+        const d = nw.d;
+        if (d > far * 1.6 + 800 || (r.L < nw.o.L * 0.6 && d > far)) { r.dispose(); break; }
       }
       this.list = this.list.filter((r) => !r.removed);
-      if (this.list.filter((r) => !r.child && !r.giant).length < POP) this.spawn(far, far * 1.35);
+      if (!guest) {
+        for (const o of this.wormsOut()) {
+          const n = this.list.filter((r) => !r.remote && !r.child && !r.giant && Math.hypot(r.head.x - o.x, r.head.z - o.z) < far * 1.4).length;
+          if (n < POP) this.spawn(far, far * 1.35, null, o.id === 'me' ? null : o);
+        }
+      }
     }
     // Feed long enough on rich sand and a rival comes for you: the nearest
     // one about your size, from wherever it is on the map.
@@ -1202,7 +1409,7 @@ export class Rivals {
       if (!this.engaged && this.peaceT <= 0 && !P.deep && P.feeding && (P.richTime || 0) > 25 && (P.foodHere || 0) > 0.2 && (P.wormTime || 0) > 40 && Math.random() < 0.5) {
         let best = null, bd = Infinity;
         for (const r of this.list) {
-          if (r.removed || r.child || r.myMate || r.state !== 'roam' || r.cooldown > 0 || r.flee || r.L < P.worm.L * 0.9 || r.L > P.worm.L * 1.4) continue;
+          if (r.removed || r.remote || r.child || r.myMate || r.state !== 'roam' || r.cooldown > 0 || r.flee || r.L < P.worm.L * 0.9 || r.L > P.worm.L * 1.4) continue;
           const d = Math.hypot(r.head.x - P.worm.head.x, r.head.z - P.worm.head.z);
           if (d < bd) { bd = d; best = r; }
         }
@@ -1213,6 +1420,7 @@ export class Rivals {
     const pits = this.world.pits;
     for (const r of this.list) {
       if (r.removed) continue;
+      if (r.remote) { r.puppet(dt); continue; }   // the host's worm: it only follows the host
       const bx = r.worm.head.x, bz = r.worm.head.z;
       this.current = r;
       r.update(dt);
@@ -1223,6 +1431,41 @@ export class Rivals {
     this.list = this.list.filter((r) => !r.removed);
     if (this.engaged && this.engaged.removed) this.engaged = null;
     P.inFight = !!this.engaged && ['challenge', 'fight', 'chase'].includes(this.engaged.state);
+  }
+
+  // Hosting while you aren't a worm: your own family and any fight or meal
+  // end (as they always do), but the wild worms and giants round your
+  // friends live on, and new ones still come and go round them.
+  hostAway(dt) {
+    const P = this.player;
+    if (this.engaged || this.meal) { this.engaged = null; this.meal = null; P.inFight = false; P.swallowing = false; }
+    for (const r of this.list) if (r.child || r.myMate) r.dispose();
+    this.list = this.list.filter((r) => !r.removed);
+    this.seeded = false;   // when you're a worm again, the desert round you fills up afresh
+    const far = this.viewR * 1.05 + 150;
+    for (const o of this.others()) {
+      if (this.seededFor.has(o.id)) continue;
+      this.seededFor.add(o.id);
+      for (let k = 0; k < POP; k++) this.spawn(450, far * 1.3, null, o);
+      this.giantsFor(o);
+    }
+    this.syncGiants(dt);
+    this.spawnT -= dt;
+    if (this.spawnT <= 0) {
+      this.spawnT = rnd(4, 8);
+      for (const r of this.list) {
+        if (r.removed || r.state === 'eaten' || r.giant) continue;
+        const nw = this.nearestWorm(r.head.x, r.head.z);
+        if (nw.d > far * 1.6 + 800 || (r.L < nw.o.L * 0.6 && nw.d > far)) { r.dispose(); break; }
+      }
+      this.list = this.list.filter((r) => !r.removed);
+      for (const o of this.others()) {
+        const n = this.list.filter((r) => !r.child && !r.giant && Math.hypot(r.head.x - o.x, r.head.z - o.z) < far * 1.4).length;
+        if (n < POP) this.spawn(far, far * 1.35, null, o);
+      }
+    }
+    for (const r of this.list) if (!r.removed) r.wander(dt);
+    this.list = this.list.filter((r) => !r.removed);
   }
 
   // Your mouth reaches a worm half your size or smaller: start eating it.
@@ -1237,7 +1480,7 @@ export class Rivals {
     const mx = pw.head.x + fx * fwd, mz = pw.head.z + fz * fwd;
     for (const r of this.list) {
       // Stuck in a pit, a worm as big as you is as easy to eat as a small one.
-      if (r.removed || r.L > pw.L * (r.trapped ? 1.0001 : PREY) || r.isDeep || ['eaten', 'beaten'].includes(r.state)) continue;
+      if (r.removed || r.remote || r.L > pw.L * (r.trapped ? 1.0001 : PREY) || r.isDeep || ['eaten', 'beaten'].includes(r.state)) continue;
       if (P.passive && r !== this.engaged) continue;   // passive: you leave alone worms that aren't attacking you
       if (r.child || COURTING.includes(r.state)) continue;   // never your own young, nor a worm you're courting
       if (Math.hypot(r.head.x - mx, r.head.z - mz) > pw.R * 2 + r.worm.len + 5) continue;

@@ -517,7 +517,7 @@ export class SideBerm {
 
 // ---------------------------------------------------------------- worm
 let wormId = 0;
-class Worm {
+export class Worm {
   constructor(mgr, D) {
     this.mgr = mgr; this.world = mgr.world;
     this.id = wormId++;
@@ -601,6 +601,11 @@ class Worm {
   // While you're a grown worm, each giant lives as a rival worm like you
   // (rivals.js), and this body sleeps, hidden. It wakes, out of sight, only to
   // go for a working harvester, then hands back.
+  // Gone for good (multiplayer: a friend's giants, once they leave).
+  remove() {
+    this.sleep();
+    for (const m of [this.body, this.ghost, this.mouth, this.heaveMesh.mesh, this.berm.mesh]) if (m.parent) m.parent.remove(m);
+  }
   sleep() {
     this.dormant = true; this.hunt = null; this.goal = null;
     for (const m of [this.body, this.ghost, this.mouth, this.heaveMesh.mesh, this.berm.mesh]) m.visible = false;
@@ -1089,8 +1094,9 @@ class Worm {
 }
 
 // ---------------------------------------------------------------- manager
+export const GIANT_SIZES = [80, 66, 54, 40, 28, 18, 13];   // the giants' widths (m): one of each round every player
 export class WormManager {
-  constructor(world, terrainMaterial, sizes = [80, 66, 54, 40, 28, 18, 13]) {
+  constructor(world, terrainMaterial, sizes = GIANT_SIZES) {
     this.world = world;
     this.terrainMaterial = terrainMaterial;
     setBermMaterial(terrainMaterial);
