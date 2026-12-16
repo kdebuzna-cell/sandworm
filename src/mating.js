@@ -91,8 +91,9 @@ export class Mating {
   // No male free nearby: one about your size comes up out of the sand a little way off.
   // Only now and then (5–8 minutes apart at the least), and never where you
   // can see: he starts behind you, under the sand, and surfaces as he nears.
-  newMale() {
-    if (this.spawnCD > 0 || !adult(this.player.worm.L)) return null;
+  // (A second male coming while one already courts you doesn't wait for that.)
+  newMale(second = false) {
+    if ((this.spawnCD > 0 && !second) || !adult(this.player.worm.L)) return null;
     const pw = this.player.worm, k = this.courtRange(), sp = pw.spine;
     const bx = sp[8].x - sp[0].x, bz = sp[8].z - sp[0].z, bl = Math.hypot(bx, bz) || 1;   // the way behind you
     for (let tries = 0; tries < 10; tries++) {
@@ -134,7 +135,7 @@ export class Mating {
       return;
     }
     this.suitorR = r;
-    this.rivalComing = P.sex === 'F' && Math.random() < 0.3; this.secondT = rnd(20, 45);
+    this.rivalComing = P.sex === 'F' && Math.random() < 0.5; this.secondT = rnd(20, 45);   // half the time a second male follows, and they fight over you
     const sc = P.sex === 'F' ? ' Swim a full circle round him to look him over first: a scarred father gives tougher young.' : '';
     P.say((wasAngry ? `The male coming for you (M, ${bodyLength(r.L)} m) changes his mind: he's come to court you instead!`
       : `A male worm (M, ${bodyLength(r.L)} m) is coming to court you, ${d > 1000 ? (d / 1000).toFixed(1) + ' km' : Math.round(d) + ' m'} away. Dance back (K) to accept; swim away or attack him to refuse.`) + sc, 9);
@@ -422,7 +423,7 @@ export class Mating {
       this.secondT -= dt;
       if (this.secondT <= 0) {
         this.secondT = rnd(20, 40);
-        const q = this.nearestFree() || this.newMale();
+        const q = this.nearestFree() || this.newMale(true);
         if (q) { this.rivalComing = false; this.suitor(q, false); }
       }
     }
