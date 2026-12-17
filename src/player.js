@@ -577,6 +577,7 @@ export class Player {
   }
 
   die(text) {
+    if (this.dead) return;
     this.deaths++;
     if (this.ridden) this.ridden.end(false);
     this.exhaustT = 0;
@@ -598,6 +599,20 @@ export class Player {
       const p = this.safeSpotNear(this.worm.head.x, this.worm.head.z, 60, 250);
       this.rebuildWorm(this.worm.L, p.x, p.z);
     }
+  }
+
+  // A real death (as a worm: gunfire, ornithopters, rockets, charges, water,
+  // spears): no respawn. The worm lies where it fell and the death screen
+  // (main.js) offers carrying on as one of your young, or the home screen.
+  perish(cause) {
+    if (this.dead) return;
+    this.dead = true; this.deadCause = cause; this.hp = 0;
+    this.deaths++;
+    if (this.ridden) this.ridden.end(false);
+    this.exhaustT = 0; this.dancing = false; this.takeOverT = 0;
+    const P = this.world.sand;
+    for (let k = 0; k < 20; k++) P.emit(this.x + rnd(-0.3, 0.3), this.y + 0.05, this.z + rnd(-0.3, 0.3), rnd(-0.6, 0.6), rnd(0.3, 1.2), rnd(-0.6, 0.6), rnd(0.8, 1.6), 0.05, 0.3, 0.6, cDust, 2, -2);
+    if (this.world.onDeath) this.world.onDeath(cause);
   }
 
   // Swallowed by a giant (one more than 3 times as thick as you). You have a
@@ -1125,7 +1140,7 @@ export class Player {
       this.scarT = (this.scarT || 0) - dt;
       if (this.scarT <= 0 && this.scarMat) { this.scarT = 2; const a = this.scarMat.uniforms.uScarAge.value; for (let i = 0; i < MAX_SCARS; i++) a[i] = this.scars[i] ? Math.min(1, this.scars[i].age / 600) : 0; }
     }
-    if (this.hp <= 0) { this.die('The water poisoned you. You crawl away and recover… (Water kills worms: avoid the damp sand.)'); return; }
+    if (this.hp <= 0) { this.perish('The water poisoned you. (Water kills worms: keep off the damp, dark sand.)'); return; }
     const giant = this.giantNear(w.head.x, w.head.y, w.head.z, R);
     if (giant && giant.D > w.D * 3 && this.gulpCD <= 0) { this.startGulp(giant); return; }
 
@@ -1500,7 +1515,7 @@ export class Player {
   get pos() { return this.worm ? this.worm.head : v1.set(this.x, this.y, this.z); }
   get radius() { return this.worm ? this.worm.R * 2 + 1 : 0; }
   get vel() { return this._vel.set(Math.sin(this.yaw) * this.speed, 0, Math.cos(this.yaw) * this.speed); }
-  get alive() { return this.stage === 'worm' && this.worm && this.worm.L >= 15 && !this.deep; }
+  get alive() { return !this.dead && this.stage === 'worm' && this.worm && this.worm.L >= 15 && !this.deep; }
   // You smashed a harvester: the spice it held spills into you.
   wreckedHarvester() {
     if (!this.worm) return;
@@ -1513,5 +1528,5 @@ export class Player {
   // Your health grows as you level up (see maxHp), so a big worm can take far
   // more ornithopter fire than a young one.
   get maxHp() { return 100 + HP_PER_LEVEL * Math.max(0, (this.level || 1) - 1); }
-  damage(n) { this.hp -= n * 2; if (this.hp <= 0) this.die('Ornithopter fire drove you down. You crawl away to recover.'); }
+  damage(n) { if (this.dead) return; this.hp -= n * 2; if (this.hp <= 0) this.perish('Ornithopter fire cut you down.'); }
 }

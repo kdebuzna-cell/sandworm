@@ -23,6 +23,7 @@ export function writeSave(P) {
     growth: P.growth, size0: P.size0, fed: P.fed, water: P.water,
     level: P.level, xp: P.xp, hp: P.hp, gravid: !!P.gravid, eggFather: P.eggFather || 0,
     brood: P.world.brood ? P.world.brood.toJSON() : null,
+    dead: P.dead ? P.deadCause || 'You died.' : undefined,   // killed: Continue shows the death screen again
     scars: (P.scars || []).map((c) => ({ u: c.u, ang: c.ang, size: c.size, type: c.type, seed: c.seed, age: c.age || 0 })),
   };
   try { localStorage.setItem(KEY, JSON.stringify(s)); } catch {}
@@ -32,6 +33,7 @@ export function writeSave(P) {
 export function describe(s) {
   if (!s) return '';
   const who = s.sex === 'F' ? 'female' : 'male';
+  if (s.dead) return `Your level ${s.level} ${who} sandworm died`;
   if (s.stage === 'worm') return `Level ${s.level} ${who} sandworm`;
   if (s.stage === 'maker') return `A ${who} sandling`;
   return `A ${who} worm larva`;

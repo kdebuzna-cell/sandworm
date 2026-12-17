@@ -730,10 +730,11 @@ export class SandFolk {
 
   spearHit(p) {
     const P = this.player, w = P.worm;
+    if (P.dead) return;
     P.hp -= P.maxHp * 0.045;
     const S = this.world.sand;
     for (let k = 0; k < 5; k++) S.emit(w.head.x + rnd(-w.R, w.R), w.head.y + w.R * 0.5, w.head.z + rnd(-w.R, w.R), rnd(-0.5, 0.5), rnd(0.3, 0.9), rnd(-0.5, 0.5), 0.5, 0.04, 0.15, 0.6, cDust, 2, -4);
-    if (P.hp <= 0) { P.die('The sand folk speared you. You crawl away to recover… (While you\'re small, keep away from people on the sand, or dive.)'); return; }
+    if (P.hp <= 0) { P.perish('The sand folk speared you to death. (While you\'re small, keep away from people on the sand, or dive.)'); return; }
     if (this.spearMsgT <= 0) { this.spearMsgT = 6; P.say('Sand folk are jabbing you with spears! Dive (Z) or swim away from them.', 3); }
   }
 

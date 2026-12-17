@@ -348,7 +348,7 @@ export class Brood {
       if (this.world.mating) this.world.mating.amt = 0;
     } else if (y.stage === 'sandling') { P.debugStage('maker'); P.fed = Math.max(1, y.g * 45); }
     else { P.debugStage('plankton'); P.growth = Math.max(1, y.g * 100); }
-    const what = y.stage === 'worm' ? `a ${bodyLength(levelSize(y.level))} m worm` : y.stage === 'sandling' ? 'a sandling' : 'a larva';
+    const what = y.stage === 'worm' ? `${/^(8|11|18)\b|^8/.test(String(bodyLength(levelSize(y.level)))) ? 'an' : 'a'} ${bodyLength(levelSize(y.level))} m worm` : y.stage === 'sandling' ? 'a sandling' : 'a larva';
     P.say(`You carry on as one of your young: ${what}, ${y.sex === 'F' ? 'female' : 'male'}. Your other young are still out there.`, 7);
     return true;
   }

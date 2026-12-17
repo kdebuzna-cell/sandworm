@@ -16,7 +16,7 @@ import { PlanktonSwarm, Grains } from './plankton.js';
 import { MakerFlocks } from './makers.js';
 import { Pits, DIG_TIME, PIT_LIFE } from './pits.js';
 import { SandFolk } from './folk.js';
-import { Player, xpNeeded, bodyLength, mouthText, WORM_SENSE_SPAN } from './player.js';
+import { Player, xpNeeded, bodyLength, levelSize, mouthText, WORM_SENSE_SPAN } from './player.js';
 import { Rivals } from './rivals.js';
 import { critterTime } from './critters.js';
 import { Weather, STORM_FOG } from './weather.js';
@@ -134,12 +134,12 @@ window.addEventListener('keydown', (e) => {
     if (k === 'l') input.lurk = true;
   }
   keys.add(k);
-  if (k === 'p') setPlaying(!playing);
+  if (k === 'p' && !player.dead) setPlaying(!playing);
   if (k === 'm') flash(world.sfx.toggleMute() ? 'Sound off (M)' : 'Sound on (M)');
   if (playing && !e.repeat) {
     if (k === 'k') world.mating.toggleDance();
     if (k === 'g') world.mating.layEggs();
-    if (k === 'j') { if (player.takeOverT > 0) world.brood.takeOver(); else flash(world.brood.young.length ? 'J works just after you die: carry on as one of your young' : 'You have no young yet'); }
+    if (k === 'j') { if (player.dead) becomeYoung(); else if (player.takeOverT > 0) world.brood.takeOver(); else flash(world.brood.young.length ? 'J works just after you die: carry on as one of your young' : 'You have no young yet'); }
   }
   if (k === 'o' && playing && !e.repeat) { player.passive = !player.passive; flash(player.passive ? 'Passive ON: you won\'t hurt worms that aren\'t attacking you (O)' : 'Passive OFF (O)'); }
   if (k === 'u' && playing && !e.repeat) { player.noDig = !player.noDig; if (player.noDig) player.digS = null; flash(player.noDig ? 'Funnel digging OFF: circling under the sand won\'t dig a pit (U)' : 'Funnel digging ON (U)'); }
@@ -706,8 +706,45 @@ function startGame(save) {
   atHome = false; home.classList.add('gone'); document.body.classList.remove('at-home');
   if (save) applySave(player, save);
   setPlaying(true);
+  if (save && save.dead) { player.dead = true; player.deadCause = save.dead; player.hp = 0; showDeath(save.dead, true); return; }
   writeSave(player);
 }
+
+// Death screen (player.perish): carry on as your biggest youngster, or go home.
+const death = document.getElementById('death');
+function showDeath(cause, now = false) {
+  const P = player, B = world.brood, n = B.young.length;
+  document.getElementById('death-cause').textContent = cause;
+  document.getElementById('death-who').textContent = P.worm
+    ? `You were a level ${P.level} ${P.sex === 'F' ? 'female' : 'male'} sandworm, ${bodyLength(P.worm.L)} m long, with ${(P.scars || []).length} scars.` : '';
+  const yb = document.getElementById('death-young');
+  yb.style.display = n ? '' : 'none';
+  document.getElementById('death-none').textContent = n ? '' : 'You have no young to carry on as.';
+  if (n) {
+    const rank = (y) => (y.stage === 'worm' ? 2000 + y.level : y.stage === 'sandling' ? 1000 + y.g : y.g);
+    let y = B.young[0]; for (const o of B.young) if (rank(o) > rank(y)) y = o;
+    const what = y.stage === 'worm' ? `${/^(8|11|18)\b|^8/.test(String(bodyLength(levelSize(y.level)))) ? 'an' : 'a'} ${bodyLength(levelSize(y.level))} m worm` : y.stage === 'sandling' ? 'a sandling' : 'a larva';
+    document.getElementById('death-young-desc').textContent = `your biggest is ${what} (${y.sex === 'F' ? 'female' : 'male'})${n > 1 ? `; ${n} young in all` : ''}`;
+  }
+  writeSave(P);
+  setPlaying(false);
+  document.body.classList.add('is-dead');
+  // A moment to see what killed you, then the screen fades in.
+  setTimeout(() => { if (player.dead) death.classList.remove('gone'); }, now ? 0 : 1800);
+}
+function becomeYoung() {
+  if (!player.dead || !world.brood.young.length) return;
+  world.sfx.play('click');
+  player.dead = false; player.deadCause = null;
+  death.classList.add('gone'); document.body.classList.remove('is-dead');
+  world.brood.takeOver();
+  player.hp = player.maxHp || player.hp;
+  setPlaying(true);
+  writeSave(player);
+}
+world.onDeath = (cause) => showDeath(cause);
+document.getElementById('death-young').onclick = becomeYoung;
+document.getElementById('death-home').onclick = () => { world.sfx.play('click'); writeSave(player); location.reload(); };
 document.getElementById('btn-continue').onclick = () => startGame(readSave());
 document.getElementById('btn-new').onclick = () => { world.sfx.start(); world.sfx.play('click'); document.getElementById('home-main').classList.add('hidden'); document.getElementById('home-sex').classList.remove('hidden'); };
 document.getElementById('btn-back').onclick = () => { document.getElementById('home-sex').classList.add('hidden'); document.getElementById('home-main').classList.remove('hidden'); };
