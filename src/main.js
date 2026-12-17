@@ -443,7 +443,7 @@ function nearestGiant(p) {
 }
 function playerHud() {
   const p = player;
-  let s = `<b>${STAGE[p.stage]}</b> <b style="color:${p.sex === 'F' ? '#ff7fbf' : '#6fa8ff'}">${p.sex === 'F' ? 'F' : 'M'}</b>${p.passive ? ' <span class="dim">· passive</span>' : ''}<br>`;
+  let s = `<b>${STAGE[p.stage]}</b> <b style="color:${p.sex === 'F' ? '#ff7fbf' : '#6fa8ff'}">${p.sex === 'F' ? 'F' : 'M'}</b>${p.stage === 'worm' ? (n => ` <span style="color:#ffcf8a">(${n} scar${n === 1 ? '' : 's'})</span>`)((p.scars || []).length) : ''}${p.passive ? ' <span class="dim">· passive</span>' : ''}<br>`;
   if (p.stage === 'plankton' || p.stage === 'morph') {
     s += `Growth ${bar(p.growth / 100)} ${(p.size * 100).toFixed(p.size < 0.1 ? 1 : 0)} cm of 25<br>` +
       `Sunlight ${bar(p.sun || 0, '#ffe680')} ${p.buried ? '<i>buried</i>' : ''}<br>` +
