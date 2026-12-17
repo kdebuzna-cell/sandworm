@@ -109,8 +109,20 @@ class Rival {
     const toward = ['suitor', 'await', 'escort'].includes(this.state);   // heading for you: if stuck, it comes up partway to you
     const free = (toward || ['roam', 'nest', 'guard', 'home', 'victor', 'beaten'].includes(this.state)) && !this.ridden && !this.trapped && this.mgr.engaged !== this;
     const tall = !w.pose && w.spine[0].y > groundAt(w.head.x, w.head.z) + R * 4;
-    if (free && ((moved < R && this.wantSpeedLast > normalMax(this.L) * 0.2) || tall)) this.stuckN = (this.stuckN || 0) + 1;
+    // Heading for you from far off: sliding along a rock face (moving, but
+    // getting no nearer) counts as stuck too.
+    const P0 = this.mgr.player, dYou = Math.hypot(P0.x - w.head.x, P0.z - w.head.z), dWas = this.stuckDYou;
+    this.stuckDYou = dYou;
+    const noCloser = toward && dWas !== undefined && dYou > R * 20 + 80 && dWas - dYou < R * 2 && this.wantSpeedLast > normalMax(this.L) * 0.5;
+    if (free && ((moved < R && this.wantSpeedLast > normalMax(this.L) * 0.2) || tall || noCloser)) this.stuckN = (this.stuckN || 0) + 1;
     else { this.stuckN = 0; return; }
+    if (this.stuckN <= 2 && !tall && !this.escape) {
+      // First, work out a way round the rock (A*, as an attacker does) and swim it.
+      const tx = toward ? P0.x : w.head.x + Math.sin(this.yaw) * (R * 30 + 150), tz = toward ? P0.z : w.head.z + Math.cos(this.yaw) * (R * 30 + 150);
+      const reach = Math.min(600, Math.hypot(tx - w.head.x, tz - w.head.z)), a = bearing(w.head.x, w.head.z, tx, tz);
+      const path = this.plan(w.head.x + Math.sin(a) * reach, w.head.z + Math.cos(a) * reach);
+      if (path) { this.escape = { ...path, i: 0, t: 40 }; this.detourT = 0; return; }
+    }
     if (toward && this.stuckN >= 3) {
       // Heading for you but pinned (against rock, say): it slips under the sand
       // and comes up on open sand nearby, no nearer to you than it was.
@@ -229,12 +241,15 @@ class Rival {
   // Is the way ahead swimmable (no rock showing, no water)?
   clear(yaw, dist) {
     const R = this.R;
-    // From just ahead of the mouth, every few metres, so thin spikes of rock aren't missed.
-    const step = Math.max(3, dist / 12);
+    // From just ahead of the mouth, every few metres, so thin spikes of rock aren't missed;
+    // and a body's width or so to either side, so it gives rock a wide berth
+    // (its body follows its head: hug a rock and the body drags round it).
+    const step = Math.max(3, dist / 12), m = R * 1.5 + 4, sx = Math.cos(yaw) * m, sz = -Math.sin(yaw) * m;
     for (let r = Math.min(2, dist); r <= dist + 0.01; r = r + step > dist && r < dist ? dist : r + step) {
       const x = this.head.x + Math.sin(yaw) * r, z = this.head.z + Math.cos(yaw) * r;
       const info = surfaceInfo(x, z);
       if (info.rock || pocketAt(x, z)) return false;
+      if (r > R * 2 && (surfaceInfo(x + sx, z + sz).rock || surfaceInfo(x - sx, z - sz).rock)) return false;
     }
     return true;
   }
@@ -304,6 +319,18 @@ class Rival {
 
   move(dt, wantYaw, wantSpeed, lookMax = Infinity) {
     const w = this.worm, R = this.R;
+    // Getting itself unstuck: swimming a planned way round rock (checkStuck).
+    const E = this.escape;
+    if (E) {
+      const pts = E.pts, near = (p) => Math.hypot(p.x - w.head.x, p.z - w.head.z) < E.cell * 1.5;
+      while (E.i < pts.length - 1 && near(pts[E.i])) E.i++;
+      if ((E.t -= dt) <= 0 || (E.i >= pts.length - 1 && near(pts[pts.length - 1])) || this.mgr.engaged === this) this.escape = null;
+      else {
+        const aim = pts[Math.min(E.i + 1, pts.length - 1)];
+        wantYaw = bearing(w.head.x, w.head.z, aim.x, aim.z); wantSpeed = Math.max(wantSpeed, normalMax(this.L) * 0.9);
+        lookMax = Math.min(lookMax, Math.max(R * 2, Math.hypot(aim.x - w.head.x, aim.z - w.head.z)));
+      }
+    }
     // Slow down for sharp turns, so a big fast worm can actually follow a way round.
     const off = Math.abs(angleTo(this.yaw, wantYaw));
     if (off > 0.4) wantSpeed = Math.min(wantSpeed, normalMax(this.L) * (off > 1.2 ? 0.6 : 1.2));

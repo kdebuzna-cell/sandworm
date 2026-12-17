@@ -26,6 +26,7 @@ const n = () => makeNoise2D(s++);
 const nReg = n(), nWarp = n(), nAmp = n(), nAlong = n(), nWarp2 = n(), nSm = n();
 const nBed = n(), nProv = n(), nRidge = n(), nIns = n(), nDet = n(), nTone = n();
 const nRidgeA = n(), nRidgeB = n(), nWarpA = n(), nWarpB = n(), nTone2 = n();
+const nVal1 = n(), nVal2 = n(), nValW = n();   // (added last, so the older noises keep their seeds)
 
 const cw = Math.cos(WIND), sw = Math.sin(WIND);
 
@@ -90,7 +91,8 @@ function terrace(h, step, flat) {
 }
 
 const DEEP_FROM = -30;   // rock deeper than this (m) gets pushed further down…
-const DEEPEN = 2.5;      // …by this many times how far below DEEP_FROM it was
+const DEEPEN = 2.5;
+const VALLEY_FLOOR = -60;   // the rock floor of the valleys cut through rock (m): well under the sand      // …by this many times how far below DEEP_FROM it was
 
 export function bedrockHeight(x, z) {
   // Deep basement: ~110–190 m below the dune field (before deepening, below).
@@ -107,6 +109,15 @@ export function bedrockHeight(x, z) {
 
   b += 5 * nDet(x / 70, z / 70);   // craggy detail
   b = terrace(b, 10, 0.7);
+
+  // Valleys: two networks of winding sand-floored passes (where a noise field
+  // crosses zero) cut through the rock, so a ridge or a cluster of
+  // inselbergs rarely walls you off for long: there's a way through nearby.
+  const vw = 260 * nValW(x / 1500, z / 1500);
+  const v1 = Math.abs(nVal1((x + vw) / 950, (z - vw) / 950));
+  const v2 = Math.abs(nVal2((x - vw) / 650 + 17, (z + vw) / 650 - 9));
+  const cut = Math.max(1 - smoothstep(0.05, 0.14, v1), 1 - smoothstep(0.04, 0.11, v2));
+  if (cut > 0 && b > VALLEY_FLOOR) b -= (b - VALLEY_FLOOR) * cut;
 
   // Deepen the sand sea so the biggest worms can still dive: rock that lies
   // well under the sand is pushed much further down, more the deeper it
