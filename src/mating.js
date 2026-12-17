@@ -179,7 +179,15 @@ export class Mating {
     if ((!this.pair || this.pair.phase === 'answer') && !(this.ppair && this.ppair.phase !== 'answer')) {
       this.amt += Math.max(-dt * 1.2, Math.min(dt * 0.8, (P.dancing ? 1 : 0) - this.amt));
       const tgt = this.pair ? this.pair.r : this.ppair ? this.ppair.o : this.target;
-      const f = tgt && !tgt.removed ? this.face(P.worm.head, tgt.head) : {};
+      // You turn to face her, except while she circles you to look you over:
+      // then you hold still and let her see you from every side.
+      let f = {};
+      if (tgt && !tgt.removed) {
+        const t = this.face(P.worm.head, tgt.head), a = Math.atan2(t.x, t.z);
+        if (this.faceA == null || this.faceTgt !== tgt) { this.faceA = a; this.faceTgt = tgt; }
+        if (tgt.state !== 'inspect') { const e = Math.atan2(Math.sin(a - this.faceA), Math.cos(a - this.faceA)); this.faceA += Math.max(-dt * 1.5, Math.min(dt * 1.5, e)); }
+        f = { x: Math.sin(this.faceA), z: Math.cos(this.faceA) };
+      } else this.faceTgt = null;
       const cur = P.worm.pose;
       if (this.amt > 0.001) P.worm.pose = { kind: 'dance', amt: this.amt, t: this.t, fx: f.x, fz: f.z };
       else if (cur && cur.kind === 'dance' && !cur.fade) P.worm.pose = null;
