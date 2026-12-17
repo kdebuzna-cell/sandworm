@@ -1231,7 +1231,7 @@ export class Rivals {
       r.feastPit = best; r.backTo = r.state; r.setState('feast');
       if (!best.famSaid) {
         best.famSaid = true;
-        P.say(mate ? 'Your mate comes over to feed in your funnel.' : 'Your young come over to feed in your funnel.', 4);
+        P.say(mate ? 'Your mate comes over to feed in your funnel.' : r.child && r.child.sib ? `Your brothers and sisters come over to feed in ${best.byParent ? `your ${best.byParent}'s` : 'your'} funnel.` : 'Your young come over to feed in your funnel.', 4);
       }
     }
   }
@@ -1630,7 +1630,7 @@ export class Rivals {
   }
   // What a wild worm is up to, in words.
   doing(r) {
-    const doing = { roam: 'feeding', approach: 'coming for you', challenge: 'challenging you', fight: r.phase === 'windup' ? 'REARING TO LUNGE!' : r.phase === 'recover' ? 'off balance: ram it now!' : 'fighting you', chase: 'chasing you', beaten: 'fleeing', victor: 'holding its patch', eaten: 'being eaten', dig: 'digging a pit', lurk: 'lurking in its pit', court: 'dancing with you', suitor: 'courting you', inspect: 'circling you, looking you over', nest: 'off to lay her eggs', laying: 'laying her eggs', feast: 'feeding in your funnel', brawl: 'fighting another worm!', guard: 'guarding her eggs', home: 'feeding by her nest, on guard', duel: 'fighting another male', await: 'waiting to see who wins', escort: 'staying near you, on guard', defend: 'driving off a rival!' }[r.state] || (r.flee ? 'fleeing' : 'feeding');
+    const doing = { roam: 'feeding', approach: 'coming for you', challenge: 'challenging you', fight: r.phase === 'windup' ? 'REARING TO LUNGE!' : r.phase === 'recover' ? 'off balance: ram it now!' : 'fighting you', chase: 'chasing you', beaten: 'fleeing', victor: 'holding its patch', eaten: 'being eaten', dig: 'digging a pit', lurk: 'lurking in its pit', court: 'dancing with you', suitor: 'courting you', inspect: 'circling you, looking you over', nest: 'off to lay her eggs', laying: 'laying her eggs', feast: r.feastPit && r.feastPit.byParent ? `feeding in your ${r.feastPit.byParent}'s funnel` : 'feeding in your funnel', brawl: 'fighting another worm!', guard: 'guarding her eggs', home: 'feeding by her nest, on guard', duel: 'fighting another male', await: 'waiting to see who wins', escort: 'staying near you, on guard', defend: 'driving off a rival!' }[r.state] || (r.flee ? 'fleeing' : 'feeding');
     return r.trapped ? (r.child || r.myMate ? 'stuck in a pit, climbing out' : 'STUCK in a pit: eat it!') : doing;
   }
 }

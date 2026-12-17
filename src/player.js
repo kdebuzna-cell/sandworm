@@ -1090,8 +1090,9 @@ export class Player {
 
     // Filter-feeding.
     this.foodHere = food(w.head.x, w.head.z);
+    const fam = this.famBoost(L);   // a small worm in a big family funnel: a feast
     if (feeding && this.speed > 0.2) {
-      const gain = this.foodHere * 21 * Math.pow(L, 0.8) * (this.speed / cruiseSpeed(L)) * dt * foodK(w) * this.tk('glutton');
+      const gain = this.foodHere * 21 * Math.pow(L, 0.8) * (this.speed / cruiseSpeed(L)) * dt * foodK(w) * this.tk('glutton') * fam;
       this.xp += gain;
       if (this.foodHere > 0.3) this.richTime = (this.richTime || 0) + dt;   // rivals notice worms feeding well
       grazeWake(w.head.x, w.head.z, fx, fz, Math.max(2, R * 4), this.speed, dt);   // each pass takes about a third
@@ -1109,7 +1110,7 @@ export class Player {
       if (E > 0.005) {
         const k = Math.min(1, E / 0.3), take = (dt / 25) * k, t1 = Math.min(p.trapped, take);
         p.trapped -= t1; p.stir = Math.max(0, p.stir - (take - t1));
-        this.xp += 21 * 0.95 * Math.pow(L, 0.8) * k * dt * foodK(this.worm) * this.tk('glutton');   // a bit better than swimming through rich sand
+        this.xp += 21 * 0.95 * Math.pow(L, 0.8) * k * dt * foodK(this.worm) * this.tk('glutton') * fam;   // a bit better than swimming through rich sand
         if (k > 0.3) this.richTime = (this.richTime || 0) + dt;   // rivals notice a worm feeding well
         if (Math.random() < dt * 12 * k) {
           const a = Math.random() * 6.28, rr = R * rnd(1.5, 3);
@@ -1301,6 +1302,22 @@ export class Player {
   // A burst of sand where you break out of, or crash back into, the surface.
   // Sand streaming off the body where it comes out of the sand or goes back
   // in, while any of it is out in the air after a launch. Visual only.
+  // Growth multiplier in a funnel dug by family (your mother's or father's,
+  // or a mate's or young's) much bigger than you: a small worm in a giant's
+  // funnel is swimming in food. 1 elsewhere; up to 25x.
+  famBoost(L) {
+    const pits = this.world.pits, w = this.worm;
+    if (!pits || !w) return 1;
+    let best = 1;
+    for (const p of pits.list) {
+      if (p.collapsing || p.food < 0.05 || !(p.owner === this || pits.family(p, this))) continue;
+      if (Math.hypot(p.x - w.head.x, p.z - w.head.z) > p.r) continue;
+      const k = p.L / L;
+      if (k > 1.5) best = Math.max(best, Math.min(25, 1.6 * k));
+    }
+    this.famK = best;
+    return best;
+  }
   // Press L in your own pit: settle at the bottom, mouth up; or climb out again.
   toggleLurk(pits) {
     if (this.lurk) { this.lurk = null; this.say('You climb out of your pit.', 2); return; }
@@ -1314,7 +1331,7 @@ export class Player {
     }
     this.lurk = p; p.lurker = this; this.deep = false; this.speed = 0;
     this.lurkPath = this.planLurk(p);
-    this.say('You settle at the bottom of your pit, mouth up. Plankton, sandlings and stuck rivals slide down to you. L or W: climb out.', 6);
+    this.say(`You settle at the bottom of ${p.byParent ? `your ${p.byParent}'s` : 'your'} pit, mouth up. Plankton, sandlings and stuck rivals slide down to you.${this.famBoost(w.L) > 1.5 ? ` It's huge next to you: you grow ${Math.round(this.famK)}x faster here.` : ''} L or W: climb out.`, 6);
   }
   // How you settle into your pit: swim down and on under its middle, curl
   // round, and come straight up beneath the funnel until your mouth just peeks
@@ -1387,7 +1404,7 @@ export class Player {
     if (!m) return;
     // Snap: dust and a gulp; the rest of the group nearby bolts.
     this.flocks.scare(m.x, m.z, 15 + w.L, 4.5);
-    const xp = Math.max(1, Math.round(60 * m.size / 0.4 * foodK(w)));   // a quarter of a level at 5 m long, before foodK
+    const xp = Math.max(1, Math.round(60 * m.size / 0.4 * foodK(w) * this.famBoost(w.L)));   // a quarter of a level at 5 m long, before foodK
     this.xp += xp;
     this.snack = { t: 0, u: 0.04, amt: clamp(0.5 * m.size / (w.D * 2.5), 0.12, 0.4) };
     const P = this.world.sand, g = groundAt(m.x, m.z);

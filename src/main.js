@@ -413,7 +413,7 @@ function pitLine(p) {
   if (p.exhaustT > 0) return `<b style="color:#c9b08a">Worn out</b>: you can only crawl for a few seconds<br>`;
   if (p.lurk) {
     const pit = p.lurk;
-    return `<b style="color:#e8c9a0">Lurking</b> at the bottom of your pit · food there ${bar(Math.min(1, pit.food / 1.5), '#9be07a')}<br>` +
+    return `<b style="color:#e8c9a0">Lurking</b> at the bottom of ${pit.byParent ? `your ${pit.byParent}'s` : 'your'} pit · food there ${bar(Math.min(1, pit.food / 1.5), '#9be07a')}${p.famK > 1.5 ? ` · <b style="color:#bff0c8">growing ${Math.round(p.famK)}x faster</b>` : ''}<br>` +
       `<span class="dim">Fills in ${pitClock(pit)} · L or W: climb out</span><br>`;
   }
   if (p.trappedIn) return `<b style="color:#ff7a5a">Stuck in a rival's pit!</b> Dive (Z) to slip out under the sand<br>`;
@@ -421,7 +421,7 @@ function pitLine(p) {
   if (p.noDig && p.deep) return `<span class="dim">Funnel digging off · U: turn it back on</span><br>`;
   if (s && s.prog > 0.4 && p.deep && (s.turnT || 0) < 0.6) { const k = s.pit && !s.pit.removed ? Math.max(s.pit.dig, Math.min(1, s.prog / DIG_TIME)) : Math.min(1, s.prog / DIG_TIME); return `Digging a pit ${bar(k, '#e8c9a0')} ${Math.round(k * 100)}%<br>`; }
   const own = world.pits.list.find((q) => q.owner === p && !q.collapsing && Math.hypot(q.x - p.x, q.z - p.z) < q.r * 3);
-  if (own) return `Your pit: ${own.digging ? 'digging…' : 'fills in ' + pitClock(own)}${Math.hypot(own.x - p.x, own.z - p.z) < own.r && !own.digging ? ' · <b>L</b>: lurk at the bottom' : ''}<br>`;
+  if (own) return `${own.byParent ? `Your ${own.byParent}'s` : 'Your'} pit${p.famK > 1.5 && Math.hypot(own.x - p.x, own.z - p.z) < own.r ? ` (<b style="color:#bff0c8">growing ${Math.round(p.famK)}x faster</b>)` : ''}: ${own.digging ? 'digging…' : 'fills in ' + pitClock(own)}${Math.hypot(own.x - p.x, own.z - p.z) < own.r && !own.digging ? ' · <b>L</b>: lurk at the bottom' : ''}<br>`;
   return '';
 }
 
@@ -476,7 +476,7 @@ function playerHud() {
       s += `<b style="color:#e8c9a0">Nearest worm</b> ${sexBadge(gi.w.sex)}: a giant, ${Math.round(gi.w.L)} m long, ${dist(gi.d)} ${compass(gi.w.head.x - p.x, gi.w.head.z - p.z)}, ${gi.w.state === 'deep' ? 'deep below' : gi.w.state === 'breach' ? '<b style="color:#ff6a50">breaching!</b>' : 'at the surface'}<br>`;
     } else if (rv) {
       const engaged = world.rivals.engaged === rv.r;
-      s += `<b style="color:${rv.r.child ? '#bff0c8' : rv.r.myMate ? '#c89bff' : rv.fighting ? '#ffb347' : '#e8c9a0'}">${engaged ? 'Rival' : rv.r.child ? 'Nearest worm (your young)' : rv.r.myMate ? 'Nearest worm (your mate)' : 'Nearest worm'}</b> ${sexBadge(rv.r.sex)}: ${bodyLength(rv.r.L)} m (${rv.size})${rv.r.child ? '' : p.sex === 'F' && rv.r.sex === 'M' && !rv.r.evaluated && !rv.r.myMate ? ', <span class="dim">scars: ? (circle him to look him over)</span>' : scarText(rv.r)}, ${rv.fighting && rv.d < 150 ? '' : dist(rv.d) + ' ' + compass(rv.r.head.x - p.x, rv.r.head.z - p.z) + ', '}${rv.r.phase === 'windup' && rv.r.state === 'fight' ? '<b style="color:#ff6a50">' + rv.doing + '</b>' : rv.doing}<br>`;
+      s += `<b style="color:${rv.r.child ? '#bff0c8' : rv.r.myMate ? '#c89bff' : rv.fighting ? '#ffb347' : '#e8c9a0'}">${engaged ? 'Rival' : rv.r.child ? (rv.r.child.sib ? `Nearest worm (your ${rv.r.sex === 'F' ? 'sister' : 'brother'})` : 'Nearest worm (your young)') : rv.r.myMate ? 'Nearest worm (your mate)' : 'Nearest worm'}</b> ${sexBadge(rv.r.sex)}: ${bodyLength(rv.r.L)} m (${rv.size})${rv.r.child ? '' : p.sex === 'F' && rv.r.sex === 'M' && !rv.r.evaluated && !rv.r.myMate ? ', <span class="dim">scars: ? (circle him to look him over)</span>' : scarText(rv.r)}, ${rv.fighting && rv.d < 150 ? '' : dist(rv.d) + ' ' + compass(rv.r.head.x - p.x, rv.r.head.z - p.z) + ', '}${rv.r.phase === 'windup' && rv.r.state === 'fight' ? '<b style="color:#ff6a50">' + rv.doing + '</b>' : rv.doing}<br>`;
       if (rv.fighting) s += `Rival health ${bar(Math.max(0, rv.hp), '#ffb347')}<br><span class="dim">Ram with Shift · dive (Z) + launch (Space) into it · dodge with A/D or Z · swim away to flee</span><br>`;
     }
   }

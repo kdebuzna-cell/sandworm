@@ -36,6 +36,7 @@ const MAX_YOUNG = 40;
 const LARVA_T = 240, SANDLING_T = 360;   // about how long each small stage lasts on average sand
 const GRAINS = 520;
 const GROWN_M = 40;
+const kinWord = (y) => y.sib ? (y.sex === 'F' ? 'sister' : 'brother') : (y.sex === 'F' ? 'daughter' : 'son');
 const LUCK_GAP = 3;         // seconds between wheel-of-luck messages        // body length (m) at which your young leave you
 const grainGeo = new THREE.SphereGeometry(1, 7, 5).scale(0.42, 0.42, 1);
 // The eggs lie buried in the sand: they glow through it, as you do when you're deep.
@@ -103,12 +104,12 @@ export class Brood {
     for (let k = 0; k < n; k++) {
       const a = Math.random() * Math.PI * 2, r = rnd(1, 6 + c.R * 2);
       const x = c.x + Math.cos(a) * r, z = c.z + Math.sin(a) * r;
-      this.young.push({ id: this.nextId++, x, z, yaw: a, sex: Math.random() < 0.5 ? 'M' : 'F', stage: 'larva', g: 0, level: 1, xp: 0, moveT: 0, rival: null, tough: f, pmut: c.pmut || null });
+      this.young.push({ id: this.nextId++, x, z, yaw: a, sex: Math.random() < 0.5 ? 'M' : 'F', stage: 'larva', g: 0, level: 1, xp: 0, moveT: 0, rival: null, tough: f, pmut: c.pmut || null, sib: !!c.sib });
     }
     if (mother && !mother.removed && mother.state === 'guard') mother.goHome(c);
     const d = Math.hypot(P.x - c.x, P.z - c.z);
     const where = d > 1000 ? `${(d / 1000).toFixed(1)} km away` : `${Math.round(d)} m away`;
-    P.say(`Your eggs hatched (${where})! Hundreds of tiny larvae wriggle out and scatter. Most won't make it; ${n} of them are marked on your map as your young.` +
+    P.say((c.sib ? `Your ${c.sib}'s eggs hatched (${where})! Hundreds of tiny larvae wriggle out and scatter. Most won't make it; ${n} of them are marked on your map as your siblings.` : `Your eggs hatched (${where})! Hundreds of tiny larvae wriggle out and scatter. Most won't make it; ${n} of them are marked on your map as your young.`) +
       (f ? ` Their father's ${c.father} scar${c.father > 1 ? 's' : ''} made them tough: ${Math.max(0, n - n0)} more survived, and they'll grow ${f * 8}% faster.` : ' (Their father had no scars. Young from a scarred male are tougher: more survive and they grow faster.)') +
       (c.guard === 'player' && share <= 0.7 ? ' (Guard your eggs closely next time and more survive.)' : ''), 10);
   }
@@ -153,7 +154,7 @@ export class Brood {
     const mgr = this.rivals, pw = P.stage === 'worm' ? P.worm : null;
     const far = (mgr.viewR || 1700) * 1.05 + 150;
     let nl = 0, nm = 0;
-    const left = [];
+    const left = [], freed = [];
     for (const y of this.young) {
       if (y.rival && y.rival.removed) y.rival = null;
       // Feeding: grows faster on rich sand.
@@ -171,7 +172,7 @@ export class Brood {
           y.stage = 'worm'; y.g = 0; y.level = 1; y.xp = 0;
           // The wheel of luck (genes.js): a mutation and/or traits, or nothing.
           y.genes = rollGenes(y.pmut);
-          const t = genesText(y.genes), kid = y.sex === 'F' ? 'daughter' : 'son';
+          const t = genesText(y.genes), kid = kinWord(y);
           this.luckQ.push(`Your ${kid} became a worm and spun the wheel of luck: ${t ? t.charAt(0).toUpperCase() + t.slice(1) + '!' : 'nothing this time.'}`);
         }
       } else {
@@ -180,7 +181,7 @@ export class Brood {
         const need = xpNeeded(L);
         if (y.xp >= need) {
           y.xp -= need; y.level++;
-          if (!y.grown && bodyLength(levelSize(y.level)) >= GROWN_M) { this.leave(y); left.push(y); }
+          if (!y.grown && bodyLength(levelSize(y.level)) >= GROWN_M) { if (y.sib) freed.push(y); else { this.leave(y); left.push(y); } }
           // In view: it gets its bigger body.
           if (y.rival && ['roam', 'dig', 'lurk', 'feast'].includes(y.rival.state)) { y.rival.dispose(); y.rival = null; }
         }
@@ -215,6 +216,8 @@ export class Brood {
     // Wheel-of-luck results, one at a time, 3 s apart.
     this.luckT = (this.luckT || 0) - dt;
     if (this.luckQ.length && this.luckT <= 0) { P.say(this.luckQ.shift(), this.luckQ.length ? LUCK_GAP : 8); this.luckT = LUCK_GAP; }
+    // A grown brother or sister (your parent is gone): from now on a wild worm like any other.
+    for (const y of freed) this.release(y, true);
     if (left.length) {
       const y = left[0];
       P.say(left.length === 1
@@ -223,6 +226,22 @@ export class Brood {
     }
     this.larvae.count = nl; this.makers.count = nm;
     this.larvae.instanceMatrix.needsUpdate = true; this.makers.instanceMatrix.needsUpdate = true;
+  }
+
+  // A brother or sister (your parent is dead) who's grown: no longer family.
+  // In view it carries on as an ordinary wild worm (it can fight you, you can
+  // fight it); out of view it's gone among the wild worms.
+  release(y, say) {
+    this.young = this.young.filter((o) => o !== y);
+    let r = y.rival && !y.rival.removed ? y.rival : null;
+    // Close by but not in the world right now (you just took over): it comes back as a wild worm.
+    const P = this.player, far = (this.rivals.viewR || 1700) * 1.05;
+    if (!r && y.stage === 'worm' && Math.hypot(y.x - P.x, y.z - P.z) < far) r = this.rivals.spawnChild(y);
+    if (r) { r.child = null; r.cooldown = rnd(20, 60); r.wasSib = true; }
+    if (say) {
+      const he = y.sex === 'F' ? 'She' : 'He';
+      this.player.say(`Your ${kinWord(y)} is ${bodyLength(levelSize(y.level))} m long now and grown. ${he} goes ${y.sex === 'F' ? 'her' : 'his'} own way: from now on ${he.toLowerCase()}'s a wild worm like any other, and you can fight ${y.sex === 'F' ? 'her' : 'him'}.`, 7);
+    }
   }
 
   // Grown (40 m): it leaves, heading off 1.5–3 km away from you.
@@ -304,12 +323,13 @@ export class Brood {
   }
 
   // For the HUD: how many of your young are eating at your funnel, or on their way.
-  funnelText() {
+  funnelText(list = this.young) {
     const P = this.player, pits = this.world.pits;
     const mine = pits ? pits.list.filter((p) => p.owner === P && !p.collapsing && p.food >= 0.15) : [];
     if (!mine.length) return '';
+    const whose = mine.every((p) => p.byParent === mine[0].byParent) && mine[0].byParent ? `your ${mine[0].byParent}'s` : 'your';
     let eat = 0, coming = 0;
-    for (const y of this.young) {
+    for (const y of list) {
       if (y.rival && !y.rival.removed) {
         const r = y.rival, p = r.feastPit;
         if (r.state === 'feast' && p) { if (Math.hypot(r.head.x - p.x, r.head.z - p.z) < p.r * 1.3) eat++; else coming++; }
@@ -320,8 +340,8 @@ export class Brood {
       if (Math.hypot(y.x - p.x, y.z - p.z) < p.r) eat++; else coming++;
     }
     const G = '#bff0c8';
-    if (eat || coming) return ` · <b style="color:${G}">${eat} feeding in your funnel</b>${eat ? ' (growing fast)' : ''}${coming ? `, ${coming} on the way` : ''}`;
-    return ' · <span class="dim">your funnel is too far for them (larvae come from 60 m, sandlings 250 m, grown young 1 km)</span>';
+    if (eat || coming) return ` · <b style="color:${G}">${eat} feeding in ${whose} funnel</b>${eat ? ' (growing fast)' : ''}${coming ? `, ${coming} on the way` : ''}`;
+    return ` · <span class="dim">${whose} funnel is too far for them (larvae come from 60 m, sandlings 250 m, grown young 1 km)</span>`;
   }
 
   // HUD line.
@@ -329,12 +349,14 @@ export class Brood {
     const n = this.young.length, c = this.clutches[0];
     if (!n && !c) return '';
     let s = '';
-    if (n) {
+    // Your own young, and (after you carried on as one of them) your brothers and sisters.
+    for (const [label, list] of [['Your siblings', this.young.filter((y) => y.sib)], ['Your young', this.young.filter((y) => !y.sib)]]) {
+      if (!list.length) continue;
       const k = { larva: 0, sandling: 0, worm: 0 };
-      for (const y of this.young) k[y.stage]++;
+      for (const y of list) k[y.stage]++;
       const parts = [k.larva && `${k.larva} larva${k.larva > 1 ? 'e' : ''}`, k.sandling && `${k.sandling} sandling${k.sandling > 1 ? 's' : ''}`, k.worm && `${k.worm} worm${k.worm > 1 ? 's' : ''}`].filter(Boolean).join(', ');
-      const own = this.young.filter((y) => y.grown).length;
-      s += `<b style="color:#bff0c8">Your young</b>: ${n} (${parts}${own ? `; ${own} grown and on ${own > 1 ? 'their' : 'its'} own` : ''})${this.funnelText()}<br>`;
+      const own = list.filter((y) => y.grown).length;
+      s += `<b style="color:#bff0c8">${label}</b>: ${list.length} (${parts}${own ? `; ${own} grown and on ${own > 1 ? 'their' : 'its'} own` : ''})${this.funnelText(list)}<br>`;
     }
     if (c) {
       const left = Math.max(0, HATCH - c.t), d = Math.hypot(this.player.x - c.x, this.player.z - c.z);
@@ -354,6 +376,7 @@ export class Brood {
   takeOver(pick = null) {
     const P = this.player;
     if (!this.young.length) return false;
+    const parent = P.sex === 'F' ? 'mother' : 'father';
     const y = pick && this.young.includes(pick) ? pick : this.ranked()[0];
     this.young = this.young.filter((o) => o !== y);
     if (y.stage === 'worm') { P.genes = y.genes || rollGenes(y.pmut || null); P.genes.rolled = true; P.young = false; }
@@ -368,15 +391,26 @@ export class Brood {
     } else if (y.stage === 'sandling') { P.debugStage('maker'); P.fed = Math.max(1, y.g * 45); }
     else { P.debugStage('plankton'); P.growth = Math.max(1, y.g * 100); }
     const what = y.stage === 'worm' ? `${/^(8|11|18)\b|^8/.test(String(bodyLength(levelSize(y.level)))) ? 'an' : 'a'} ${bodyLength(levelSize(y.level))} m worm` : y.stage === 'sandling' ? 'a sandling' : 'a larva';
-    P.say(`You carry on as one of your young: ${what}, ${y.sex === 'F' ? 'female' : 'male'}. Your other young are still out there.`, 7);
+    // The rest are now your brothers and sisters, and your parent's funnels
+    // are your mother's (or father's): you, a small worm, feast in them.
+    for (const o of this.young) o.sib = true;
+    for (const c of this.clutches) if (!c.sib) c.sib = parent;
+    const pits = this.world.pits;
+    if (pits) for (const p of pits.list) if (p.owner === P) p.byParent = p.byParent ? 'grand' + p.byParent.replace(/^(grand)+/, '') : parent;
+    const grownSibs = this.young.filter((o) => o.grown);
+    for (const o of grownSibs) this.release(o, false);
+    P.say(`You carry on as one of your young: ${what}, ${y.sex === 'F' ? 'female' : 'male'}.` +
+      (this.young.length ? ` Your brothers and sisters are still out there.` : '') +
+      (grownSibs.length ? (grownSibs.length > 1 ? ` The ${grownSibs.length} already grown are wild worms now: you can fight them.` : ` Your grown ${kinWord(grownSibs[0])} is a wild worm now: you can fight ${grownSibs[0].sex === 'F' ? 'her' : 'him'}.`) : '') +
+      (pits && pits.list.some((p) => p.owner === P && !p.collapsing) ? ` Your ${parent}'s funnel is still there: a small worm grows very fast in it.` : ''), 9);
     return true;
   }
 
   // For saving.
   toJSON() {
     return {
-      young: this.young.map((y) => ({ x: Math.round(y.x), z: Math.round(y.z), yaw: y.yaw, sex: y.sex, stage: y.stage, g: y.g, level: y.level, xp: y.xp, tough: y.tough || 0, grown: !!y.grown, genes: y.genes || null, pmut: y.pmut || null })),
-      clutches: this.clutches.map((c) => ({ x: c.x, z: c.z, R: c.R, t: c.t, n: c.n, mine: c.guard === 'player', guarded: c.guarded, father: c.father || 0, pmut: c.pmut || null })),
+      young: this.young.map((y) => ({ x: Math.round(y.x), z: Math.round(y.z), yaw: y.yaw, sex: y.sex, stage: y.stage, g: y.g, level: y.level, xp: y.xp, tough: y.tough || 0, grown: !!y.grown, genes: y.genes || null, pmut: y.pmut || null, sib: !!y.sib })),
+      clutches: this.clutches.map((c) => ({ x: c.x, z: c.z, R: c.R, t: c.t, n: c.n, mine: c.guard === 'player', guarded: c.guarded, father: c.father || 0, pmut: c.pmut || null, sib: c.sib || null })),
     };
   }
   load(s) {
@@ -389,7 +423,7 @@ export class Brood {
     for (const c of s.clutches || []) {
       // A wild mother isn't saved: those eggs count as guarded.
       const k = this.addClutch(c.x, c.z, c.R, c.mine ? 'player' : null, c.t, c.n);
-      k.guarded = c.mine ? c.guarded : HATCH; k.father = c.father || 0; k.pmut = c.pmut || null;
+      k.guarded = c.mine ? c.guarded : HATCH; k.father = c.father || 0; k.pmut = c.pmut || null; k.sib = c.sib || null;
     }
   }
 }
