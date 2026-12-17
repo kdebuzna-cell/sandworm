@@ -79,6 +79,7 @@ export class Mating {
   // A mutation (genes.js: melanistic, rust, albino) catches the eye: +10% on
   // top of all of that (so up to 90%; 100% after winning her in a fight).
   chance(r) {
+    if (r && r.myMate) return 1;   // pair for life
     const scars = (this.player.scars || []).length, mut = this.mutBonus();
     if (this.territorial(r)) return Math.min(0.8, (this.player.sex === 'F' ? 0.15 : 0.05) + 0.05 * scars) + mut;
     if (this.player.sex === 'F') return 1;
@@ -86,6 +87,12 @@ export class Mating {
     return Math.min(0.8, 0.4 + 0.05 * scars) + mut;
   }
   mutBonus() { const g = this.player.genes; return g && g.mut ? 0.1 : 0; }
+  // Mates pair for life: once the last eggs have hatched (and the 10 minutes
+  // after mating are up), your mate is ready to mate with you again.
+  eggsWaiting() { const B = this.world.brood; return !!(B && B.clutches.some((c) => !c.done)); }
+  mateReady(m) { return !!m && !m.removed && m.myMate && !(m.courtCD > 0) && !this.eggsWaiting() && adult(m.L) && adult(this.player.worm.L); }
+  // A mate's courtship that came to nothing: back to keeping you (or her nest) company.
+  backToMate(r) { if (r.sex === 'M') { r.setState('escort'); r.flee = false; } else r.backHome(); r.cooldown = 0; }
   // A male coming to fight you (a female) or your mate, who may think better
   // of it and court you instead: 10%, +5% a scar you carry, +10% for a
   // mutation, at most 60%.
@@ -135,6 +142,14 @@ export class Mating {
   // A male sets out to court you.
   suitor(r, wasAngry) {
     const P = this.player, mgr = this.rivals;
+    if (r.myMate) {
+      // Your mate (pairs are for life), ready for another clutch.
+      if (mgr.engaged === r) mgr.release(r);
+      r.setState('suitor'); r.flee = false; r.lurkPit = null; r.path = null; r.courtT = 0; r.danceT = 0; r.seenNear = false;
+      this.suitorR = r; this.rivalComing = false;
+      P.say('Your mate rears up and dances for you: he\'s ready to mate again. Dance back (K) for another clutch, or swim off to say not now.', 8);
+      return;
+    }
     if (mgr.engaged === r) mgr.release(r);
     r.setState('suitor'); r.flee = false; r.lurkPit = null; r.path = null; r.courtT = 0; r.danceT = 0; r.seenNear = false;
     const d = this.dist(r);
@@ -194,13 +209,24 @@ export class Mating {
     const P = this.player, mgr = this.rivals;
     let best = null, bd = Infinity;
     for (const r of mgr.list) {
-      if (r.removed || r.remote || r.child || r.myMate || r.sex === P.sex || busy.includes(r.state) || (r.state === 'await' && !r.contestWon) || r.ridden || r.isDeep || r.trapped) continue;
+      // Your mate by her nest (grazing, or in a funnel she dug there), ready for another clutch.
+      const mateOK = r.myMate && ['home', 'dig', 'lurk', 'feast'].includes(r.state) && r.sex !== P.sex && this.mateReady(r);
+      if (r.removed || r.remote || r.child || (r.myMate && !mateOK) || r.sex === P.sex || (busy.includes(r.state) && !mateOK) || (r.state === 'await' && !r.contestWon) || r.ridden || (r.isDeep && !mateOK) || r.trapped) continue;
       const d = this.dist(r);
       if (d < this.sees(r) && d < bd) { bd = d; best = r; }
     }
     if (best !== this.target) { if (this.target) this.target.watchT = 0; this.target = best; }
     if (!best) {
       this.hintT -= dt;
+      // Your mate close by, but not ready yet: say why.
+      const mate = (P.mates || []).find((m) => !m.removed && m.sex !== P.sex && this.dist(m) < this.sees(m));
+      if (mate && this.hintT <= 0) {
+        this.hintT = 15;
+        const left = Math.ceil(mate.courtCD || 0);
+        P.say(this.eggsWaiting() ? 'Your mate won\'t mate again until your eggs have hatched.'
+          : left > 0 ? `Your mate isn't ready to mate again yet: ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')} left.` : 'Your mate is busy right now.', 5);
+        return;
+      }
       if (this.hintT <= 0) { this.hintT = 15; P.say(this.playerHint || `No ${P.sex === 'F' ? 'male' : 'female'} is close enough to see your dance. The Nearest worm line shows M or F and how far.`, this.playerHint ? 5 : 4); }
       return;
     }
@@ -211,7 +237,7 @@ export class Mating {
     const pl = P.worm.L;
     if (r.state !== 'inspect') {
       r.watchT = -1e9;   // decided (until you stop and dance again)
-      if (!similar(r.L, pl)) {
+      if (!similar(r.L, pl) && !r.myMate) {
         r.courtCD = 30;
         P.say(`${He} ignores you: worms only court partners about their own size, and you're ${r.L > pl ? 'much smaller' : 'much bigger'} (${bodyLength(pl)} m; ${he}'s ${bodyLength(r.L)} m).`, 6);
         return;
@@ -232,7 +258,7 @@ export class Mating {
         return;
       }
       // A female looks you over first: she swims a full circle round you.
-      if (r.sex === 'F' && !r.contestWon) {
+      if (r.sex === 'F' && !r.contestWon && !r.myMate) {
         if (mgr.engaged === r) mgr.release(r);
         r.setState('inspect'); r.insA = null; r.insSwept = 0; r.watchT = WATCH;
         P.say(`She swims over and circles you, looking you over (your scars count: ${(P.scars || []).length}). Keep dancing.`, 5);
@@ -246,7 +272,7 @@ export class Mating {
       if (Math.abs(r.insSwept) < Math.PI * 2 * 0.9 && r.t < 45) return;
       r.watchT = -1e9; r.setState('roam');
     }
-    if (P.sex === 'M' && r.sex === 'F' && !r.contestWon && !mgr.engaged && Math.random() < 0.3 && this.startContest(r)) return;
+    if (P.sex === 'M' && r.sex === 'F' && !r.contestWon && !r.myMate && !mgr.engaged && Math.random() < 0.3 && this.startContest(r)) return;
     if (Math.random() < this.chance(r)) { r.contestWon = false; this.startPair(r, false); return; }
     r.courtCD = 90; r.courtWhy = `${he} just turned you down`;
     if (r.contestWon) {
@@ -254,6 +280,7 @@ export class Mating {
       P.say('You won the fight, but she swims off anyway. (It happens 1 time in 20.)', 4);
       return;
     }
+    if (r.myMate) { r.courtCD = 120; this.backToMate(r); P.say('Your mate isn\'t ready yet.', 3); return; }
     if (r.sex === 'F' && Math.random() < 0.5) {
       // She doesn't care for it: she attacks.
       r.scorned = true; r.deepT = 0;
@@ -304,7 +331,7 @@ export class Mating {
     const P = this.player, p = this.pair;
     // Poses ease out rather than snap off.
     const ease = (w) => { if (!w) return; if (w.pose2) { w.pose = w.pose2; w.pose2 = null; } if (w.pose && w.pose.kind === 'mate') { w.pose.fade = 1; w.pose.hold = 0; w.pose.bury = undefined; } };
-    if (p && !p.r.removed) { ease(p.r.worm); if (p.r.state === 'court') { p.r.setState('roam'); p.r.cooldown = 60; } }
+    if (p && !p.r.removed) { ease(p.r.worm); if (p.r.state === 'court') { if (p.r.myMate) this.backToMate(p.r); else { p.r.setState('roam'); p.r.cooldown = 60; } } }
     ease(P.worm);
     if (P.worm && P.worm.pose && P.worm.pose.kind === 'mate') this.amt = 0;
     P.dancing = false; P.mating = false; this.pair = null;
@@ -374,6 +401,7 @@ export class Mating {
     P.worm.pose = Object.assign(p.lastP, { amt: 1, rise: 0, bury: undefined, fade: 0.7, hold: 6 }); P.worm.pose2 = null;
     this.amt = 0; P.dancing = false; P.mating = false; this.pair = null;
     r.courtCD = 600; r.courtWhy = 'you just mated'; r.scorned = false;
+    const again = !!r.myMate; r.clutchesWith = (r.clutchesWith || 0) + 1;
     // Your mate from now on (purple on the map). You can have several: each
     // keeps watch over you or the eggs, and they never fight each other.
     r.myMate = true; P.mates = (P.mates || []).filter((m) => !m.removed && m !== r); P.mates.push(r);
@@ -391,12 +419,14 @@ export class Mating {
         if (!info.rock && roomy && info.depth > 2 + r.R * 2 && r.clearFar(a, dd)) { s = { x, z }; break; }
       }
       r.nest = s; r.father = (P.scars || []).length; r.fatherMut = P.genes ? P.genes.mut : null; r.setState('nest');
-      P.say('You mated! She swims off to lay her eggs in the sand nearby and guards them for 2 minutes (the egg mark on your map). After they hatch she stays by the nest, feeding and keeping watch. They\'re your young too.', 9);
+      P.say(again ? `You mated with your mate again (clutch ${r.clutchesWith} together)! She swims off to lay her eggs nearby and guards them for 2 minutes.`
+        : 'You mated! She swims off to lay her eggs in the sand nearby and guards them for 2 minutes (the egg mark on your map). After they hatch she stays by the nest, feeding and keeping watch. They\'re your young too. Worms pair for life: once they hatch, dance (K) by her to mate again.', 9);
     } else {
       // He stays with you, and drives off any other worm that comes near.
       r.setState('escort'); r.escortT = 0; r.flee = false;
       P.gravid = true; P.eggFather = (r.scars || []).length; P.eggFatherMut = null; P.eggFatherName = null;
-      P.say('You mated! He stays close and will drive off other worms. Now dive (Z) and press G to lay your eggs deep in the sand.', 8);
+      P.say(again ? `You mated with your mate again (clutch ${r.clutchesWith} together)! Dive (Z) and press G to lay your eggs.`
+        : 'You mated! He stays close and will drive off other worms. Worms pair for life: once these eggs hatch he\'ll court you again. Now dive (Z) and press G to lay your eggs deep in the sand.', 8);
     }
   }
 
@@ -422,6 +452,8 @@ export class Mating {
     if (!r) {
       // Now and then a male about your size comes to court you.
       if (P.sex !== 'F' || !adult(pw.L) || this.pair || this.duel || mgr.engaged || P.gravid || (P.wormTime || 0) < 30) return;
+      const mate = (P.mates || []).find((m) => m.sex === 'M' && m.state === 'escort' && this.mateReady(m));
+      if (mate) { this.suitor(mate, false); return; }
       this.suitorT -= dt;
       if (this.suitorT > 0) return;
       this.suitorT = rnd(40, 90);
@@ -461,7 +493,11 @@ export class Mating {
     if (!r.holdFace) { const e = Math.atan2(Math.sin(a - r.faceA), Math.cos(a - r.faceA)); r.faceA += Math.max(-dt * 1.2, Math.min(dt * 1.2, e)); }
     const f = { x: Math.sin(r.faceA), z: Math.cos(r.faceA) };
     r.worm.pose = r.danceA > 0.001 ? { kind: 'dance', amt: r.danceA, t: this.t + 0.7, fx: f.x, fz: f.z } : null;
-    const giveUp = (msg) => { r.danceA = 0; r.setState('roam'); r.cooldown = 120; r.courtCD = 300; r.courtWhy = 'you refused him'; this.suitorR = null; P.say(msg, 4); };
+    const giveUp = (msg) => {
+      r.danceA = 0; this.suitorR = null;
+      if (r.myMate) { r.courtCD = 180; this.backToMate(r); P.say('Not now: your mate settles back to keeping you company. He\'ll ask again in a few minutes.', 4); return; }
+      r.setState('roam'); r.cooldown = 120; r.courtCD = 300; r.courtWhy = 'you refused him'; P.say(msg, 4);
+    };
     // You attack him: he won't fight back.
     const hit = r.bodyDist(pw.head.x, pw.head.z, 0).d < pw.R + 0.5 && P.speed > cruiseSpeed(pw.L) * 1.2 && !P.deep;
     if (hit || (P.air && r.bodyDist(pw.head.x, pw.head.z, 0).d < pw.R * 1.5)) {
@@ -593,8 +629,8 @@ export class Mating {
     this.growMate(m, dt);
     if (m.state === 'escort') {
       m.escortT = (m.escortT || 0) + dt;
-      // After a good while (15 minutes), or if you leave him far behind, he goes his own way.
-      if (m.escortT > 900 || this.dist(m) > 3000) { m.setState('roam'); m.cooldown = 60; return; }
+      // Pairs are for life: he only goes his own way if you leave him far behind.
+      if (this.dist(m) > 3000) { m.setState('roam'); m.cooldown = 60; m.myMate = false; P.mates = P.mates.filter((q) => q !== m); P.say('You left your mate far behind: he lost track of you and goes his own way.', 5); return; }
     }
     if (!['escort', 'guard', 'home', 'defend', 'feast'].includes(m.state)) return;
     // (feeding in your funnel, he still keeps watch)
