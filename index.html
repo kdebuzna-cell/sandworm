@@ -10,7 +10,7 @@
   canvas { display: block; touch-action: none; }
   .panel { position: fixed; color: #fff7ec; background: rgba(48, 26, 12, 0.58); padding: 10px 13px; border-radius: 9px;
            backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px); pointer-events: none; }
-  #hud { left: 12px; top: 12px; font-size: 13px; line-height: 1.55; min-width: 210px; }
+  #hud { left: 12px; top: 12px; font-size: 13px; line-height: 1.55; min-width: 210px; max-width: min(360px, 42vw); overflow-wrap: break-word; }   /* long lines wrap instead of widening the panel */
   #hud b { color: #ffd59e; }
   #hud .dim { opacity: 0.6; font-size: 11px; }
   #help { right: 12px; bottom: 12px; font-size: 12px; line-height: 1.65; }
