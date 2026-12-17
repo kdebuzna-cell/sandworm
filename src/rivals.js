@@ -1521,7 +1521,8 @@ export class Rivals {
         tn: c && Number.isFinite(c.r) ? [+c.r.toFixed(3), +c.g.toFixed(3), +c.b.toFixed(3)] : null,
         tt: m.tint && m.tint.to ? m.tint.to.getHex() : null, tk: m.tint && m.tint.to ? +(m.tint.k || 0).toFixed(3) : 0,
         sc: (m.scars || []).map((q) => [+q.u.toFixed(3), +q.ang.toFixed(3), +q.size.toFixed(3), q.type, Math.round(Math.min(600, q.age || 0)), +(q.seed || 0).toFixed(3)]),
-        home: m.homeAt ? { x: Math.round(m.homeAt.x), z: Math.round(m.homeAt.z) } : null,
+        // Her nest: where she lives, or the eggs she's guarding (or off to lay).
+        home: ((h) => h ? { x: Math.round(h.x), z: Math.round(h.z) } : null)(m.homeAt || (m.clutch && !m.clutch.done ? m.clutch : null) || m.nest || m.lastNest),
         dx: Math.round(m.head.x - P.x), dz: Math.round(m.head.z - P.z),
       };
     });
@@ -1545,8 +1546,16 @@ export class Rivals {
       r.reskin();
       r.myMate = true; r.clutchesWith = e.cw || 0; r.courtCD = Math.min(600, e.cd || 0); r.circleDir = Math.random() < 0.5 ? 1 : -1; r.cooldown = 0;
       this.list.push(r); P.mates.push(r);
-      if (home && r.sex === 'F') { r.homeAt = { x: home.x, z: home.z }; r.setState('home'); }
-      else r.setState('escort');
+      if (r.sex === 'F') {
+        // A female goes back to her nest (where she was, if it wasn't saved), and
+        // to her eggs if they haven't hatched yet: she guards them again.
+        const at = home || { x: s.x, z: s.z };
+        const c = this.world.brood && this.world.brood.clutches.filter((k) => !k.done && !k.sib && (k.guard === null || k.guard === undefined) && Math.hypot(k.x - at.x, k.z - at.z) < 600)
+          .sort((a, b) => Math.hypot(a.x - at.x, a.z - at.z) - Math.hypot(b.x - at.x, b.z - at.z))[0];
+        r.homeAt = { x: at.x, z: at.z };
+        if (c) { c.guard = r; r.clutch = c; r.lastNest = { x: c.x, z: c.z }; r.setState('guard'); }
+        else r.setState('home');
+      } else r.setState('escort');
     }
     if (P.mates.length) P.say(P.mates.length > 1 ? `Your ${P.mates.length} mates are with you again.` : `Your mate is with you again${P.mates[0].clutchesWith ? ` (${P.mates[0].clutchesWith} clutch${P.mates[0].clutchesWith > 1 ? 'es' : ''} together)` : ''}.`, 5);
   }

@@ -638,6 +638,8 @@ export class Mating {
   updateOneMate(m, dt) {
     const P = this.player, mgr = this.rivals, pw = P.worm;
     this.growMate(m, dt);
+    // A female mate never tags along with you: she belongs at her nest.
+    if (m.state === 'escort' && m.sex === 'F') { if (m.clutch && !m.clutch.done) m.setState('guard'); else if (m.homeAt || m.lastNest) m.goHome(); else { m.homeAt = { x: m.head.x, z: m.head.z }; m.setState('home'); } return; }
     if (m.state === 'escort') {
       m.escortT = (m.escortT || 0) + dt;
       // Pairs are for life: he only goes his own way if you leave him far behind.
@@ -646,7 +648,7 @@ export class Mating {
     if (!['escort', 'guard', 'home', 'defend', 'feast'].includes(m.state)) return;
     // (feeding in your funnel, he still keeps watch)
     let home = m.state === 'defend' || m.state === 'feast' ? m.backTo : m.state;
-    if (home === 'feast') home = m.feastFrom || 'escort';
+    if (home === 'feast') home = m.feastFrom || (m.sex === 'F' ? 'home' : 'escort');
     // A female mate stays by her nest: the eggs while they last, then the spot they were laid.
     const c = home === 'guard' ? m.clutch : home === 'home' ? m.homeAt : null;
     const cx = c ? c.x : pw.head.x, cz = c ? c.z : pw.head.z;
