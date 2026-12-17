@@ -644,10 +644,14 @@ export class Mating {
     const cx = c ? c.x : pw.head.x, cz = c ? c.z : pw.head.z;
     const rad = c ? (m.R * 5 + 8) * 3 + 60 : Math.max(150, pw.len * 5 + m.worm.len * 1.5);
     const fromHome = (q) => Math.hypot(q.head.x - cx, q.head.z - cz);
+    // A male mate keeping you company looks out for you too (a rival fighting
+    // you, a bit further off). A female mate minds only her nest: a worm
+    // fighting you is your business unless it comes near her eggs.
+    const nest = !!c, reachYou = nest ? 1 : 2;
     if (m.state === 'defend') {
       // A rival fighting you comes first.
       const e = mgr.engaged;
-      if (e && e !== m.defFoe && !e.removed && fromHome(e) < rad * 2) { m.defFoe = e; e.defHits = 0; return; }
+      if (e && e !== m.defFoe && !e.removed && fromHome(e) < rad * reachYou) { m.defFoe = e; e.defHits = 0; return; }
       const f = m.defFoe;
       if (f && !f.removed && this.accepted(f)) {
         m.defFoe = null; m.setState(home); m.hp = Math.max(m.hp, 60);
@@ -667,14 +671,14 @@ export class Mating {
       if (q === m || q.removed || q.child || q.myMate || ['eaten', 'beaten', 'court'].includes(q.state) || (q.flee && q !== mgr.engaged)) continue;
       if (q.L < m.L * 0.3) continue;   // too small to bother with
       if (this.accepted(q)) continue;   // you're dancing with him: your mate lets him be
-      const d = fromHome(q), lim = q === mgr.engaged ? rad * 2 : rad;
+      const d = fromHome(q), lim = q === mgr.engaged ? rad * reachYou : rad;
       if (d < lim && d < bd) { bd = d; foe = q; }
     }
     if (!foe) return;
     if (m.state === 'feast') m.feastFrom = home;
     m.defFoe = foe; m.backTo = home; m.guardR = rad + Math.hypot(cx - pw.head.x, cz - pw.head.z); m.setState('defend'); m.hp = Math.max(m.hp, 80); foe.defHits = 0;
     if (this.world.sfx) this.world.sfx.play('roar', Math.max(0.2, Math.min(0.8, 1 - this.dist(m) / 1500)));
-    P.say(`Your mate charges at ${foe === mgr.engaged ? 'the rival fighting you' : courting(foe) ? `the ${foe.sex === 'M' ? 'male' : 'female'} courting you` : `a ${bodyLength(foe.L)} m worm that came too close`}!${courting(foe) ? ' (Dance with him (K) if you want him: your mate backs off and won\'t attack him while you dance.)' : ''}`, 6);
+    P.say(nest ? `Your mate charges at a ${bodyLength(foe.L)} m worm that came too close to her ${home === 'guard' ? 'eggs' : 'nest'}!` : `Your mate charges at ${foe === mgr.engaged ? 'the rival fighting you' : courting(foe) ? `the ${foe.sex === 'M' ? 'male' : 'female'} courting you` : `a ${bodyLength(foe.L)} m worm that came too close`}!${courting(foe) ? ' (Dance with him (K) if you want him: your mate backs off and won\'t attack him while you dance.)' : ''}`, 6);
   }
   // Your mate grows as you do: filtering plankton as it swims (a bit faster than
   // you'd get from the same sand, as it never stops to fight or explore).
