@@ -412,8 +412,9 @@ function pitLine(p) {
   }
   if (p.exhaustT > 0) return `<b style="color:#c9b08a">Worn out</b>: you can only crawl for a few seconds<br>`;
   if (p.lurk) {
-    const pit = p.lurk;
+    const pit = p.lurk, kin = world.brood.young.filter((y) => y.stage !== 'larva' && !y.rival && Math.hypot(y.x - pit.x, y.z - pit.z) < pit.r * 0.6).length;
     return `<b style="color:#e8c9a0">Lurking</b> at the bottom of ${pit.byParent ? `your ${pit.byParent}'s` : 'your'} pit · food there ${bar(Math.min(1, pit.food / 1.5), '#9be07a')}${p.famK > 1.5 ? ` · <b style="color:#bff0c8">growing ${Math.round(p.famK)}x faster</b>` : ''}<br>` +
+      (kin ? `<span style="color:#bff0c8">${kin} of your ${world.brood.young.some((y) => y.sib) && !world.brood.young.some((y) => !y.sib) ? 'siblings' : 'young'} (the pale sandlings) feeding down here with you: you won't eat your own</span><br>` : '') +
       `<span class="dim">Fills in ${pitClock(pit)} · L or W: climb out</span><br>`;
   }
   if (p.trappedIn) return `<b style="color:#ff7a5a">Stuck in a rival's pit!</b> Dive (Z) to slip out under the sand<br>`;

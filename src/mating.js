@@ -87,7 +87,7 @@ export class Mating {
     return Math.min(0.8, 0.4 + 0.05 * scars) + mut;
   }
   mutBonus() { const g = this.player.genes; return g && g.mut ? 0.1 : 0; }
-  // Mates pair for life: once the last eggs have hatched (and the 10 minutes
+  // Mates pair for life: once the last eggs have hatched (and the 5 minutes
   // after mating are up), your mate is ready to mate with you again.
   eggsWaiting() { const B = this.world.brood; return !!(B && B.clutches.some((c) => !c.done)); }
   mateReady(m) { return !!m && !m.removed && m.myMate && !(m.courtCD > 0) && !this.eggsWaiting() && adult(m.L) && adult(this.player.worm.L); }
@@ -400,7 +400,7 @@ export class Mating {
     r.worm.pose = Object.assign(p.lastR, { amt: 1, rise: 0, bury: undefined, fade: 0.7, hold: 6 }); r.worm.pose2 = null;
     P.worm.pose = Object.assign(p.lastP, { amt: 1, rise: 0, bury: undefined, fade: 0.7, hold: 6 }); P.worm.pose2 = null;
     this.amt = 0; P.dancing = false; P.mating = false; this.pair = null;
-    r.courtCD = 600; r.courtWhy = 'you just mated'; r.scorned = false;
+    r.courtCD = 300; r.courtWhy = 'you just mated'; r.scorned = false;
     const again = !!r.myMate; r.clutchesWith = (r.clutchesWith || 0) + 1;
     // Your mate from now on (purple on the map). You can have several: each
     // keeps watch over you or the eggs, and they never fight each other.

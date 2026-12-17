@@ -27,7 +27,7 @@ import { surfaceInfo } from './terrain.js';
 import { food, groundAt, pocketAt } from './ecology.js';
 import { xpNeeded, levelSize, bodyLength, cruiseSpeed, foodK } from './player.js';
 import { rollGenes, genesText, traitK, randomTone, MUTATION_KEYS, TRAIT_KEYS } from './genes.js';
-import { larvaGeometry, critterMaterial } from './critters.js';
+import { larvaGeometry, critterMaterial, makerMaterial } from './critters.js';
 import { makerMesh, poseMaker } from './makers.js';
 
 const rnd = (a, b) => a + Math.random() * (b - a);
@@ -53,6 +53,9 @@ export class Brood {
     this.larvae = new THREE.InstancedMesh(larvaGeometry(), critterMaterial('#ffb070', 0.25), 64);
     this.larvae.count = 0; this.larvae.frustumCulled = false;
     this.makers = makerMesh(64);
+    // Your young sandlings are paler than wild ones (as your young worms are),
+    // so you can tell them apart: you can eat wild ones, never your own.
+    this.makers.material = makerMaterial(); this.makers.material.emissive.set('#7a5a3a'); this.makers.material.emissiveIntensity = 0.75;
     world.scene.add(this.larvae, this.makers);
   }
   get rivals() { return this.world.rivals; }
