@@ -36,6 +36,12 @@ export class PvP {
     return f;
   }
 
+  // In a fight with another player: a blow either way in the last 10 s.
+  fighting() {
+    for (const f of this.foes.values()) if (this.t - Math.max(f.lastHit, f.attackedT) < 10) return true;
+    return false;
+  }
+
   // How near your head is to another player's body: { d (gap, m), i, head (gap to their head) }.
   reach(o) {
     const h = this.player.worm.head, sp = o.a.worm.spine;
@@ -57,6 +63,7 @@ export class PvP {
     const M = this.world.mating, pMax = cruiseSpeed(pw.L);
     for (const o of net.wormPlayers()) {
       if (o.s.mt || (M && M.ppair && M.ppair.id === o.id)) continue;   // mid-courtship: no fighting
+      if (o.s.pz) continue;   // paused: they're away, and can't be hurt
       const f = this.foe(o.id, o.name);
       if (f.truce > 0 || f.hitCD > 0) continue;
       if (P.passive && this.t - f.attackedT > SELF_DEFENCE) continue;
@@ -124,7 +131,7 @@ export class PvP {
     const P = this.player, f = this.foe(id), name = f.name || 'The other player';
     if (m.k === 'hit') {
       const nums = ['n', 'yaw', 'kick', 'hx', 'hz'];
-      if (!nums.every((k) => Number.isFinite(m[k])) || P.stage !== 'worm' || !P.worm || P.dead || P.mating || f.truce > 0) return;
+      if (!nums.every((k) => Number.isFinite(m[k])) || P.stage !== 'worm' || !P.worm || P.dead || P.mating || P.paused || f.truce > 0) return;
       f.attackedT = this.t;
       if (m.kind === 'clash') f.hitCD = Math.max(f.hitCD, 0.8);   // (so you don't count the same clash twice)
       const text = m.kind === 'clash' ? `Heads clash with ${name}!` : m.kind === 'burst' ? `${name} bursts up into you from below!` : `${name} rams you!`;

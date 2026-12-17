@@ -1662,6 +1662,29 @@ export class Rivals {
     P.inFight = !!this.engaged && ['challenge', 'fight', 'chase'].includes(this.engaged.state);
   }
 
+  // Hosting and paused (P): your own worms (your family, and any near you) wait
+  // for you, frozen like you; but the wild worms round your friends live on,
+  // and come and go round them as they travel.
+  whilePaused(dt) {
+    const others = this.others && !this.remoteMode ? this.others() : [];
+    if (!others.length) return;
+    const far = this.viewR * 1.05 + 150, P = this.player, me = P.worm ? P.worm.head : { x: P.x, z: P.z };
+    for (const r of this.list) {
+      if (r.removed || r.child || r.myMate || r === this.engaged || (this.meal && this.meal.r === r)) continue;
+      const nearFriend = others.some((o) => Math.hypot(r.head.x - o.x, r.head.z - o.z) < (r.giant ? 7000 : far * 1.4));   // (giants: as far as they can feel them)
+      if (nearFriend && Math.hypot(r.head.x - me.x, r.head.z - me.z) > far * 0.5) r.wander(dt);
+    }
+    this.syncGiants(dt);
+    this.spawnT -= dt;
+    if (this.spawnT <= 0) {
+      this.spawnT = rnd(4, 8);
+      for (const o of others) {
+        const n = this.list.filter((r) => !r.removed && !r.child && !r.giant && Math.hypot(r.head.x - o.x, r.head.z - o.z) < far * 1.4).length;
+        if (n < POP) this.spawn(far, far * 1.35, null, o);
+      }
+    }
+  }
+
   // Hosting while you aren't a worm: your own family and any fight or meal
   // end (as they always do), but the wild worms and giants round your
   // friends live on, and new ones still come and go round them.

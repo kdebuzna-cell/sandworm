@@ -122,7 +122,7 @@ class Avatar {
     return geneTint({ tone: g.t, mut: ['black', 'rust', 'albino'].includes(g.m) ? g.m : null, traits: [] });
   }
   updateLabel(isWorm) {
-    const text = this.name + (this.s && this.s.st === 'worm' ? `  ${bodyLength(this.s.L)} m` : '');
+    const text = this.name + (this.s && this.s.st === 'worm' ? `  ${bodyLength(this.s.L)} m` : '') + (this.s && this.s.pz ? '  (paused)' : '');
     if (!this.label || this.labelName !== text) {
       if (this.label) { this.scene.remove(this.label); this.label.material.map.dispose(); this.label.material.dispose(); }
       const c = document.createElement('canvas'), g = c.getContext('2d');
@@ -331,6 +331,7 @@ export class Net {
       if (w.pose && w.pose.amt > 0.001) s.ps = flat(w.pose);
       if (s.ps && w.pose2) s.ps2 = flat(w.pose2);
       s.hp = Math.max(0, Math.round(P.hp / P.maxHp * 100));
+      if (P.paused) s.pz = 1;
       s.dn = P.dancing ? 1 : 0; s.mt = P.mating ? 1 : 0; s.gv = P.gravid ? 1 : 0;
       if (P.genes) s.gn = { t: (P.genes.tone || [1, 1, 1]).map(r2), m: P.genes.mut || null };   // your shade and mutation (genes.js)
       s.sc = (P.scars || []).map((c) => [r2(c.u), r2(c.ang), r2(c.size), c.type, r2(Math.min(600, c.age || 0)), r2(c.seed)]);
@@ -395,7 +396,7 @@ export class Net {
     let s = `<b style="color:#ffe9a8">${this.mode === 'host' ? 'Hosting' : 'In'} room ${esc(this.code)}</b> · ${this.count} player${this.count > 1 ? 's' : ''}`;
     const list = [...this.avatars.values()].filter((a) => a.s).map((a) => {
       const p = a.pos, d = Math.hypot(p.x - me.x, p.z - me.z);
-      return { a, d, text: `${esc(a.name)} ${a.s.sex === 'F' ? '<b style="color:#ff7fbf">F</b>' : '<b style="color:#6fa8ff">M</b>'} ${a.s.st === 'worm' ? bodyLength(a.s.L) + ' m' : a.s.st}, ${d >= 1000 ? (d / 1000).toFixed(1) + ' km' : Math.round(d) + ' m'} ${compass(p.x - me.x, p.z - me.z)}` };
+      return { a, d, text: `${esc(a.name)} ${a.s.sex === 'F' ? '<b style="color:#ff7fbf">F</b>' : '<b style="color:#6fa8ff">M</b>'} ${a.s.st === 'worm' ? bodyLength(a.s.L) + ' m' : a.s.st}${a.s.pz ? ' <span class="dim">(paused)</span>' : ''}, ${d >= 1000 ? (d / 1000).toFixed(1) + ' km' : Math.round(d) + ' m'} ${compass(p.x - me.x, p.z - me.z)}` };
     }).sort((x, y) => x.d - y.d).slice(0, 4);
     if (list.length) s += ': ' + list.map((e) => e.text).join(' · ');
     else s += ' <span class="dim">(waiting for friends: share the code)</span>';

@@ -136,7 +136,12 @@ window.addEventListener('keydown', (e) => {
     if (k === 'l') input.lurk = true;
   }
   keys.add(k);
-  if (k === 'p' && !player.dead) setPlaying(!playing);
+  if (k === 'p' && !player.dead) {
+    // Online, you can't pause your way out of a fight (others could still be on you).
+    const fighting = net.mode && playing && (player.inFight || (world.pvp.fighting ? world.pvp.fighting() : false));
+    if (fighting) flash('You can\'t pause in the middle of a fight with friends online');
+    else setPlaying(!playing);
+  }
   if (k === 'm') flash(world.sfx.toggleMute() ? 'Sound off (M)' : 'Sound on (M)');
   if (playing && !e.repeat) {
     if (k === 'k') world.mating.toggleDance();
@@ -160,6 +165,7 @@ window.addEventListener('keydown', (e) => {
 
 function setPlaying(on) {
   playing = on;
+  player.paused = !on;   // (online, the others see you as paused and can't hurt you)
   document.body.classList.toggle('playing', on);
   if (on) {
     if (!player.placed) player.place();
@@ -618,6 +624,8 @@ function step(dt, now, live) {
   }
   // Hosting and dead (the death screen): the wild worms round your friends carry on.
   else if (player.dead && net.mode === 'host') { world.rivals.viewR = farR; world.rivals.update(dt); }
+  // Hosting and paused: the wild worms round your friends carry on (yours wait for you).
+  else if (net.mode === 'host' && world.rivals.whilePaused) { world.rivals.viewR = farR; world.rivals.whilePaused(dt); }
   input.action = false; input.dive = false; input.lurk = false;
   const cx = playing ? player.x : rig.x, cz = playing ? player.z : rig.z;
   world.swarm.setCentre(cx, cz, playing ? player.swarmRadius() : 30);
