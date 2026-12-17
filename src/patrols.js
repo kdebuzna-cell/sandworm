@@ -42,7 +42,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { surfaceInfo } from './terrain.js';
-import { groundAt } from './ecology.js';
+import { groundAt, groundBase } from './ecology.js';
 import { xpNeeded, bodyLength } from './player.js';
 import { EAT_LEN } from './folk.js';
 import { makeRocketTruck, poseRocketTruck, makeRocket, TRUCK } from './rocketTruck.js';
@@ -83,7 +83,15 @@ const rnd = (a, b) => a + Math.random() * (b - a);
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const pick = (a) => a[Math.floor(Math.random() * a.length)];
 const angleTo = (a, b) => Math.atan2(Math.sin(b - a), Math.cos(b - a));
-const rock = (x, z) => surfaceInfo(x, z).rock;
+// Rock, or the foot of a cliff: the drawn ground there (a mesh triangle
+// spanning sand and rock) climbs the cliff face well above the sand itself, so
+// anything standing there would be stuck up on the wall. Treat it as rock.
+const rock = (x, z) => { const i = surfaceInfo(x, z); return i.rock || groundBase(x, z) > i.sand + 1.5; };
+// The ground under one wheel, never more than a little off the ground under
+// the middle: a wheel touching a cliff mustn't lift the whole vehicle up the
+// rock face and tip it on end.
+// (At most as steep as a steep dune face, ~32 degrees, out to that wheel.)
+const wheelGround = (x, z, g0, d) => clamp(groundAt(x, z), g0 - d * 0.62, g0 + d * 0.62);
 const cDust = new THREE.Color('#c99a6c'), cFlash = new THREE.Color('#ffe4a0');
 const UP = new THREE.Vector3(0, 1, 0), ZF = new THREE.Vector3(0, 0, 1), tv = new THREE.Vector3();
 const cFire = new THREE.Color('#ff9a3c'), cHot = new THREE.Color('#ffd27a'), cSmoke = new THREE.Color('#3b3430'), cTrail = new THREE.Color('#b9b2a6');
@@ -451,8 +459,9 @@ class Jeep {
     } else this.drive(this.slot.x, this.slot.z, Math.hypot(this.slot.x - this.x, this.slot.z - this.z) > 20 ? DRIVE * 2.5 : DRIVE, dt);
     // Sit on the ground: pitch and roll from the sand under the wheels.
     const s = Math.sin(this.yaw), c = Math.cos(this.yaw);
-    const gF = groundAt(this.x + s * 1.35, this.z + c * 1.35), gB = groundAt(this.x - s * 1.35, this.z - c * 1.35);
-    const gL = groundAt(this.x - c * 0.9, this.z + s * 0.9), gR = groundAt(this.x + c * 0.9, this.z - s * 0.9);
+    const g0 = groundAt(this.x, this.z);
+    const gF = wheelGround(this.x + s * 1.35, this.z + c * 1.35, g0, 1.35), gB = wheelGround(this.x - s * 1.35, this.z - c * 1.35, g0, 1.35);
+    const gL = wheelGround(this.x - c * 0.9, this.z + s * 0.9, g0, 0.9), gR = wheelGround(this.x + c * 0.9, this.z - s * 0.9, g0, 0.9);
     this.y = (gF + gB + gL + gR) / 4;
     this.pitch += (Math.atan2(gB - gF, 2.7) - this.pitch) * Math.min(1, dt * 8);
     this.roll += (Math.atan2(gR - gL, 1.8) - this.roll) * Math.min(1, dt * 8);
@@ -536,8 +545,9 @@ class Truck {
     // Sit on the sand (held level by the jacks once they're down).
     if (this.jack < 0.5) {
       const s = Math.sin(this.yaw), c = Math.cos(this.yaw);
-      const gF = groundAt(this.x + s * 3.4, this.z + c * 3.4), gB = groundAt(this.x - s * 3.4, this.z - c * 3.4);
-      const gL = groundAt(this.x - c * 1.1, this.z + s * 1.1), gR = groundAt(this.x + c * 1.1, this.z - s * 1.1);
+      const g0 = groundAt(this.x, this.z);
+      const gF = wheelGround(this.x + s * 3.4, this.z + c * 3.4, g0, 3.4), gB = wheelGround(this.x - s * 3.4, this.z - c * 3.4, g0, 3.4);
+      const gL = wheelGround(this.x - c * 1.1, this.z + s * 1.1, g0, 1.1), gR = wheelGround(this.x + c * 1.1, this.z - s * 1.1, g0, 1.1);
       this.y = (gF + gB + gL + gR) / 4;
       this.pitch += (Math.atan2(gB - gF, 6.8) - this.pitch) * Math.min(1, dt * 6);
       this.roll += (Math.atan2(gR - gL, 2.2) - this.roll) * Math.min(1, dt * 6);
@@ -579,7 +589,8 @@ class Patrol {
       this.units.push(w);
     }
     if (Math.random() < TRUCK_CHANCE) { const t = new Truck(this, kit); t.off = { x: 0, z: -nJ * 9 - 9 }; this.units.push(t); this.truck = t; }
-    for (const u of this.units) { const p = this.slotOf(u); u.x = p.x; u.z = p.z; u.yaw = heading; }
+    // (A place in the column that falls on rock or a cliff: start in the middle instead.)
+    for (const u of this.units) { const p = this.slotOf(u), bad = rock(p.x, p.z); u.x = bad ? this.x + rnd(-2, 2) : p.x; u.z = bad ? this.z + rnd(-2, 2) : p.z; u.yaw = heading; }
   }
   slotOf(u) {
     const s = Math.sin(this.yaw), c = Math.cos(this.yaw);
