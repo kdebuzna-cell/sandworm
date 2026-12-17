@@ -354,14 +354,23 @@ export class Brood {
     } else if (y.goal && y.goal.pit) y.goal = null;
     if (!fp && (y.moveT <= 0 || !y.goal)) {
       y.moveT = rnd(8, 16);
-      const reach = speed * 14;
-      let best = { x: y.x, z: y.z, f: f + 0.05 };
-      for (let k = 0; k < 6; k++) {
+      // Poor sand: it ranges much further looking for better (a worm up to ~600 m),
+      // and if it finds none it moves on anyway, rather than sitting there starving.
+      const sf = food(y.x, y.z), poor = sf < 0.3;
+      const reach = poor && y.stage === 'worm' ? Math.max(300, speed * 14 * 6) : speed * 14 * (poor ? 3 : 1);
+      let best = { x: y.x, z: y.z, f: sf + 0.05 };
+      for (let k = 0; k < (poor ? 14 : 6); k++) {
         const a = Math.random() * Math.PI * 2, r = rnd(0.3, 1) * reach;
         const x = y.x + Math.sin(a) * r, z = y.z + Math.cos(a) * r, info = surfaceInfo(x, z);
         if (info.rock || pocketAt(x, z)) continue;
         const fx = food(x, z, info);
         if (fx > best.f) best = { x, z, f: fx };
+      }
+      if (poor && best.x === y.x && best.z === y.z) {
+        for (let k = 0; k < 6; k++) {
+          const a = Math.random() * Math.PI * 2, x = y.x + Math.sin(a) * reach, z = y.z + Math.cos(a) * reach;
+          if (!surfaceInfo(x, z).rock && !pocketAt(x, z)) { best = { x, z, f: 0 }; break; }
+        }
       }
       y.goal = best;
     }
@@ -369,22 +378,28 @@ export class Brood {
     if (dl > 0.05) {
       const step = Math.min(dl, speed * dt), nx = y.x + dx / dl * step, nz = y.z + dz / dl * step;
       if (!surfaceInfo(nx, nz).rock) { y.x = nx; y.z = nz; y.yaw = Math.atan2(dx, dz); }
+      else if (!(y.goal && y.goal.pit)) y.moveT = 0;   // rock in the way: pick somewhere else
     }
   }
 
   // How much faster it grows right now: 1 normally; in your funnel, more the
   // smaller it is next to the funnel (a larva in it is swimming in food).
+  // Brothers and sisters (your parent is dead) have no one to dig for them:
+  // they dig and feed in funnels of their own, which counts as 2x however far
+  // off they are (their own funnels aren't kept track of out of view).
   funnelBoost(y) {
     const P = this.player, pits = this.world.pits;
-    if (!pits || !pits.list.length || y.grown) return 1;   // grown and gone: no special feeding
+    const base = y.sib && y.stage === 'worm' && !y.grown ? 2 : 1;
+    if (!pits || !pits.list.length || y.grown) return base;   // grown and gone: no special feeding
     const x = y.rival ? y.rival.head.x : y.x, z = y.rival ? y.rival.head.z : y.z;
     for (const p of pits.list) {
-      if (p.owner !== P || p.collapsing || p.food < 0.15 || !!y.sib !== !!p.byParent || Math.hypot(x - p.x, z - p.z) > p.r) continue;
+      const ours = p.owner === P && !!y.sib === !!p.byParent, own = y.rival && p.owner === y.rival;   // (or one it dug itself)
+      if (!(ours || own) || p.collapsing || p.food < 0.15 || Math.hypot(x - p.x, z - p.z) > p.r) continue;
       if (y.stage !== 'worm') return 4;
       const R = levelSize(y.level) / 18;
       return Math.max(2, Math.min(5, p.r / (R * 8)));
     }
-    return 1;
+    return base;
   }
 
   familyPit(y) {
