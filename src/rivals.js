@@ -22,7 +22,10 @@
 import * as THREE from 'three';
 import { surfaceInfo } from './terrain.js';
 import { food, grazeWake, groundAt, pocketAt } from './ecology.js';
-import { BODY, SmallWorm, xpNeeded, xpForLevels, xpForLevelsF, levelOf, levelSize, RIVAL_LEVELS, bodyLength, cruiseSpeed, foodK, rollScars, oneScar, paintScars } from './player.js';
+import { BODY, SmallWorm, xpNeeded, xpForLevels, xpForLevelsF, levelOf, levelSize, RIVAL_LEVELS, bodyLength, cruiseSpeed, foodK, rollScars, oneScar, paintScars, WORM_SENSE_SPAN } from './player.js';
+// New wild worms turn up beyond the edge of your sense map (and seismic view), never in it:
+// you wander into places they live rather than watch them pop up.
+const OUT_OF_SENSE = WORM_SENSE_SPAN * 0.5 + 300;
 const COURTING = ['court', 'suitor', 'nest', 'laying', 'guard', 'home', 'duel', 'await', 'escort', 'defend', 'feast'];   // busy with courtship and eggs (mating.js, brood.js)
 const CHILD_TINT = new THREE.Color(0.96, 0.84, 0.72);   // your young: paler, like you
 const FIGHTING = ['fight', 'challenge', 'chase', 'beaten', 'duel', 'brawl', 'defend'];   // its scars come once a fight's over
@@ -353,7 +356,7 @@ class Rival {
   recover() {
     console.warn('sandworm: a wild worm got a bad position; putting it back', { state: this.state, phase: this.phase, speed: this.speed, yaw: this.yaw, kickX: this.kickX, kickZ: this.kickZ, hp: this.hp, deep: this.deep });
     const P = this.mgr.player, g = this.good;
-    const s = g ? { x: g.x, z: g.z } : P.safeSpotNear(P.x, P.z, 60, 200, this.R * 2 + 2);
+    const s = g ? { x: g.x, z: g.z } : P.safeSpotNear(P.x, P.z, OUT_OF_SENSE, OUT_OF_SENSE + 400, this.R * 2 + 2);
     const yaw = g && Number.isFinite(g.yaw) ? g.yaw : 0;
     this.worm.dispose();
     this.worm = new SmallWorm(this.world.scene, this.L, s.x, groundAt(s.x, s.z) - this.L / 18 * 0.3, s.z, yaw, null, this.tint);
@@ -1206,6 +1209,7 @@ export class Rivals {
   // A new wild worm, out where you can't see it, in whichever size range is
   // short: smaller than you, about your size (most), or a bit bigger.
   spawn(dMin, dMax, forceL = null, round = null) {
+    dMin = Math.max(dMin, OUT_OF_SENSE); dMax = Math.max(dMax, dMin + 400);
     const P = this.player, pw = round ? { L: round.L, head: { x: round.x, z: round.z } } : P.worm;
     const live = this.list.filter((r) => !r.removed && !r.remote && !r.child && !r.giant && r.state !== 'beaten' && (!round || Math.hypot(r.head.x - pw.head.x, r.head.z - pw.head.z) < 3000));
     const count = (a, b) => live.filter((r) => r.L >= pw.L * a && r.L < pw.L * b).length;
@@ -1327,7 +1331,9 @@ export class Rivals {
   // ---- the giant wild worms (worms.js), living as worms like you while you're one
   spawnGiant(w, x, z, yaw) {
     const L = w.L / BODY, R = L / 18;
-    const s = this.player.safeSpotNear(x, z, 0, R * 10 + 200, R * 2 + 2);
+    // (Right where it is if it can be: a giant handed over from worms.js mustn't jump.)
+    const here = surfaceInfo(x, z), ok = !here.rock && here.depth > R * 2 + 2 && !pocketAt(x, z);
+    const s = ok ? { x, z } : this.player.safeSpotNear(x, z, 0, R * 10 + 200, R * 2 + 2);
     const r = new Rival(this, L, s.x, s.z, yaw);
     r.giant = w; r.sex = w.sex; r.cooldown = rnd(5, 30);
     w.twin = r; w.head.set(r.head.x, r.head.y, r.head.z);
