@@ -1648,7 +1648,9 @@ export class Rivals {
     for (const r of this.list) {
       // Stuck in a pit, a worm as big as you is as easy to eat as a small one.
       if (r.removed || r.remote || r.L > pw.L * (r.trapped ? 1.0001 : PREY) || r.isDeep || ['eaten', 'beaten'].includes(r.state)) continue;
-      if (P.passive && r !== this.engaged) continue;   // passive: you leave alone worms that aren't attacking you
+      // Passive: you leave alone worms that aren't attacking you; but one caught
+      // in your own (or your family's) pit is a catch you set the trap for.
+      if (P.passive && r !== this.engaged && !this.caughtByYou(r)) continue;
       if (r.child || COURTING.includes(r.state)) continue;   // never your own young, nor a worm you're courting
       if (Math.hypot(r.head.x - mx, r.head.z - mz) > pw.R * 2 + r.worm.len + 5) continue;
       if (pw.head.y > groundAt(r.head.x, r.head.z) + pw.R * 2 + r.R * 2) continue;   // flying over it
@@ -1656,6 +1658,11 @@ export class Rivals {
       // Lunging out of the sand, a near miss still counts: you come down on it.
       if (hit.d < pw.R * (P.lurk ? 1.6 : P.air ? 1.4 : 0.7)) { this.startMeal(r); return; }
     }
+  }
+
+  caughtByYou(r) {
+    const p = r.trapped, pits = this.world.pits;
+    return !!(p && p.owner && pits && (p.owner === this.player || pits.family(p, this.player)));
   }
 
   startMeal(r) {
@@ -1772,6 +1779,7 @@ export class Rivals {
       if (r.state === 'court') return `dancing with you for another clutch`;
       if (r.state === 'dig' && r.mateDig) return `digging a funnel for the family`;
     }
+    if (r.trapped && !r.child && !r.myMate && this.player.passive && !this.caughtByYou(r)) return 'stuck in a pit (you\'re passive: O to turn it off and eat it)';
     return r.trapped ? (r.child || r.myMate ? 'stuck in a pit, climbing out' : 'STUCK in a pit: eat it!') : doing;
   }
 }
