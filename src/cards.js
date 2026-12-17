@@ -183,5 +183,5 @@ export function showCards(host, cards, start = 0) {
   };
   window.addEventListener('keydown', key, true);
   focus(cur);
-  return { focus, destroy() { window.removeEventListener('keydown', key, true); host.innerHTML = ''; } };
+  return { focus, current: () => cur, destroy() { window.removeEventListener('keydown', key, true); host.innerHTML = ''; } };
 }

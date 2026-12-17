@@ -1047,7 +1047,8 @@ export class Rivals {
       let r = this.remote.get(e.i);
       if (r && r.removed) { this.remote.delete(e.i); r = null; }
       if (!r) {
-        const tint = Array.isArray(e.tn) ? new THREE.Color(e.tn[0], e.tn[1], e.tn[2]) : TINT;
+        let tint = Array.isArray(e.tn) && e.tn.every(Number.isFinite) ? new THREE.Color(e.tn[0], e.tn[1], e.tn[2]) : TINT;
+        if (Number.isInteger(e.tt) && e.tt >= 0 && e.tt <= 0xffffff && Number.isFinite(e.tk)) tint = { mul: tint, to: new THREE.Color(e.tt), k: Math.max(0, Math.min(1, e.tk)) };   // a mutation's colour
         r = new Rival(this, e.L, e.x, e.z, e.yw || 0, tint);
         r.remote = true; r.rid = e.i; r.worm.head.y = e.y;
         this.remote.set(e.i, r); this.list.push(r);
@@ -1076,7 +1077,9 @@ export class Rivals {
       const key = (r.scars || []).length + ':' + r.L;
       if (sent.get(r.nid) !== key) {
         sent.set(r.nid, key);
-        e.tn = [+r.tint.r.toFixed(3), +r.tint.g.toFixed(3), +r.tint.b.toFixed(3)];
+        const c = r.tint && r.tint.mul ? r.tint.mul : r.tint;   // (gene tints, genes.js: { mul, to, k })
+        if (c && Number.isFinite(c.r)) e.tn = [+c.r.toFixed(3), +c.g.toFixed(3), +c.b.toFixed(3)];
+        if (r.tint && r.tint.to) { e.tt = r.tint.to.getHex(); e.tk = +(r.tint.k || 0).toFixed(3); }
         e.sc = (r.scars || []).map((c) => [+c.u.toFixed(3), +c.ang.toFixed(3), +c.size.toFixed(3), c.type, Math.round(Math.min(600, c.age || 0)), +(c.seed || 0).toFixed(3)]);
       }
       out.push(e);

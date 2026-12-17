@@ -759,23 +759,39 @@ let deathCards = null;
 function youngCard(y) {
   const worm = y.stage === 'worm', L = worm ? levelSize(y.level) : 0, d = Math.hypot(y.x - player.x, y.z - player.z);
   return {
-    title: y.sex === 'F' ? 'Daughter' : 'Son', cls: mutCls(y.genes), genes: y.genes, pending: !worm,
+    title: (y.sex === 'F' ? 'Daughter' : 'Son') + (y.with ? ` <span style="font-weight:400;opacity:.7">with ${esc(y.with)}</span>` : ''), cls: mutCls(y.genes), genes: y.genes, pending: !worm,
     pic: worm ? wormPicture({ L, genes: y.genes, scars: [] }) : '',
     ph: y.stage === 'sandling' ? 'A sandling, growing under the sand.<br>It spins the wheel of luck when it becomes a worm.' : 'A larva, among the sand plankton.<br>It spins the wheel of luck when it becomes a worm.',
     rows: [['Gender', sexWord(y.sex)], ['Size', worm ? `${bodyLength(L)} m · level ${y.level}` : y.stage === 'sandling' ? 'Sandling' : 'Larva'],
       ['Where', d > 1000 ? `${(d / 1000).toFixed(1)} km away` : `${Math.round(d)} m away`], ...(y.grown ? [['', '<span style="font-weight:400;opacity:.7">grown, on its own</span>']] : [])],
-    actions: [{ label: 'Become', run: () => becomeYoung(y) }],
+    actions: [{ label: 'Become', run: () => (y.sharedFrom ? claimShared(y) : becomeYoung(y)) }],
   };
 }
-function showDeath(cause, now = false) {
-  const P = player, young = world.brood.ranked();
+function esc(t) { return String(t).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`); }
+// Young you share with another player live in their game: ask it first (first come, first served).
+function claimShared(rec) {
+  if (!player.dead) return;
+  world.sfx.play('click');
+  document.getElementById('death-pick').textContent = 'Asking…';
+  world.brood.claim(rec, (y) => {
+    if (!player.dead) return;
+    if (y) becomeYoung(y);
+    else { showDeath(player.deadCause, true, true); if (deathCards) document.getElementById('death-pick').textContent = `Too late: ${rec.with} carries on as that one (or left). Pick another:`; else document.getElementById('death-pick').textContent = `Too late: ${rec.with} carries on as that one (or left). You have no young left to carry on as.`; }
+  });
+}
+// Shared young change while you're on the death screen: refresh the cards.
+world.onYoungChanged = () => { if (player.dead && !death.classList.contains('gone') && !world.brood.claiming) showDeath(player.deadCause, true, true); };
+function showDeath(cause, now = false, refresh = false) {
+  const P = player, young = [...world.brood.ranked(), ...world.brood.sharedYoung()];
   document.getElementById('death-cause').textContent = cause;
   document.getElementById('death-who').textContent = P.worm
     ? `You were a level ${P.level} ${P.sex === 'F' ? 'female' : 'male'} sandworm, ${bodyLength(P.worm.L)} m long, with ${(P.scars || []).length === 1 ? '1 scar' : `${(P.scars || []).length} scars`}.` : '';
   document.getElementById('death-pick').textContent = young.length ? `Carry on as one of your ${young.length} young:` : 'You have no young to carry on as.';
+  const was = refresh && deathCards && deathCards.current ? deathCards.current() : 0;
   if (deathCards) deathCards.destroy();
-  deathCards = young.length ? showCards(document.getElementById('death-cards'), young.map(youngCard), 0) : null;
+  deathCards = young.length ? showCards(document.getElementById('death-cards'), young.map(youngCard), Math.min(was, young.length - 1)) : null;
   if (!young.length) document.getElementById('death-cards').innerHTML = '';
+  if (refresh) return;
   writeSave(P);
   setPlaying(false);
   document.body.classList.add('is-dead');

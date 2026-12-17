@@ -26,7 +26,7 @@ import * as THREE from 'three';
 import { surfaceInfo } from './terrain.js';
 import { food, groundAt, pocketAt } from './ecology.js';
 import { xpNeeded, levelSize, bodyLength, cruiseSpeed, foodK } from './player.js';
-import { rollGenes, genesText, traitK, randomTone } from './genes.js';
+import { rollGenes, genesText, traitK, randomTone, MUTATION_KEYS, TRAIT_KEYS } from './genes.js';
 import { larvaGeometry, critterMaterial } from './critters.js';
 import { makerMesh, poseMaker } from './makers.js';
 
@@ -48,6 +48,8 @@ export class Brood {
     this.world = world; this.player = player;
     this.clutches = []; this.young = []; this.nextId = 1;
     this.luckQ = [];   // wheel-of-luck messages waiting to be shown
+    this.sharedFrom = new Map();   // multiplayer: another player's id -> { name, list, t }: young you share with them, living in their game
+    this.claiming = null;          // asking their game for one of them
     this.larvae = new THREE.InstancedMesh(larvaGeometry(), critterMaterial('#ffb070', 0.25), 64);
     this.larvae.count = 0; this.larvae.frustumCulled = false;
     this.makers = makerMesh(64);
@@ -104,14 +106,15 @@ export class Brood {
     for (let k = 0; k < n; k++) {
       const a = Math.random() * Math.PI * 2, r = rnd(1, 6 + c.R * 2);
       const x = c.x + Math.cos(a) * r, z = c.z + Math.sin(a) * r;
-      this.young.push({ id: this.nextId++, x, z, yaw: a, sex: Math.random() < 0.5 ? 'M' : 'F', stage: 'larva', g: 0, level: 1, xp: 0, moveT: 0, rival: null, tough: f, pmut: c.pmut || null, sib: !!c.sib });
+      this.young.push({ id: this.nextId++, x, z, yaw: a, sex: Math.random() < 0.5 ? 'M' : 'F', stage: 'larva', g: 0, level: 1, xp: 0, moveT: 0, rival: null, tough: f, pmut: c.pmut || null, sib: !!c.sib, co: c.co || null });
     }
     if (mother && !mother.removed && mother.state === 'guard') mother.goHome(c);
     const d = Math.hypot(P.x - c.x, P.z - c.z);
     const where = d > 1000 ? `${(d / 1000).toFixed(1)} km away` : `${Math.round(d)} m away`;
     P.say((c.sib ? `Your ${c.sib}'s eggs hatched (${where})! Hundreds of tiny larvae wriggle out and scatter. Most won't make it; ${n} of them are marked on your map as your siblings.` : `Your eggs hatched (${where})! Hundreds of tiny larvae wriggle out and scatter. Most won't make it; ${n} of them are marked on your map as your young.`) +
       (f ? ` Their father's ${c.father} scar${c.father > 1 ? 's' : ''} made them tough: ${Math.max(0, n - n0)} more survived, and they'll grow ${f * 8}% faster.` : ' (Their father had no scars. Young from a scarred male are tougher: more survive and they grow faster.)') +
-      (c.guard === 'player' && share <= 0.7 ? ' (Guard your eggs closely next time and more survive.)' : ''), 10);
+      (c.guard === 'player' && share <= 0.7 ? ' (Guard your eggs closely next time and more survive.)' : '') +
+      (c.co ? ` They're ${c.co}'s young too: if either of you dies, you can carry on as one of them (first to pick gets it).` : ''), 10);
   }
 
   // Eggs coming out: each leaves the vent and drops, turning, onto the heap,
@@ -213,6 +216,7 @@ export class Brood {
         }
       }
     }
+    this.share(dt);
     // Wheel-of-luck results, one at a time, 3 s apart.
     this.luckT = (this.luckT || 0) - dt;
     if (this.luckQ.length && this.luckT <= 0) { P.say(this.luckQ.shift(), this.luckQ.length ? LUCK_GAP : 8); this.luckT = LUCK_GAP; }
@@ -241,6 +245,80 @@ export class Brood {
     if (say) {
       const he = y.sex === 'F' ? 'She' : 'He';
       this.player.say(`Your ${kinWord(y)} is ${bodyLength(levelSize(y.level))} m long now and grown. ${he} goes ${y.sex === 'F' ? 'her' : 'his'} own way: from now on ${he.toLowerCase()}'s a wild worm like any other, and you can fight ${y.sex === 'F' ? 'her' : 'him'}.`, 7);
+    }
+  }
+
+  // ---- young shared with another player (multiplayer) ----
+  // Young from mating with another player live in the mother's game; every
+  // 2 s it sends the father's game the list, so either parent can carry on as
+  // one of them after dying. Her game decides: whoever claims one first gets
+  // it, and it leaves her young (net.js passes the messages, kids/claim/kidOK/kidNo).
+  share(dt) {
+    const net = this.world.net;
+    for (const [id, s] of this.sharedFrom) if (performance.now() / 1000 - s.t > 10) { this.sharedFrom.delete(id); this.changed(); }
+    if (!net || !net.online || (this.shareT = (this.shareT || 0) - dt) > 0) return;
+    this.shareT = 2;
+    const names = new Set(this.young.filter((y) => y.co).map((y) => y.co));
+    for (const [id, a] of net.avatars) {
+      if (!names.has(a.name)) continue;
+      const list = this.young.filter((y) => y.co === a.name).map((y) => ({ i: y.id, st: y.stage, sx: y.sex, lv: y.level, g: +(y.g || 0).toFixed(3), x: Math.round(y.x), z: Math.round(y.z), gr: y.grown ? 1 : 0, gn: y.genes || null, pm: y.pmut || null }));
+      net.sendTo(id, { k: 'kids', list });
+    }
+  }
+  // Their young, as the father's game knows them: fresh lists only.
+  sharedYoung() {
+    const out = [];
+    const net = this.world.net, now = performance.now() / 1000;
+    for (const [id, s] of this.sharedFrom) {
+      if (!net || !net.online || !net.avatars.has(id) || now - s.t > 10) continue;   // they left (or went quiet)
+      for (const r of s.list) out.push({ ...r, sharedFrom: id, with: s.name });
+    }
+    return out;
+  }
+  // Ask the mother's game for one: cb(record) if it's yours, cb(null) if not (taken, or she's gone).
+  claim(rec, cb) {
+    const net = this.world.net;
+    if (!net || !net.online || this.claiming) { cb(null); return; }
+    const c = this.claiming = { from: rec.sharedFrom, i: rec.theirId, cb };
+    setTimeout(() => { if (this.claiming === c) { this.claiming = null; cb(null); } }, 6000);   // (no answer: they left)
+    net.sendTo(rec.sharedFrom, { k: 'claim', i: rec.theirId });
+  }
+  changed() { if (this.world.onYoungChanged) this.world.onYoungChanged(); }
+  fromPlayer(from, m, name) {
+    const net = this.world.net, ok = (v, a, b) => Number.isFinite(v) && v >= a && v <= b;
+    if (m.k === 'kids' && Array.isArray(m.list)) {
+      const list = [];
+      for (const e of m.list.slice(0, MAX_YOUNG)) {
+        if (!e || !ok(e.i, 0, 1e9) || !['larva', 'sandling', 'worm'].includes(e.st) || !ok(e.lv, 1, 400) || !ok(e.x, -1e6, 1e6) || !ok(e.z, -1e6, 1e6)) continue;
+        const g = e.gn && typeof e.gn === 'object' ? e.gn : null;
+        const genes = g ? { tone: Array.isArray(g.tone) && g.tone.length === 3 && g.tone.every((v) => ok(v, 0.5, 1.6)) ? g.tone : [1, 1, 1],
+          mut: MUTATION_KEYS.includes(g.mut) ? g.mut : null, traits: Array.isArray(g.traits) ? g.traits.filter((t) => TRAIT_KEYS.includes(t)).slice(0, 2) : [], rolled: true } : null;
+        list.push({ theirId: e.i, stage: e.st, sex: e.sx === 'F' ? 'F' : 'M', level: Math.round(e.lv), g: ok(e.g, 0, 1) ? e.g : 0, x: e.x, z: e.z, grown: !!e.gr, genes: e.st === 'worm' ? genes : null, pmut: MUTATION_KEYS.includes(e.pm) ? e.pm : null, yaw: 0, xp: 0, tough: 0 });
+      }
+      const old = this.sharedFrom.get(from), key = (l) => l.map((r) => r.theirId + r.stage).join();
+      this.sharedFrom.set(from, { name, list, t: performance.now() / 1000 });
+      if (!old || key(old.list) !== key(list)) this.changed();
+    } else if (m.k === 'claim' && ok(m.i, 0, 1e9)) {
+      // The father's game asks for one: first come, first served.
+      const y = this.young.find((o) => o.id === m.i && o.co === name);
+      if (!y) { net.sendTo(from, { k: 'kidNo', i: m.i }); return; }
+      this.young = this.young.filter((o) => o !== y);
+      if (y.rival) { y.rival.dispose(); y.rival = null; }
+      net.sendTo(from, { k: 'kidOK', i: m.i, y: { st: y.stage, sx: y.sex, lv: y.level, g: y.g || 0, x: y.x, z: y.z, gn: y.genes || null, pm: y.pmut || null, xp: y.xp || 0 } });
+      const kid = y.sib ? (y.sex === 'F' ? 'sister' : 'brother') : (y.sex === 'F' ? 'daughter' : 'son');
+      this.player.say(`${name} carries on as your ${kid}${y.stage === 'worm' ? ` (${bodyLength(levelSize(y.level))} m)` : ` (a ${y.stage})`}.`, 6);
+      this.changed();
+    } else if ((m.k === 'kidOK' || m.k === 'kidNo') && this.claiming && this.claiming.from === from && this.claiming.i === m.i) {
+      const c = this.claiming; this.claiming = null;
+      if (m.k === 'kidNo' || !m.y) { c.cb(null); return; }
+      // It's ours now: one of your young here, to carry on as.
+      const s = this.sharedFrom.get(from), rec = s && s.list.find((r) => r.theirId === m.i);
+      if (!rec) { c.cb(null); return; }
+      if (s) s.list = s.list.filter((r) => r !== rec);
+      const y = { ...rec, id: this.nextId++, moveT: 0, rival: null, xp: ok(m.y.xp, 0, 1e9) ? m.y.xp : 0, co: null };
+      delete y.theirId;
+      this.young.push(y);
+      c.cb(y);
     }
   }
 
@@ -415,8 +493,8 @@ export class Brood {
   // For saving.
   toJSON() {
     return {
-      young: this.young.map((y) => ({ x: Math.round(y.x), z: Math.round(y.z), yaw: y.yaw, sex: y.sex, stage: y.stage, g: y.g, level: y.level, xp: y.xp, tough: y.tough || 0, grown: !!y.grown, genes: y.genes || null, pmut: y.pmut || null, sib: !!y.sib })),
-      clutches: this.clutches.map((c) => ({ x: c.x, z: c.z, R: c.R, t: c.t, n: c.n, mine: c.guard === 'player', guarded: c.guarded, father: c.father || 0, pmut: c.pmut || null, sib: c.sib || null })),
+      young: this.young.map((y) => ({ x: Math.round(y.x), z: Math.round(y.z), yaw: y.yaw, sex: y.sex, stage: y.stage, g: y.g, level: y.level, xp: y.xp, tough: y.tough || 0, grown: !!y.grown, genes: y.genes || null, pmut: y.pmut || null, sib: !!y.sib, co: y.co || null })),
+      clutches: this.clutches.map((c) => ({ x: c.x, z: c.z, R: c.R, t: c.t, n: c.n, mine: c.guard === 'player', guarded: c.guarded, father: c.father || 0, pmut: c.pmut || null, sib: c.sib || null, co: c.co || null })),
     };
   }
   load(s) {
@@ -429,7 +507,7 @@ export class Brood {
     for (const c of s.clutches || []) {
       // A wild mother isn't saved: those eggs count as guarded.
       const k = this.addClutch(c.x, c.z, c.R, c.mine ? 'player' : null, c.t, c.n);
-      k.guarded = c.mine ? c.guarded : HATCH; k.father = c.father || 0; k.pmut = c.pmut || null; k.sib = c.sib || null;
+      k.guarded = c.mine ? c.guarded : HATCH; k.father = c.father || 0; k.pmut = c.pmut || null; k.sib = c.sib || null; k.co = c.co || null;
     }
   }
 }
