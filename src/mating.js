@@ -136,6 +136,9 @@ export class Mating {
     P.dancing = true; this.hintT = 6;
     for (const r of this.rivals.list) r.watchT = 0;
     const other = P.sex === 'F' ? 'male (blue M)' : 'female (pink F)';
+    // Dancing back for your mate (pairs are for life), or for your mate who's ready.
+    const sr = this.suitorR, mate = sr && sr.myMate && sr.state === 'suitor' ? sr : (P.mates || []).find((m) => this.mateReady(m) && Math.hypot(m.head.x - P.worm.head.x, m.head.z - P.worm.head.z) < this.courtRange() * 1.5);
+    if (mate) { const he = mate.sex === 'F' ? 'she' : 'he'; P.say(`You rear up and dance for your mate: ${mate === sr ? `${he} wants another clutch too! Keep dancing while ${he} comes close.` : `if ${he} sees you, ${he}'ll dance back for another clutch.`} K again to stop.`, 6); return; }
     P.say(`You rear up and dance! A ${other} about your size, close enough to see you, may answer. K again to stop.`, 5);
   }
 
@@ -147,7 +150,7 @@ export class Mating {
       if (mgr.engaged === r) mgr.release(r);
       r.setState('suitor'); r.flee = false; r.lurkPit = null; r.path = null; r.courtT = 0; r.danceT = 0; r.seenNear = false;
       this.suitorR = r; this.rivalComing = false;
-      P.say('Your mate rears up and dances for you: he\'s ready to mate again. Dance back (K) for another clutch, or swim off to say not now.', 8);
+      P.say(`Your mate rears up and dances for you: ${r.sex === 'F' ? 'she' : 'he'} wants another clutch with you! Dance back (K) to mate again, or swim off to say not now.`, 10);
       return;
     }
     if (mgr.engaged === r) mgr.release(r);
@@ -324,7 +327,7 @@ export class Mating {
     this.second = null;
     this.pair = { r, phase: 'answer', t: 0, close: 0, ra: 0, away: 0 };
     P.dancing = true;
-    P.say(suitor ? 'You dance back for him! He comes close…' : `${this.word(r, true)} rears up and dances back! Keep dancing while ${this.word(r)} comes close.`, 5);
+    P.say(suitor ? (r.myMate ? `You dance back for your mate! ${r.sex === 'F' ? 'She' : 'He'} comes close, for another clutch…` : 'You dance back for him! He comes close…') : `${this.word(r, true)} rears up and dances back! Keep dancing while ${this.word(r)} comes close.`, 5);
   }
 
   endPair(msg) {

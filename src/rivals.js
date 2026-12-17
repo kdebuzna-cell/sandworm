@@ -220,6 +220,22 @@ class Rival {
     else { this.setState('roam'); this.cooldown = 60; }
   }
   // After digging or lurking: your mate (a female) goes back to her nest; anyone else roams.
+  // Your mate, now and then, digs a funnel of its own near you (or by her
+  // nest) on rich sand, when the family has no good funnel close by: it's
+  // family, so it never traps or fills in for you or your young, and your
+  // young (and you) feed in it as in yours.
+  mateDigs(dt, near) {
+    const pits = this.world.pits, P = this.mgr.player;
+    if (!this.myMate || !pits || this.flee || !near || P.stage !== 'worm') return false;
+    if ((this.mateDigT = (this.mateDigT ?? rnd(40, 90)) - dt) > 0) return false;
+    this.mateDigT = rnd(25, 45);   // (look again in a while)
+    const h = this.worm.head;
+    if (food(h.x, h.z) < 0.3 || pits.list.length >= 8) return false;
+    if (pits.list.some((p) => !p.collapsing && p.food > 0.4 && !p.byParent && (p.owner === P || p.owner === this || pits.family(p, P)) && Math.hypot(p.x - h.x, p.z - h.z) < 500)) return false;
+    this.mateDigT = rnd(150, 240);
+    this.mateDig = this.state; this.setState('dig'); this.circleDir = Math.random() < 0.5 ? 1 : -1;
+    return true;
+  }
   backHome() {
     if (this.myMate && this.homeAt) { this.setState('home'); this.cooldown = 40; }
     else this.setState('roam');
@@ -525,6 +541,16 @@ class Rival {
         this.deep = true;
         wantYaw = this.yaw + this.circleDir * 1.5; wantSpeed = max * 0.6;
         const s = this.world.pits.digTick(this, dt, w.head, this.yaw, this.speed, this.isDeep, L, w.D, turnRate(L));
+        if (this.mateDig) {
+          // Your mate digging a funnel for the family: done (or no good), he's
+          // back by you; the funnel stays, for all of you to feed in.
+          if (s.pit && s.pit.dig >= 1) {
+            const P0 = mgr.player;
+            if (Math.hypot(w.head.x - P0.x, w.head.z - P0.z) < 1500) P0.say(`Your mate has dug a funnel of ${this.sex === 'F' ? 'her' : 'his'} own close by. It won't trap you or your young: you can all feed in it, and your young grow faster there, as in yours.`, 6);
+          }
+          if ((s.pit && s.pit.dig >= 1) || this.t > 40) { const b = this.mateDig; this.mateDig = null; this.setState(b); this.cooldown = 0; }
+          break;
+        }
         if (s.pit && s.pit.dig >= 1) { this.lurkPit = s.pit; this.setState('lurk'); this.lurkT = rnd(60, 150); }
         else if (this.t > 40) this.backHome();   // couldn't (thin sand, rock): give up
         break;
@@ -566,6 +592,7 @@ class Rival {
         const keep = (R + pw.R) * 4 + 15;
         if (d > keep * 1.6) { wantYaw = toP; wantSpeed = max * (d > keep * 5 ? 1.9 : 1.15); }
         else { wantYaw = toP + this.circleDir * (Math.PI / 2 - clamp((d - keep) / keep * 1.4, -0.9, 0.9)); wantSpeed = max * 0.4; }
+        this.mateDigs(dt, d < keep * 2.5);
         break;
       }
       case 'feast': {
@@ -1268,7 +1295,8 @@ export class Rivals {
     this.famT = 1;
     const P = this.player, pits = this.world.pits;
     if (!pits || P.stage !== 'worm') return;
-    const mine = pits.list.filter((p) => p.owner === P && !p.collapsing && p.food > 0.25);
+    // (Your mate's funnels too: your young feed in their father's or mother's.)
+    const mine = pits.list.filter((p) => (p.owner === P || (p.owner && p.owner.myMate && !p.owner.removed)) && !p.collapsing && p.food > 0.25);
     if (!mine.length) return;
     for (const r of this.list) {
       if (r.removed || r.giant || r === this.engaged || r.trapped || r.flee) continue;
@@ -1278,6 +1306,7 @@ export class Rivals {
       for (const p of mine) {
         // Your brothers and sisters feed in your parent's funnels, not in yours; your own young and mate the other way round.
         if (r.child ? !!r.child.sib !== !!p.byParent : !!p.byParent) continue;
+        if (p.owner !== P && (r.child && r.child.sib || p.owner === r)) continue;   // your mate's: not for your brothers and sisters; and it doesn't count its own
         const d = Math.hypot(p.x - r.head.x, p.z - r.head.z);
         if (r.state === 'guard' && r.clutch && Math.hypot(p.x - r.clutch.x, p.z - r.clutch.z) > 400) continue;
         if (r.state === 'home' && r.homeAt && Math.hypot(p.x - r.homeAt.x, p.z - r.homeAt.z) > 400) continue;   // she won't leave the nest for it
@@ -1287,7 +1316,8 @@ export class Rivals {
       r.feastPit = best; r.backTo = r.state; r.setState('feast');
       if (!best.famSaid) {
         best.famSaid = true;
-        P.say(mate ? 'Your mate comes over to feed in your funnel.' : r.child && r.child.sib ? `Your brothers and sisters come over to feed in ${best.byParent ? `your ${best.byParent}'s` : 'your'} funnel.` : 'Your young come over to feed in your funnel.', 4);
+        const whose = best.owner !== P ? "your mate's" : 'your';
+        P.say(mate ? 'Your mate comes over to feed in your funnel.' : r.child && r.child.sib ? `Your brothers and sisters come over to feed in ${best.byParent ? `your ${best.byParent}'s` : 'your'} funnel.` : `Your young come over to feed in ${whose} funnel.`, 4);
       }
     }
   }
@@ -1694,6 +1724,13 @@ export class Rivals {
   // What a wild worm is up to, in words.
   doing(r) {
     const doing = { roam: 'feeding', approach: 'coming for you', challenge: 'challenging you', fight: r.phase === 'windup' ? 'REARING TO LUNGE!' : r.phase === 'recover' ? 'off balance: ram it now!' : 'fighting you', chase: 'chasing you', beaten: 'fleeing', victor: 'holding its patch', eaten: 'being eaten', dig: 'digging a pit', lurk: 'lurking in its pit', court: 'dancing with you', suitor: 'courting you', inspect: 'circling you, looking you over', nest: 'off to lay her eggs', laying: 'laying her eggs', feast: r.feastPit && r.feastPit.byParent ? `feeding in your ${r.feastPit.byParent}'s funnel` : 'feeding in your funnel', brawl: 'fighting another worm!', guard: 'guarding her eggs', home: 'feeding by her nest, on guard', duel: 'fighting another male', await: 'waiting to see who wins', escort: 'staying near you, on guard', defend: 'driving off a rival!' }[r.state] || (r.flee ? 'fleeing' : 'feeding');
+    if (r.myMate && !r.trapped) {
+      // Your mate (pairs are for life): asking for another clutch, or digging one for the family.
+      const he = r.sex === 'F' ? 'she' : 'he';
+      if (r.state === 'suitor') return `<b>dancing for you: ${he} wants another clutch</b> (K: dance back; swim off: not now)`;
+      if (r.state === 'court') return `dancing with you for another clutch`;
+      if (r.state === 'dig' && r.mateDig) return `digging a funnel for the family`;
+    }
     return r.trapped ? (r.child || r.myMate ? 'stuck in a pit, climbing out' : 'STUCK in a pit: eat it!') : doing;
   }
 }

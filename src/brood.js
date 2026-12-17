@@ -36,6 +36,7 @@ const MAX_YOUNG = 40;
 const LARVA_T = 240, SANDLING_T = 360;   // about how long each small stage lasts on average sand
 const GRAINS = 520;
 const GROWN_M = 40;
+const mateOwns = (p) => !!p.owner && !!p.owner.myMate && !p.owner.removed && !p.byParent;   // a funnel your mate dug
 const kinWord = (y) => y.sib ? (y.sex === 'F' ? 'sister' : 'brother') : (y.sex === 'F' ? 'daughter' : 'son');
 const LUCK_GAP = 3;         // seconds between wheel-of-luck messages        // body length (m) at which your young leave you
 const grainGeo = new THREE.SphereGeometry(1, 7, 5).scale(0.42, 0.42, 1);
@@ -396,7 +397,7 @@ export class Brood {
     if (!pits || !pits.list.length || y.grown) return base;   // grown and gone: no special feeding
     const x = y.rival ? y.rival.head.x : y.x, z = y.rival ? y.rival.head.z : y.z;
     for (const p of pits.list) {
-      const ours = p.owner === P && !!y.sib === !!p.byParent, own = y.rival && p.owner === y.rival;   // (or one it dug itself)
+      const ours = (p.owner === P && !!y.sib === !!p.byParent) || (!y.sib && mateOwns(p)), own = y.rival && p.owner === y.rival;   // (or your mate's, or one it dug itself)
       if (!(ours || own) || p.collapsing || p.food < 0.15 || Math.hypot(x - p.x, z - p.z) > p.r) continue;
       if (y.stage !== 'worm') return 4;
       const R = levelSize(y.level) / 18;
@@ -411,7 +412,8 @@ export class Brood {
     const reach = y.stage === 'larva' ? 60 : y.stage === 'sandling' ? 250 : 1000;
     let best = null, bd = reach;
     for (const p of pits.list) {
-      if (p.owner !== P || p.collapsing || p.food < 0.15 || !!y.sib !== !!p.byParent) continue;   // siblings: only your parent's funnels
+      if (!(p.owner === P && !!y.sib === !!p.byParent) && !(!y.sib && mateOwns(p))) continue;   // siblings: only your parent's funnels; your young: yours or your mate's
+      if (p.collapsing || p.food < 0.15) continue;
       const d = Math.hypot(p.x - y.x, p.z - y.z);
       if (d < bd) { bd = d; best = p; }
     }
@@ -422,9 +424,9 @@ export class Brood {
   funnelText(list = this.young) {
     const P = this.player, pits = this.world.pits;
     const sib = !!(list[0] && list[0].sib);
-    const mine = pits ? pits.list.filter((p) => p.owner === P && !p.collapsing && p.food >= 0.15 && sib === !!p.byParent) : [];
+    const mine = pits ? pits.list.filter((p) => ((p.owner === P && sib === !!p.byParent) || (!sib && mateOwns(p))) && !p.collapsing && p.food >= 0.15) : [];
     if (!mine.length) return '';
-    const whose = mine.every((p) => p.byParent === mine[0].byParent) && mine[0].byParent ? `your ${mine[0].byParent}'s` : 'your';
+    const whose = mine.every((p) => p.byParent === mine[0].byParent) && mine[0].byParent ? `your ${mine[0].byParent}'s` : mine.every(mateOwns) ? "your mate's" : mine.some(mateOwns) ? "the family's" : 'your';
     let eat = 0, coming = 0;
     for (const y of list) {
       if (y.rival && !y.rival.removed) {
