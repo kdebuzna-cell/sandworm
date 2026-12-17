@@ -1449,6 +1449,46 @@ export class Rivals {
     for (const w of G.list) if (w.dormant) { w.twin = null; w.backT = undefined; w.wake(w.head.x, w.head.z, w.yaw || 0); }
   }
 
+  // Your mates, for the save (pairs are for life): who they are, not where.
+  matesJSON() {
+    const P = this.player;
+    return (P.mates || []).filter((m) => !m.removed && m.myMate && !m.remote).map((m) => {
+      const c = m.tint && m.tint.mul ? m.tint.mul : m.tint;
+      return {
+        L: +m.L.toFixed(3), sex: m.sex, cw: m.clutchesWith || 0, cd: Math.round(Math.max(0, m.courtCD || 0)),
+        tn: c && Number.isFinite(c.r) ? [+c.r.toFixed(3), +c.g.toFixed(3), +c.b.toFixed(3)] : null,
+        tt: m.tint && m.tint.to ? m.tint.to.getHex() : null, tk: m.tint && m.tint.to ? +(m.tint.k || 0).toFixed(3) : 0,
+        sc: (m.scars || []).map((q) => [+q.u.toFixed(3), +q.ang.toFixed(3), +q.size.toFixed(3), q.type, Math.round(Math.min(600, q.age || 0)), +(q.seed || 0).toFixed(3)]),
+        home: m.homeAt ? { x: Math.round(m.homeAt.x), z: Math.round(m.homeAt.z) } : null,
+        dx: Math.round(m.head.x - P.x), dz: Math.round(m.head.z - P.z),
+      };
+    });
+  }
+  // Back from a save: each mate where it was (a female by her nest), or near you.
+  restoreMates(list) {
+    const P = this.player;
+    P.mates = (P.mates || []).filter((m) => !m.removed);
+    for (const e of list.slice(0, 6)) {
+      if (!e || !(e.L > 0) || !Number.isFinite(e.L)) continue;
+      let tint = Array.isArray(e.tn) && e.tn.every(Number.isFinite) ? new THREE.Color(e.tn[0], e.tn[1], e.tn[2]) : null;
+      if (tint && Number.isInteger(e.tt) && Number.isFinite(e.tk)) tint = { mul: tint, to: new THREE.Color(e.tt), k: clamp(e.tk, 0, 1) };
+      const R = e.L / 18, home = e.home && Number.isFinite(e.home.x) && Number.isFinite(e.home.z) ? e.home : null;
+      // (One keeping you company comes back by you: where it was, at most 300 m off.)
+      const od = Number.isFinite(e.dx) && Number.isFinite(e.dz) ? Math.hypot(e.dx, e.dz) : 0, k = od > 300 ? 300 / od : 1;
+      const near = home || (od > 1 ? { x: P.x + e.dx * k, z: P.z + e.dz * k } : { x: P.x + 80, z: P.z });
+      const s = P.safeSpotNear(near.x, near.z, 0, 300 + R * 10, R * 2 + 2);
+      const r = new Rival(this, e.L, s.x, s.z, Math.random() * 6.28, tint);
+      r.sex = e.sex === 'F' ? 'F' : 'M';
+      r.scars = Array.isArray(e.sc) ? e.sc.map((a) => ({ u: a[0], ang: a[1], size: a[2], type: a[3], age: a[4], seed: a[5] })) : [];
+      r.reskin();
+      r.myMate = true; r.clutchesWith = e.cw || 0; r.courtCD = Math.min(600, e.cd || 0); r.circleDir = Math.random() < 0.5 ? 1 : -1; r.cooldown = 0;
+      this.list.push(r); P.mates.push(r);
+      if (home && r.sex === 'F') { r.homeAt = { x: home.x, z: home.z }; r.setState('home'); }
+      else r.setState('escort');
+    }
+    if (P.mates.length) P.say(P.mates.length > 1 ? `Your ${P.mates.length} mates are with you again.` : `Your mate is with you again${P.mates[0].clutchesWith ? ` (${P.mates[0].clutchesWith} clutch${P.mates[0].clutchesWith > 1 ? 'es' : ''} together)` : ''}.`, 5);
+  }
+
   clear() {
     // (Hosting: your friends' worms and giants go too, and come back round them fresh.)
     for (const id of this.seededFor) this.dropGiantsOf(id);
@@ -1472,6 +1512,7 @@ export class Rivals {
       if (this.others && !this.remoteMode && this.others().length) { this.hostAway(dt); return; }
       if (this.list.length) this.clear(); this.wakeGiants(); return;
     }
+    if (P.savedMates) { const m = P.savedMates; P.savedMates = null; this.restoreMates(m); }
     if (P.deaths !== this.lastDeaths) {
       // You died to something else (a giant, water): the quarrel is over.
       this.lastDeaths = P.deaths;

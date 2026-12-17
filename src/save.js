@@ -27,6 +27,7 @@ export function writeSave(P) {
     genes: P.genes || null, young: !!P.young, parentMut: P.parentMut || null,
     level: P.level, xp: P.xp, hp: P.hp, gravid: !!P.gravid, eggFather: P.eggFather || 0,
     brood: P.world.brood ? P.world.brood.toJSON() : null,
+    mates: P.world.rivals && P.world.rivals.matesJSON ? P.world.rivals.matesJSON() : [],   // pairs are for life: they come back with you
     dead: P.dead ? P.deadCause || 'You died.' : undefined,   // killed: Continue shows the death screen again
     scars: (P.scars || []).map((c) => ({ u: c.u, ang: c.ang, size: c.size, type: c.type, seed: c.seed, age: c.age || 0 })),
   };
@@ -53,6 +54,7 @@ export function applySave(P, s) {
   if (s.genes && s.genes.tone) P.genes = s.genes;   // older saves keep the shade a new player starts with
   P.young = !!s.young; P.parentMut = s.parentMut || null;
   if (P.world.brood) P.world.brood.load(s.brood);
+  P.mates = []; P.savedMates = Array.isArray(s.mates) ? s.mates : null;   // (rivals.js brings them back once you're out in the desert)
   if (!P.placed) P.place();
   if (Number.isFinite(s.x) && Number.isFinite(s.z)) {
     const p = P.safeSpotNear(s.x, s.z, 0, 300, s.stage === 'worm' ? 6 : 1, s.stage === 'maker');
