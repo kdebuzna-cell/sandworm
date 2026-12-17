@@ -15,6 +15,7 @@ import { food, minerals, plankton, graze, grazeWake, pocketsNear, pocketAt, grou
 import { larvaGeometry, critterMaterial, blobTexture } from './critters.js';
 import { makerMesh, poseMaker } from './makers.js';
 import { wormStorm } from './storm.js';
+import { freshGenes, rollGenes, geneTint, traitK, genesText } from './genes.js';
 import { makeMouth, makeScarMaterial, MAX_SCARS, skinMat, skinA, skinB, skinGroove, skinHead, hideRough, hideRidge, hideRidgeTilt, ridgeFade, SideBerm } from './worms.js';
 
 // The grub (first stage) hatches 2-4 cm long and becomes a sand trout at 25 cm.
@@ -214,7 +215,7 @@ export class SmallWorm {
         if (top < -0.2) c.multiplyScalar(0.86 + 0.14 * (top + 1) / 0.8);     // the belly, in shadow and less weathered
         const blot = Math.sin(i * 0.37 + j * 1.3) * Math.sin(i * 0.11 - j * 0.7);
         c.multiplyScalar(0.94 + 0.1 * blot * (top < 0 ? 1 + top * 0.7 : 1));   // weathering blotches, fainter underneath
-        if (tint) c.multiply(tint);
+        if (tint) { if (tint.isColor) c.multiply(tint); else { if (tint.mul) c.multiply(tint.mul); if (tint.to) c.lerp(tint.to, tint.k); } }   // tint: a Color, or genes.js geneTint
         col[k * 3] = c.r; col[k * 3 + 1] = c.g; col[k * 3 + 2] = c.b;
         uv[k * 2] = s / segLen; uv[k * 2 + 1] = (j / RAD) * 4;
         const ang = (j / RAD) * Math.PI * 2;
@@ -466,6 +467,7 @@ export class Player {
     this.stamina = 1;
     this.msg = ''; this.msgT = 0;
     this.deaths = 0;
+    this.genes = freshGenes();   // your shade, mutation and traits (genes.js)
     this.sense = null;       // { x, z, label } — where the sense arrow points
     this.placed = false;
     this.setStage('plankton');
@@ -877,7 +879,16 @@ export class Player {
       this.rebuildWorm(HATCH_L, this.x, this.z);
       this.stage = 'worm'; this.xp = 0; this.hp = this.maxHp; this.deep = false; this.air = false; this.vy = 0; this.feeding = false; this.sense = null; this.senseT = 0;
       for (let k = 0; k < 60; k++) P.emit(this.x + rnd(-0.5, 0.5), g + 0.05, this.z + rnd(-0.5, 0.5), rnd(-1.5, 1.5), rnd(1, 3), rnd(-1.5, 1.5), rnd(1, 2), 0.1, 0.6, 0.6, Math.random() < 0.5 ? cDust : cDustDark, 1.5, -6);
-      this.say('You hatch as a little sandworm, 1 m long. Swim along the surface through plankton-rich sand: your open mouth filters it out as you go. Z dives (faster, hidden). Water is poison now!', 9);
+      // Carrying on as one of your young: you spin the wheel of luck now, as they all do.
+      let luck = '';
+      if (this.young && !this.genes.rolled) {
+        const tone = this.genes.tone;
+        this.genes = { ...rollGenes(this.parentMut || null), tone, rolled: true };
+        this.rebuildWorm(HATCH_L, this.x, this.z);
+        const t = genesText(this.genes);
+        luck = ` The wheel of luck spins for you: ${t || 'nothing this time'}.`;
+      }
+      this.say('You hatch as a little sandworm, 1 m long. Swim along the surface through plankton-rich sand: your open mouth filters it out as you go. Z dives (faster, hidden). Water is poison now!' + luck, 9);
     }
   }
 
@@ -896,7 +907,7 @@ export class Player {
     const y = sameSpot ? old.head.y : g - R * 0.55;
     if (old) old.dispose();
     if (!sameSpot) { this.air = false; this.vy = 0; }
-    this.worm = new SmallWorm(this.world.scene, L, x, y, z, yaw, sameSpot ? oldPath : null);
+    this.worm = new SmallWorm(this.world.scene, L, x, y, z, yaw, sameSpot ? oldPath : null, geneTint(this.genes));
     this.x = x; this.z = z;
     this.applyScars();
   }
@@ -973,8 +984,8 @@ export class Player {
     const feeding = this.feeding = !this.deep && !this.air;
     const sprint = ride ? ride.phase === 'ride' : input.sprint && this.stamina > 0.05 && throttle > 0 && !this.air && !(this.exhaustT > 0);
     if (ride) this.stamina = clamp(this.stamina - (ride.phase === 'ride' && ride.t >= ride.grace ? (0.028 + resist * 0.05) / STAMINA : 0) * dt, 0, 1);   // the first 20 s cost nothing   // driven on: ~50 s, sooner if you fight them; no rest
-    else this.stamina = clamp(this.stamina + (sprint ? -0.05 / STAMINA : this.air ? 0 : this.exhaustT > 0 ? 0.05 : 0.2) * dt, 0, 1);     // surge lasts 28 s, refills in 5 s
-    const maxSpeed = base * (sprint ? 1.8 : feeding ? 0.75 : 1) * (this.swallowing ? 0.12 : 1) * (this.trappedIn ? 0.35 : 1) * (this.exhaustT > 0 ? 0.3 : 1);   // sieving sand slows you; a surge (or diving) doesn't; swallowing a worm nearly stops you
+    else this.stamina = clamp(this.stamina + (sprint ? -0.05 / (STAMINA * this.tk('tireless')) : this.air ? 0 : this.exhaustT > 0 ? 0.05 : 0.2) * dt, 0, 1);     // surge lasts 28 s, refills in 5 s
+    const maxSpeed = base * this.tk('swift') * (sprint ? 1.8 : feeding ? 0.75 : 1) * (this.swallowing ? 0.12 : 1) * (this.trappedIn ? 0.35 : 1) * (this.exhaustT > 0 ? 0.3 : 1);   // sieving sand slows you; a surge (or diving) doesn't; swallowing a worm nearly stops you
     const turn = clamp(2.6 / Math.sqrt(L / 3), 0.5, 2.6) * (this.air ? 0.25 : 1);   // little steering in mid-air
     this.yaw += clamp(angleTo(this.yaw, yaw), -turn * dt, turn * dt);
     // Circling tightly under the sand churns it into a pit (pits.js).
@@ -1080,7 +1091,7 @@ export class Player {
     // Filter-feeding.
     this.foodHere = food(w.head.x, w.head.z);
     if (feeding && this.speed > 0.2) {
-      const gain = this.foodHere * 21 * Math.pow(L, 0.8) * (this.speed / cruiseSpeed(L)) * dt * foodK(w);
+      const gain = this.foodHere * 21 * Math.pow(L, 0.8) * (this.speed / cruiseSpeed(L)) * dt * foodK(w) * this.tk('glutton');
       this.xp += gain;
       if (this.foodHere > 0.3) this.richTime = (this.richTime || 0) + dt;   // rivals notice worms feeding well
       grazeWake(w.head.x, w.head.z, fx, fz, Math.max(2, R * 4), this.speed, dt);   // each pass takes about a third
@@ -1098,7 +1109,7 @@ export class Player {
       if (E > 0.005) {
         const k = Math.min(1, E / 0.3), take = (dt / 25) * k, t1 = Math.min(p.trapped, take);
         p.trapped -= t1; p.stir = Math.max(0, p.stir - (take - t1));
-        this.xp += 21 * 0.95 * Math.pow(L, 0.8) * k * dt * foodK(this.worm);   // a bit better than swimming through rich sand
+        this.xp += 21 * 0.95 * Math.pow(L, 0.8) * k * dt * foodK(this.worm) * this.tk('glutton');   // a bit better than swimming through rich sand
         if (k > 0.3) this.richTime = (this.richTime || 0) + dt;   // rivals notice a worm feeding well
         if (Math.random() < dt * 12 * k) {
           const a = Math.random() * 6.28, rr = R * rnd(1.5, 3);
@@ -1132,7 +1143,7 @@ export class Player {
     if (this.hp < (this.lastHp ?? this.hp) - 0.01) this.healWait = 8;
     this.healWait = (this.healWait || 0) - dt;
     if (pk) { this.hp -= 30 * hpK * dt; if (Math.random() < dt * 20) this.world.sparks.emit(this.x + rnd(-R, R), g + 0.1, this.z + rnd(-R, R), 0, rnd(0.3, 0.8), 0, 0.6, R * 0.6, R * 0.2, 0.6, cWater, 1); }
-    else this.hp = Math.min(this.maxHp, this.hp + (this.inFight || this.healWait > 0 ? 0 : 0.5 * hpK) * dt);   // 0.5% a second (was 4%); none mid-fight
+    else this.hp = Math.min(this.maxHp, this.hp + (this.inFight || this.healWait > 0 ? 0 : 0.5 * hpK * this.tk('healer')) * dt);   // 0.5% a second (was 4%); none mid-fight
     this.lastHp = this.hp;
     // Scars darken as they age (fully after about 10 minutes).
     if (this.scars && this.scars.length) {
@@ -1527,6 +1538,8 @@ export class Player {
 
   // Your health grows as you level up (see maxHp), so a big worm can take far
   // more ornithopter fire than a young one.
-  get maxHp() { return 100 + HP_PER_LEVEL * Math.max(0, (this.level || 1) - 1); }
-  damage(n) { if (this.dead) return; this.hp -= n * 2; if (this.hp <= 0) this.perish('Ornithopter fire cut you down.'); }
+  get maxHp() { return Math.round((100 + HP_PER_LEVEL * Math.max(0, (this.level || 1) - 1)) * traitK(this.genes, 'hardy')); }
+  // A trait's multiplier (genes.js): strong, hardy, swift, glutton, hide, healer, tireless.
+  tk(key) { return traitK(this.genes, key); }
+  damage(n) { if (this.dead) return; this.hp -= n * 2 * this.tk('hide'); if (this.hp <= 0) this.perish('Ornithopter fire cut you down.'); }
 }

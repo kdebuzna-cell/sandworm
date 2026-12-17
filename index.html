@@ -33,17 +33,17 @@
   #death { position: fixed; inset: 0; z-index: 55; display: flex; align-items: center; justify-content: center;
            background: radial-gradient(ellipse at center, rgba(70, 10, 6, 0.25), rgba(25, 4, 2, 0.85)); transition: opacity 1.2s; }
   #death.gone { opacity: 0; pointer-events: none; }
-  #death .box { text-align: center; color: #fff4e6; font-family: system-ui, -apple-system, sans-serif; max-width: 560px; padding: 0 20px; }
-  #death h1 { font-size: 60px; letter-spacing: 0.22em; margin: 0 0 14px; font-weight: 800; color: #e8805f; text-shadow: 0 4px 24px rgba(0,0,0,0.6); }
+  #death .box { text-align: center; color: #fff4e6; font-family: system-ui, -apple-system, sans-serif; padding: 0 20px; }
+  #death h1 { font-size: 52px; letter-spacing: 0.22em; margin: 0 0 8px; font-weight: 800; color: #e8805f; text-shadow: 0 4px 24px rgba(0,0,0,0.6); }
   #death .cause { font-size: 19px; margin: 0 0 10px; }
-  #death .who { opacity: 0.75; margin: 0 0 28px; font-size: 15px; }
-  #death button { font: inherit; cursor: pointer; border: none; display: block; width: 320px; margin: 10px auto; padding: 14px 18px;
+  #death .who { opacity: 0.75; margin: 0 0 10px; font-size: 15px; }
+  #death-home { font: inherit; cursor: pointer; border: none; display: block; width: 320px; margin: 10px auto; padding: 14px 18px;
                   font-size: 20px; font-weight: 700; border-radius: 12px; background: #e9a77c; color: #3a1d0c; }
-  #death button:hover { background: #f0b68f; }
-  #death button.home { background: rgba(255,244,230,0.14); color: #fff4e6; }
-  #death button.home:hover { background: rgba(255,244,230,0.24); }
-  #death button small { display: block; font-size: 13px; font-weight: 500; opacity: 0.75; }
-  #death .none { opacity: 0.7; font-size: 14px; margin: 0 0 6px; }
+  #death #death-home { background: rgba(255,244,230,0.14); color: #fff4e6; }
+  #death #death-home:hover { background: rgba(255,244,230,0.24); }
+  #death .none { opacity: 0.8; font-size: 15px; margin: 0 0 6px; }
+  #death-home { margin-top: 64px !important; }
+  #home-slots .link { margin-top: 64px; }
   body.is-dead #hud, body.is-dead #help, body.is-dead #scale, body.is-dead #sense, body.is-dead #legend, body.is-dead #reticle { visibility: hidden; }
   body.at-home #hud, body.at-home #help, body.at-home #scale, body.at-home #minimap, body.at-home #sense, body.at-home #legend { visibility: hidden; }
   body.at-home #loading { color: transparent; }
@@ -146,8 +146,8 @@
       <h1>YOU DIED</h1>
       <p id="death-cause" class="cause"></p>
       <p id="death-who" class="who"></p>
-      <button id="death-young">Become one of your young<small id="death-young-desc"></small></button>
-      <p id="death-none" class="none"></p>
+      <p id="death-pick" class="none"></p>
+      <div id="death-cards"></div>
       <button id="death-home" class="home">Home screen</button>
     </div>
   </div>
@@ -169,6 +169,11 @@
         <p id="mp-status" class="note"></p>
         <button id="mp-leave" class="link">Leave the room</button>
         <button id="mp-back" class="link">Back</button>
+      </div>
+      <div id="home-slots" class="hidden">
+        <p>Your worms</p>
+        <div id="slot-cards"></div>
+        <button id="slots-back" class="link">Back</button>
       </div>
       <div id="home-sex" class="hidden">
         <p>Choose your worm</p>

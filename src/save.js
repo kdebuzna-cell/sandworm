@@ -4,13 +4,16 @@
 import { bodyLength } from './player.js';
 
 const KEY = 'sandworm-save-v1';
+// Five save slots: slot 1 keeps the old key (so an older save shows up there).
+const SLOTS = 5;
+const keyOf = (slot) => (!slot || slot === 1 ? KEY : `${KEY}-s${slot}`);
 // Test pages (address ending ?nosave) never write a save, so testing can't overwrite yours.
 const NOSAVE = /[?&]nosave\b/.test(location.search);
 
-export function readSave() {
-  try { const s = JSON.parse(localStorage.getItem(KEY) || 'null'); return s && s.v === 1 ? s : null; } catch { return null; }
+export function readSave(slot = 1) {
+  try { const s = JSON.parse(localStorage.getItem(keyOf(slot)) || 'null'); return s && s.v === 1 ? s : null; } catch { return null; }
 }
-export function clearSave() { try { localStorage.removeItem(KEY); } catch {} }
+export function clearSave(slot = 1) { if (NOSAVE) return; try { localStorage.removeItem(keyOf(slot)); } catch {} }
 export function canSave() { try { localStorage.setItem(KEY + '-test', '1'); localStorage.removeItem(KEY + '-test'); return true; } catch { return false; } }
 
 export function writeSave(P) {
@@ -21,12 +24,13 @@ export function writeSave(P) {
     v: 1, t: Date.now(), sex: P.sex || 'M', passive: !!P.passive, noDig: !!P.noDig, stage,
     x: Math.round(P.x), z: Math.round(P.z), yaw: P.yaw || 0, deaths: P.deaths || 0,
     growth: P.growth, size0: P.size0, fed: P.fed, water: P.water,
+    genes: P.genes || null, young: !!P.young, parentMut: P.parentMut || null,
     level: P.level, xp: P.xp, hp: P.hp, gravid: !!P.gravid, eggFather: P.eggFather || 0,
     brood: P.world.brood ? P.world.brood.toJSON() : null,
     dead: P.dead ? P.deadCause || 'You died.' : undefined,   // killed: Continue shows the death screen again
     scars: (P.scars || []).map((c) => ({ u: c.u, ang: c.ang, size: c.size, type: c.type, seed: c.seed, age: c.age || 0 })),
   };
-  try { localStorage.setItem(KEY, JSON.stringify(s)); } catch {}
+  try { localStorage.setItem(keyOf(P.slot || 1), JSON.stringify(s)); } catch {}
 }
 
 // A line for the home screen.
@@ -46,6 +50,8 @@ export function applySave(P, s) {
   P.noDig = !!s.noDig;
   P.deaths = s.deaths || 0;
   P.gravid = !!s.gravid; P.eggFather = s.eggFather || 0;
+  if (s.genes && s.genes.tone) P.genes = s.genes;   // older saves keep the shade a new player starts with
+  P.young = !!s.young; P.parentMut = s.parentMut || null;
   if (P.world.brood) P.world.brood.load(s.brood);
   if (!P.placed) P.place();
   if (Number.isFinite(s.x) && Number.isFinite(s.z)) {

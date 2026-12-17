@@ -765,7 +765,7 @@ export class Patrols {
     P.shake = Math.max(P.shake || 0, 1.3);
     if (this.world.sfx) this.world.sfx.play('hit', 1);
     if (len <= 25) { P.hp = 0; P.perish('A rocket blew you apart.'); return; }
-    const n = P.maxHp * clamp(0.9 - 0.35 * (len - 25) / 125, 0.55, 0.9);   // kills up to 25 m; 90% of your health just over … 55% from 150 m (user, 2026-12-16)
+    const n = P.maxHp * clamp(0.9 - 0.35 * (len - 25) / 125, 0.55, 0.9) * P.tk('hide');   // kills up to 25 m; 90% of your health just over … 55% from 150 m (user, 2026-12-16)
     P.hp -= n;
     if (P.hp <= 0) { P.hp = 0; P.perish('A rocket killed you.'); return; }
     P.say(`The rocket slams into your ${u > 0.6 ? 'tail' : u < 0.2 ? 'head' : 'body'} where it showed above the sand! (−${Math.round(n)} health)`, 4);
@@ -808,7 +808,7 @@ export class Patrols {
       if (!w) continue;
       const BR = CHARGE_BLAST + w.R * 1.5;
       if (near < BR) {
-        const deep = !this.exposed(w, nk), n = P.maxHp * 0.4 * Math.pow(1 - Math.max(0, near) / BR, 0.7) * (deep ? 0.25 : 1);
+        const deep = !this.exposed(w, nk), n = P.maxHp * 0.4 * Math.pow(1 - Math.max(0, near) / BR, 0.7) * (deep ? 0.25 : 1) * P.tk('hide');
         P.hp -= n; P.shake = Math.max(P.shake || 0, deep ? 0.6 : 1.1);
         if (P.hp <= 0) { P.hp = 0; P.perish('An explosive charge blew you apart.'); continue; }
         P.say(deep ? `A charge goes off above you: the sand takes most of it (−${Math.round(n)} health).` : `A charge explodes against you! (−${Math.round(n)} health)`, 4);
@@ -862,7 +862,7 @@ export class Patrols {
   }
   // A bullet struck your worm at ring q.
   hit(b, q, rr, sizeK) {
-    const P = this.player, n = b.dmg * sizeK, g = Math.max(q.y + rr * 0.5, groundAt(q.x, q.z));
+    const P = this.player, n = b.dmg * sizeK * P.tk('hide'), g = Math.max(q.y + rr * 0.5, groundAt(q.x, q.z));
     P.hp -= n; this.hurtSum += n;
     for (let s = 0; s < 3; s++) this.world.sparks.emit(q.x, g, q.z, rnd(-8, 8), rnd(4, 10), rnd(-8, 8), 0.25, 0.6, 0.2, 0.9, cFlash, 2);
     if (P.hp <= 0) { P.hp = 0; this.hurtSum = 0; P.perish('The patrol\'s gunfire killed you.'); }

@@ -27,6 +27,8 @@ import { PvP } from './pvp.js';
 import { Patrols } from './patrols.js';
 import { Sound } from './audio.js';
 import { readSave, writeSave, clearSave, applySave, describe as describeSave, canSave } from './save.js';
+import { showCards, wormPicture, geneBadges, geneWords } from './cards.js';
+import { freshGenes } from './genes.js';
 
 // ---------- renderer & scene ----------
 const renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -444,6 +446,7 @@ function nearestGiant(p) {
 function playerHud() {
   const p = player;
   let s = `<b>${STAGE[p.stage]}</b> <b style="color:${p.sex === 'F' ? '#ff7fbf' : '#6fa8ff'}">${p.sex === 'F' ? 'F' : 'M'}</b>${p.stage === 'worm' ? (n => ` <span style="color:#ffcf8a">(${n} scar${n === 1 ? '' : 's'})</span>`)((p.scars || []).length) : ''}${p.passive ? ' <span class="dim">· passive</span>' : ''}<br>`;
+  if (p.genes && (p.genes.mut || (p.genes.traits && p.genes.traits.length))) s += `<span style="display:inline-flex;gap:3px;vertical-align:middle">${geneBadges(p.genes)}</span> <span class="dim">${geneWords(p.genes)}</span><br>`;
   if (p.stage === 'plankton' || p.stage === 'morph') {
     s += `Growth ${bar(p.growth / 100)} ${(p.size * 100).toFixed(p.size < 0.1 ? 1 : 0)} cm of 25<br>` +
       `Sunlight ${bar(p.sun || 0, '#ffe680')} ${p.buried ? '<i>buried</i>' : ''}<br>` +
@@ -691,18 +694,55 @@ function soundLevels() {
   S.levels({ storm: world.weather.here, hiss, rumble, drone });
 }
 
-// Home screen: Continue (if there's a save) or New game, then male or female.
+// Home screen: Continue or New game open the five save slots, shown as cards
+// (cards.js); a new worm then picks male or female.
 let saveT = 10;
 const home = document.getElementById('home');
+const NSLOTS = 5;
+const slotSaves = () => Array.from({ length: NSLOTS }, (_, i) => readSave(i + 1));
+const sexWord = (s) => `<span class="wc-${s === 'F' ? 'F' : 'M'}">${s === 'F' ? 'Female' : 'Male'}</span>`;
+const mutCls = (g) => (g && g.mut ? 'm-' + g.mut : '');
+const TRASH = '<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><path d="M9 3h6l1 2h4v2H4V5h4zM6 9h12l-1 12H7z"/></svg>';
 function showHome() {
-  const s = readSave();
-  document.getElementById('btn-continue').style.display = s ? '' : 'none';
-  document.getElementById('save-desc').textContent = s ? describeSave(s) : '';
+  const n = slotSaves().filter(Boolean).length;
+  document.getElementById('btn-continue').style.display = n ? '' : 'none';
+  document.getElementById('save-desc').textContent = n ? `${n} saved worm${n > 1 ? 's' : ''}` : '';
   document.getElementById('save-note').textContent = !canSave() ? 'Saving isn\'t available in this browser: your progress won\'t be kept.'
-    : s ? 'A new game replaces your saved worm.' : 'Your progress is saved in this browser, on this device.';
+    : `Up to ${NSLOTS} worms are saved in this browser, on this device.`;
 }
-function startGame(save) {
+const homePanel = (id) => { for (const p of ['home-main', 'home-slots', 'home-sex', 'home-mp']) document.getElementById(p).classList.toggle('hidden', p !== id); };
+let slotCards = null, newSlot = 1;
+function saveCard(s, slot) {
+  if (!s) return { title: `Slot ${slot}`, cls: 'empty', empty: true, ph: 'Empty', rows: [], actions: [{ label: 'New worm', run: () => { newSlot = slot; homePanel('home-sex'); } }] };
+  const worm = s.stage === 'worm', L = worm ? levelSize(Math.max(1, s.level || 1)) : 0;
+  const ago = s.t ? Math.round((Date.now() - s.t) / 60000) : null;
+  const when = ago === null ? '' : ago < 60 ? `${ago} min ago` : ago < 1440 ? `${Math.round(ago / 60)} h ago` : `${Math.round(ago / 1440)} days ago`;
+  const young = s.brood && s.brood.young ? s.brood.young.length : 0;
+  return {
+    title: `Slot ${slot}`, cls: mutCls(s.genes), genes: s.genes,
+    pic: worm ? wormPicture({ L, genes: s.genes, scars: s.scars }) : '',
+    ph: s.stage === 'maker' ? 'A sandling, growing under the sand' : 'A worm larva, among the sand plankton',
+    rows: [['Gender', sexWord(s.sex)], ['Size', worm ? `${bodyLength(L)} m · level ${s.level}` : s.stage === 'maker' ? 'Sandling' : 'Larva'],
+      ...(worm ? [['Scars', (s.scars || []).length]] : []), ['Young', young], ['', s.dead ? '<span style="color:#ff8a70">Dead</span>' : `<span style="font-weight:400;opacity:.7">played ${when}</span>`]],
+    actions: [{ label: s.dead ? 'Open' : 'Play', run: () => startGame(s, slot) },
+      { label: TRASH, cls: 'del', run: (b) => {
+        if (!b.classList.contains('sure')) { b.classList.add('sure'); b.textContent = 'Delete?'; return; }
+        clearSave(slot); openSlots(slot - 1); showHome();
+      } }],
+  };
+}
+function openSlots(focus = null) {
   world.sfx.start(); world.sfx.play('click');
+  const all = slotSaves();
+  if (focus === null) focus = Math.max(0, all.findIndex(Boolean));
+  if (slotCards) slotCards.destroy();
+  homePanel('home-slots');
+  slotCards = showCards(document.getElementById('slot-cards'), all.map((s, i) => saveCard(s, i + 1)), focus);
+}
+function startGame(save, slot = 1) {
+  world.sfx.start(); world.sfx.play('click');
+  if (slotCards) { slotCards.destroy(); slotCards = null; }
+  player.slot = slot;
   atHome = false; home.classList.add('gone'); document.body.classList.remove('at-home');
   if (save) applySave(player, save);
   setPlaying(true);
@@ -710,46 +750,55 @@ function startGame(save) {
   writeSave(player);
 }
 
-// Death screen (player.perish): carry on as your biggest youngster, or go home.
+// Death screen (player.perish): pick one of your young to carry on as (cards),
+// or go back to the home screen.
 const death = document.getElementById('death');
+let deathCards = null;
+function youngCard(y) {
+  const worm = y.stage === 'worm', L = worm ? levelSize(y.level) : 0, d = Math.hypot(y.x - player.x, y.z - player.z);
+  return {
+    title: y.sex === 'F' ? 'Daughter' : 'Son', cls: mutCls(y.genes), genes: y.genes, pending: !worm,
+    pic: worm ? wormPicture({ L, genes: y.genes, scars: [] }) : '',
+    ph: y.stage === 'sandling' ? 'A sandling, growing under the sand.<br>It spins the wheel of luck when it becomes a worm.' : 'A larva, among the sand plankton.<br>It spins the wheel of luck when it becomes a worm.',
+    rows: [['Gender', sexWord(y.sex)], ['Size', worm ? `${bodyLength(L)} m · level ${y.level}` : y.stage === 'sandling' ? 'Sandling' : 'Larva'],
+      ['Where', d > 1000 ? `${(d / 1000).toFixed(1)} km away` : `${Math.round(d)} m away`], ...(y.grown ? [['', '<span style="font-weight:400;opacity:.7">grown, on its own</span>']] : [])],
+    actions: [{ label: 'Become', run: () => becomeYoung(y) }],
+  };
+}
 function showDeath(cause, now = false) {
-  const P = player, B = world.brood, n = B.young.length;
+  const P = player, young = world.brood.ranked();
   document.getElementById('death-cause').textContent = cause;
   document.getElementById('death-who').textContent = P.worm
-    ? `You were a level ${P.level} ${P.sex === 'F' ? 'female' : 'male'} sandworm, ${bodyLength(P.worm.L)} m long, with ${(P.scars || []).length} scars.` : '';
-  const yb = document.getElementById('death-young');
-  yb.style.display = n ? '' : 'none';
-  document.getElementById('death-none').textContent = n ? '' : 'You have no young to carry on as.';
-  if (n) {
-    const rank = (y) => (y.stage === 'worm' ? 2000 + y.level : y.stage === 'sandling' ? 1000 + y.g : y.g);
-    let y = B.young[0]; for (const o of B.young) if (rank(o) > rank(y)) y = o;
-    const what = y.stage === 'worm' ? `${/^(8|11|18)\b|^8/.test(String(bodyLength(levelSize(y.level)))) ? 'an' : 'a'} ${bodyLength(levelSize(y.level))} m worm` : y.stage === 'sandling' ? 'a sandling' : 'a larva';
-    document.getElementById('death-young-desc').textContent = `your biggest is ${what} (${y.sex === 'F' ? 'female' : 'male'})${n > 1 ? `; ${n} young in all` : ''}`;
-  }
+    ? `You were a level ${P.level} ${P.sex === 'F' ? 'female' : 'male'} sandworm, ${bodyLength(P.worm.L)} m long, with ${(P.scars || []).length === 1 ? '1 scar' : `${(P.scars || []).length} scars`}.` : '';
+  document.getElementById('death-pick').textContent = young.length ? `Carry on as one of your ${young.length} young:` : 'You have no young to carry on as.';
+  if (deathCards) deathCards.destroy();
+  deathCards = young.length ? showCards(document.getElementById('death-cards'), young.map(youngCard), 0) : null;
+  if (!young.length) document.getElementById('death-cards').innerHTML = '';
   writeSave(P);
   setPlaying(false);
   document.body.classList.add('is-dead');
   // A moment to see what killed you, then the screen fades in.
   setTimeout(() => { if (player.dead) death.classList.remove('gone'); }, now ? 0 : 1800);
 }
-function becomeYoung() {
+function becomeYoung(y = null) {
   if (!player.dead || !world.brood.young.length) return;
   world.sfx.play('click');
   player.dead = false; player.deadCause = null;
   death.classList.add('gone'); document.body.classList.remove('is-dead');
-  world.brood.takeOver();
+  if (deathCards) { deathCards.destroy(); deathCards = null; }
+  world.brood.takeOver(y);
   player.hp = player.maxHp || player.hp;
   setPlaying(true);
   writeSave(player);
 }
 world.onDeath = (cause) => showDeath(cause);
-document.getElementById('death-young').onclick = becomeYoung;
 document.getElementById('death-home').onclick = () => { world.sfx.play('click'); writeSave(player); location.reload(); };
-document.getElementById('btn-continue').onclick = () => startGame(readSave());
-document.getElementById('btn-new').onclick = () => { world.sfx.start(); world.sfx.play('click'); document.getElementById('home-main').classList.add('hidden'); document.getElementById('home-sex').classList.remove('hidden'); };
-document.getElementById('btn-back').onclick = () => { document.getElementById('home-sex').classList.add('hidden'); document.getElementById('home-main').classList.remove('hidden'); };
+document.getElementById('btn-continue').onclick = () => openSlots();
+document.getElementById('btn-new').onclick = () => { const all = slotSaves(), e = all.findIndex((s) => !s); openSlots(e < 0 ? 0 : e); };
+document.getElementById('slots-back').onclick = () => { if (slotCards) { slotCards.destroy(); slotCards = null; } homePanel('home-main'); };
+document.getElementById('btn-back').onclick = () => openSlots(newSlot - 1);
 for (const [id, sex] of [['btn-male', 'M'], ['btn-female', 'F']]) document.getElementById(id).onclick = () => {
-  clearSave(); player.sex = sex; player.passive = false; startGame(null);
+  clearSave(newSlot); player.sex = sex; player.passive = false; player.genes = freshGenes(); player.young = false; startGame(null, newSlot);
   player.say(`You are a ${sex === 'F' ? 'female' : 'male'} worm larva among the sand plankton. Bask in the sun and eat mineral grains to grow.`, 8);
 };
 // Play with friends (net.js): host a room or join one with its code.
@@ -764,7 +813,7 @@ function mpRefresh() {
   document.getElementById('mp-host').disabled = document.getElementById('mp-join').disabled = false;
 }
 net.onChange = mpRefresh;
-const showMp = (on) => { document.getElementById('home-main').classList.toggle('hidden', on); mp.panel.classList.toggle('hidden', !on); mpRefresh(); };
+const showMp = (on) => { homePanel(on ? 'home-mp' : 'home-main'); mpRefresh(); };
 document.getElementById('btn-mp').onclick = () => { world.sfx.start(); world.sfx.play('click'); showMp(true); };
 document.getElementById('mp-back').onclick = () => showMp(false);
 document.getElementById('mp-host').onclick = async (e) => {

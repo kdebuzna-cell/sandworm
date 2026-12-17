@@ -76,13 +76,20 @@ export class Mating {
   // gives in: 5% for a female you (a male) dance for, 15% for a male you (a
   // female) dance for, +5% for every scar you carry, at most 80%.
   territorial(r) { return !!r && (this.rivals.engaged === r || ['approach', 'challenge', 'fight', 'chase', 'victor'].includes(r.state)); }
+  // A mutation (genes.js: melanistic, rust, albino) catches the eye: +10% on
+  // top of all of that (so up to 90%; 100% after winning her in a fight).
   chance(r) {
-    const scars = (this.player.scars || []).length;
-    if (this.territorial(r)) return Math.min(0.8, (this.player.sex === 'F' ? 0.15 : 0.05) + 0.05 * scars);
+    const scars = (this.player.scars || []).length, mut = this.mutBonus();
+    if (this.territorial(r)) return Math.min(0.8, (this.player.sex === 'F' ? 0.15 : 0.05) + 0.05 * scars) + mut;
     if (this.player.sex === 'F') return 1;
-    if (r && r.contestWon) return 0.95;
-    return Math.min(0.8, 0.4 + 0.05 * scars);
+    if (r && r.contestWon) return Math.min(1, 0.95 + mut);
+    return Math.min(0.8, 0.4 + 0.05 * scars) + mut;
   }
+  mutBonus() { const g = this.player.genes; return g && g.mut ? 0.1 : 0; }
+  // A male coming to fight you (a female) or your mate, who may think better
+  // of it and court you instead: 10%, +5% a scar you carry, +10% for a
+  // mutation, at most 60%.
+  changeMindChance() { return Math.min(0.6, 0.1 + 0.05 * (this.player.scars || []).length) + this.mutBonus(); }
 
   // A male free to come and court you: about your size, close enough, not busy, not one of your young.
   eligibleMale(q) {
@@ -383,7 +390,7 @@ export class Mating {
         for (let j = 0; j < 8 && roomy; j++) { const b = j / 8 * Math.PI * 2; if (surfaceInfo(x + Math.sin(b) * ring, z + Math.cos(b) * ring).rock) roomy = false; }
         if (!info.rock && roomy && info.depth > 2 + r.R * 2 && r.clearFar(a, dd)) { s = { x, z }; break; }
       }
-      r.nest = s; r.father = (P.scars || []).length; r.setState('nest');
+      r.nest = s; r.father = (P.scars || []).length; r.fatherMut = P.genes ? P.genes.mut : null; r.setState('nest');
       P.say('You mated! She swims off to lay her eggs in the sand nearby and guards them for 2 minutes (the egg mark on your map). After they hatch she stays by the nest, feeding and keeping watch. They\'re your young too.', 9);
     } else {
       // He stays with you, and drives off any other worm that comes near.
@@ -403,7 +410,7 @@ export class Mating {
     P.gravid = false;
     P.layingT = 7.5; P.speed = 0;   // you lie still while they come out
     const c = this.world.brood.layFrom(w, 'player');
-    c.father = P.eggFather || 0;
+    c.father = P.eggFather || 0; c.pmut = P.genes ? P.genes.mut : null;   // your mutation may pass to your young (genes.js)
     P.say(`You hold still as ${c.n} eggs pour out of you near your tail, into a heap deep in the sand. Then guard them: stay within 300 m for 2 minutes until they hatch.`, 8);
   }
 
@@ -839,9 +846,9 @@ export class Mating {
       const t = this.target;
       const n = (P.scars || []).length;
       return `<b style="color:#ffb3d9">Dancing</b> (K to stop)${t ? (t.state === 'inspect' ? `: she's circling you, looking you over: ${Math.round(Math.min(1, Math.abs(t.insSwept || 0) / (Math.PI * 2 * 0.9)) * 100)}%` : `: a ${t.sex === 'F' ? 'female' : 'male'} is watching${t.watchT > 0 ? '…' : ''}`) : ''}<br>` +
-        (this.territorial(t) ? `<span class="dim">Chance of a yes: ${Math.round(this.chance(t) * 100)}% (${t.sex === 'F' ? 'she' : 'he'}'s fighting you: ${P.sex === 'F' ? 15 : 5}%${n ? ` + ${n * 5}% for your ${n} scar${n > 1 ? 's' : ''}` : ', +5% for each scar'})</span><br>`
+        (this.territorial(t) ? `<span class="dim">Chance of a yes: ${Math.round(this.chance(t) * 100)}% (${t.sex === 'F' ? 'she' : 'he'}'s fighting you: ${P.sex === 'F' ? 15 : 5}%${n ? ` + ${n * 5}% for your ${n} scar${n > 1 ? 's' : ''}` : ', +5% for each scar'}${this.mutBonus() ? ', +10% for your mutation' : ''})</span><br>`
         : P.sex === 'F' ? '<span class="dim">Chance of a yes: 100% (a male never turns down a female who dances for him)</span><br>'
-          : `<span class="dim">Chance of a yes: ${Math.round(this.chance(t) * 100)}%${t && t.contestWon ? ' (you won her in a fight)' : n ? ` (${n} scar${n > 1 ? 's' : ''}: +${n * 5}%)` : ' (each scar adds 5%)'}</span><br>`);
+          : `<span class="dim">Chance of a yes: ${Math.round(this.chance(t) * 100)}%${t && t.contestWon ? ' (you won her in a fight)' : n ? ` (${n} scar${n > 1 ? 's' : ''}: +${n * 5}%)` : ' (each scar adds 5%)'}${this.mutBonus() ? ' (+10% for your mutation)' : ''}</span><br>`);
     }
     if (P.gravid) return '<b style="color:#ffb3d9">Carrying eggs</b>: dive (Z) and press G to lay them<br>';
     return '';

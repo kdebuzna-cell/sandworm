@@ -29,6 +29,7 @@ const FIGHTING = ['fight', 'challenge', 'chase', 'beaten', 'duel', 'brawl', 'def
 const BRAWL_RATIO = 1.3;   // wild worms this close in size (or closer) may fight each other
 import { wormStorm } from './storm.js';
 import { Worm, GIANT_SIZES } from './worms.js';
+import { geneTint } from './genes.js';
 
 const rnd = (a, b) => a + Math.random() * (b - a);
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
@@ -63,7 +64,7 @@ class Rival {
     this.R = this.worm.R;
     // Old scars from fights before you met it: males fight more, so carry more.
     this.scars = [];
-    if (tint !== CHILD_TINT) {
+    if (tint !== CHILD_TINT && !(tint && tint.child)) {
       const n = (this.sex === 'M' ? [0, 0, 1, 1, 2, 2, 3, 4, 5, 6] : [0, 0, 0, 1, 1, 2, 3])[Math.floor(Math.random() * (this.sex === 'M' ? 10 : 7))];
       for (let k = 0; k < n; k++) this.scars.push(oneScar(rnd(0.05, 0.7), rnd(-1.3, 1.3), this.R * rnd(0.8, 1.5), Math.random() < 0.35, rnd(400, 1500)));
       if (n) paintScars(this);
@@ -175,10 +176,11 @@ class Rival {
   reskin() { if (this.scars && this.scars.length) paintScars(this); }
   // A blow it took (from you or another worm), remembered for its scars.
   took(n, fx, fz, biterR) {
-    this.hp -= n;
     // Your blow: it won't court you (nor accept your dance) until 5 minutes after the last one.
-    const pw = this.mgr.player.worm;
-    if (pw && fx === pw.head.x && fz === pw.head.z) this.attackedByYou();
+    const pw = this.mgr.player.worm, yours = pw && fx === pw.head.x && fz === pw.head.z;
+    if (yours) n *= this.mgr.player.tk('strong');   // the Strong trait (genes.js)
+    this.hp -= n;
+    if (yours) this.attackedByYou();
     const L = this.fightLog || (this.fightLog = { taken: 0, hits: [], rivalR: biterR });
     L.taken += n; L.rivalR = Math.max(L.rivalR, biterR);
     const b = this.bodyDist(fx, fz, 0), sp = this.worm.spine, i = Math.max(0, b.i);
@@ -613,7 +615,7 @@ class Rival {
         if (!n) { this.setState('roam'); break; }
         const nd = Math.hypot(n.x - w.head.x, n.z - w.head.z);
         wantYaw = bearing(w.head.x, w.head.z, n.x, n.z); wantSpeed = max * (nd > R * 6 ? 1 : 0.4);
-        if (nd < R * 4 + 3 || this.t > 40) { this.nest = null; this.speed = 0; const c = this.world.brood.layFrom(w, this); c.father = this.father || 0; this.setState('laying'); }
+        if (nd < R * 4 + 3 || this.t > 40) { this.nest = null; this.speed = 0; const c = this.world.brood.layFrom(w, this); c.father = this.father || 0; c.pmut = this.fatherMut || null; this.setState('laying'); }
         break;
       }
       case 'laying':
@@ -687,10 +689,11 @@ class Rival {
         // challenges you from where it is.
         const closeEnough = d < Math.max(standoff * 2, 40) && this.stuckT > 6;
         if (d < standoff * 1.15 || closeEnough) {
-          // A male about your size, up close, sees you're female: 1 time in 10
-          // he thinks better of it and courts you instead.
+          // A male about your size, up close, sees you're female: he may think
+          // better of it and court you instead (10%, more for your scars and a
+          // mutation: mating.js changeMindChance).
           const M = this.world.mating;
-          if (P.sex === 'F' && this.sex === 'M' && M && M.wouldCourt(this) && Math.random() < 0.1) { M.suitor(this, true); break; }
+          if (P.sex === 'F' && this.sex === 'M' && M && M.wouldCourt(this) && Math.random() < M.changeMindChance()) { M.suitor(this, true); break; }
           this.setState('challenge');
           if (this.world.sfx) this.world.sfx.play('roar');
           P.say('It rears up to challenge you! FIGHT: ram its side with a surge (Shift), or dive (Z) and launch up into it (Space); dodge its lunge with A/D or by diving. FLEE: swim away.', 9);
@@ -1289,7 +1292,8 @@ export class Rivals {
   }
 
   spawnChild(rec) {
-    const r = new Rival(this, levelSize(rec.level), rec.x, rec.z, rec.yaw, CHILD_TINT);
+    const tint = rec.genes ? { ...geneTint(rec.genes, CHILD_TINT), child: true } : CHILD_TINT;   // its own shade and mutation (genes.js)
+    const r = new Rival(this, levelSize(rec.level), rec.x, rec.z, rec.yaw, tint);
     r.child = rec; r.sex = rec.sex; r.cooldown = 1e9;
     this.list.push(r);
     return r;

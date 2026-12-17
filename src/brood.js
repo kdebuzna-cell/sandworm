@@ -26,6 +26,7 @@ import * as THREE from 'three';
 import { surfaceInfo } from './terrain.js';
 import { food, groundAt, pocketAt } from './ecology.js';
 import { xpNeeded, levelSize, bodyLength, cruiseSpeed, foodK } from './player.js';
+import { rollGenes, genesText, traitK, randomTone } from './genes.js';
 import { larvaGeometry, critterMaterial } from './critters.js';
 import { makerMesh, poseMaker } from './makers.js';
 
@@ -34,7 +35,8 @@ const HATCH = 120;         // seconds from laying to hatching
 const MAX_YOUNG = 40;
 const LARVA_T = 240, SANDLING_T = 360;   // about how long each small stage lasts on average sand
 const GRAINS = 520;
-const GROWN_M = 40;        // body length (m) at which your young leave you
+const GROWN_M = 40;
+const LUCK_GAP = 3;         // seconds between wheel-of-luck messages        // body length (m) at which your young leave you
 const grainGeo = new THREE.SphereGeometry(1, 7, 5).scale(0.42, 0.42, 1);
 // The eggs lie buried in the sand: they glow through it, as you do when you're deep.
 const grainMat = new THREE.MeshBasicMaterial({ color: '#ffeccc', transparent: true, opacity: 0.5, depthTest: false, depthWrite: false, blending: THREE.AdditiveBlending, fog: false });
@@ -44,6 +46,7 @@ export class Brood {
   constructor(world, player) {
     this.world = world; this.player = player;
     this.clutches = []; this.young = []; this.nextId = 1;
+    this.luckQ = [];   // wheel-of-luck messages waiting to be shown
     this.larvae = new THREE.InstancedMesh(larvaGeometry(), critterMaterial('#ffb070', 0.25), 64);
     this.larvae.count = 0; this.larvae.frustumCulled = false;
     this.makers = makerMesh(64);
@@ -100,7 +103,7 @@ export class Brood {
     for (let k = 0; k < n; k++) {
       const a = Math.random() * Math.PI * 2, r = rnd(1, 6 + c.R * 2);
       const x = c.x + Math.cos(a) * r, z = c.z + Math.sin(a) * r;
-      this.young.push({ id: this.nextId++, x, z, yaw: a, sex: Math.random() < 0.5 ? 'M' : 'F', stage: 'larva', g: 0, level: 1, xp: 0, moveT: 0, rival: null, tough: f });
+      this.young.push({ id: this.nextId++, x, z, yaw: a, sex: Math.random() < 0.5 ? 'M' : 'F', stage: 'larva', g: 0, level: 1, xp: 0, moveT: 0, rival: null, tough: f, pmut: c.pmut || null });
     }
     if (mother && !mother.removed && mother.state === 'guard') mother.goHome(c);
     const d = Math.hypot(P.x - c.x, P.z - c.z);
@@ -164,10 +167,16 @@ export class Brood {
         if (y.g >= 1) { y.stage = 'sandling'; y.g = 0; }
       } else if (y.stage === 'sandling') {
         y.g += dt / SANDLING_T * (0.4 + 1.2 * f);
-        if (y.g >= 1) { y.stage = 'worm'; y.g = 0; y.level = 1; y.xp = 0; }
+        if (y.g >= 1) {
+          y.stage = 'worm'; y.g = 0; y.level = 1; y.xp = 0;
+          // The wheel of luck (genes.js): a mutation and/or traits, or nothing.
+          y.genes = rollGenes(y.pmut);
+          const t = genesText(y.genes), kid = y.sex === 'F' ? 'daughter' : 'son';
+          this.luckQ.push(`Your ${kid} became a worm and spun the wheel of luck: ${t ? t.charAt(0).toUpperCase() + t.slice(1) + '!' : 'nothing this time.'}`);
+        }
       } else {
         const L = levelSize(y.level), len = L * 5 / 3;
-        y.xp += f * 21 * Math.pow(L, 0.8) * 0.5 * foodK({ len }) * dt;
+        y.xp += f * 21 * Math.pow(L, 0.8) * 0.5 * foodK({ len }) * dt * traitK(y.genes, 'glutton');
         const need = xpNeeded(L);
         if (y.xp >= need) {
           y.xp -= need; y.level++;
@@ -203,6 +212,9 @@ export class Brood {
         }
       }
     }
+    // Wheel-of-luck results, one at a time, 3 s apart.
+    this.luckT = (this.luckT || 0) - dt;
+    if (this.luckQ.length && this.luckT <= 0) { P.say(this.luckQ.shift(), this.luckQ.length ? LUCK_GAP : 8); this.luckT = LUCK_GAP; }
     if (left.length) {
       const y = left[0];
       P.say(left.length === 1
@@ -331,14 +343,21 @@ export class Brood {
     return s;
   }
 
-  // J after dying: carry on as your biggest youngster.
-  takeOver() {
+  // Biggest first (worms by level, then sandlings, then larvae).
+  ranked() {
+    const rank = (y) => (y.stage === 'worm' ? 2000 + y.level : y.stage === 'sandling' ? 1000 + y.g : y.g);
+    return [...this.young].sort((a, b) => rank(b) - rank(a));
+  }
+
+  // After dying: carry on as one of your young (the one picked on the death
+  // screen; the biggest if none is given). You take on its genes too.
+  takeOver(pick = null) {
     const P = this.player;
     if (!this.young.length) return false;
-    const rank = (y) => (y.stage === 'worm' ? 2000 + y.level : y.stage === 'sandling' ? 1000 + y.g : y.g);
-    let y = this.young[0];
-    for (const o of this.young) if (rank(o) > rank(y)) y = o;
+    const y = pick && this.young.includes(pick) ? pick : this.ranked()[0];
     this.young = this.young.filter((o) => o !== y);
+    if (y.stage === 'worm') { P.genes = y.genes || rollGenes(y.pmut || null); P.genes.rolled = true; P.young = false; }
+    else { P.genes = { tone: randomTone(), mut: null, traits: [], rolled: false }; P.young = true; P.parentMut = y.pmut || null; }   // it spins the wheel when it becomes a worm
     this.rivals.clear();
     for (const o of this.young) o.rival = null;
     P.sex = y.sex; P.mates = []; P.gravid = false; P.dancing = false; P.mating = false; P.takeOverT = 0;
@@ -356,17 +375,21 @@ export class Brood {
   // For saving.
   toJSON() {
     return {
-      young: this.young.map((y) => ({ x: Math.round(y.x), z: Math.round(y.z), yaw: y.yaw, sex: y.sex, stage: y.stage, g: y.g, level: y.level, xp: y.xp, tough: y.tough || 0, grown: !!y.grown })),
-      clutches: this.clutches.map((c) => ({ x: c.x, z: c.z, R: c.R, t: c.t, n: c.n, mine: c.guard === 'player', guarded: c.guarded, father: c.father || 0 })),
+      young: this.young.map((y) => ({ x: Math.round(y.x), z: Math.round(y.z), yaw: y.yaw, sex: y.sex, stage: y.stage, g: y.g, level: y.level, xp: y.xp, tough: y.tough || 0, grown: !!y.grown, genes: y.genes || null, pmut: y.pmut || null })),
+      clutches: this.clutches.map((c) => ({ x: c.x, z: c.z, R: c.R, t: c.t, n: c.n, mine: c.guard === 'player', guarded: c.guarded, father: c.father || 0, pmut: c.pmut || null })),
     };
   }
   load(s) {
     if (!s) return;
-    for (const y of s.young || []) this.young.push({ ...y, id: this.nextId++, moveT: 0, rival: null });
+    for (const y of s.young || []) {
+      // Young that became worms before there were genes: they spin the wheel now.
+      const g = y.stage === 'worm' && !y.genes ? rollGenes(y.pmut || null) : y.genes || null;
+      this.young.push({ ...y, genes: g, id: this.nextId++, moveT: 0, rival: null });
+    }
     for (const c of s.clutches || []) {
       // A wild mother isn't saved: those eggs count as guarded.
       const k = this.addClutch(c.x, c.z, c.R, c.mine ? 'player' : null, c.t, c.n);
-      k.guarded = c.mine ? c.guarded : HATCH; k.father = c.father || 0;
+      k.guarded = c.mine ? c.guarded : HATCH; k.father = c.father || 0; k.pmut = c.pmut || null;
     }
   }
 }
