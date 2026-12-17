@@ -1782,7 +1782,17 @@ export class Rivals {
     m.t += dt;
     const r = m.r, w = r.worm;
     const STRIKE = 0.35;
-    const swallowT = clamp(0.9 + m.len / (pw.len + 1) * 2.4, 1.2, 2.4);   // seconds to slurp it all in
+    const swallowT = clamp(0.6 + m.len / (pw.len + 1) * 1.6, 0.8, 1.6);   // seconds to slurp it all in
+    // Caught in your jaws, it comes along with you as you swim: the part still
+    // outside hangs from your mouth (as it lay when you struck), reeled in.
+    if (!m.last) m.last = pw.head.clone();
+    const ddx = pw.head.x - m.last.x, ddz = pw.head.z - m.last.z;
+    m.last.copy(pw.head);
+    if (ddx || ddz) {
+      for (const q of w.hist) { q.x += ddx; q.z += ddz; }
+      m.from.x += ddx; m.from.z += ddz;
+      if (m.phase === 'strike') { w.head.x += ddx; w.head.z += ddz; }
+    }
     if (m.phase === 'strike') {
       // Head up, jaws wide, then down onto it.
       const k = m.t / STRIKE;
@@ -1823,7 +1833,7 @@ export class Rivals {
       w.body.visible = true; w.mouth.visible = m.t < 0.35;
       w.berm.mesh.visible = false;
       // The lump forms behind your head as it goes in.
-      m.bu = Math.min(0.12, (m.s * 0.5) / pw.len);
+      m.bu = Math.min(0.2, (m.s * 0.5) / pw.len);
       pw.bulge = { u: m.bu, amt: 0.45 * Math.min(1, m.t / 0.4) * Math.min(1, r.L / pw.L / PREY) };
       if (m.t >= swallowT) {
         r.dispose();
@@ -1833,9 +1843,9 @@ export class Rivals {
     if (m.phase === 'gulp') {
       P.biteOpen = Math.max(0, 1 - m.t * 2);
       // The lump travels down your body to the tail.
-      const GULP = 1.8;
+      const GULP = 1.1;
       const k = Math.min(1, m.t / GULP);
-      m.bu += (1.02 - m.bu) * Math.min(1, dt * 2.2);
+      m.bu += (1.02 - m.bu) * Math.min(1, dt * 3.4);
       pw.bulge = { u: m.bu, amt: 0.45 * Math.min(1, r.L / pw.L / PREY) * (1 - THREE.MathUtils.smoothstep(k, 0.7, 1)) };
       if (k >= 1) {
         pw.bulge = null;
