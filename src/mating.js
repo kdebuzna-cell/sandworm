@@ -567,7 +567,7 @@ export class Mating {
     if (!lose) return;
     const win = lose === a ? b : a;
     this.duel = null;
-    if (!lose.removed) { lose.duelFoe = null; lose.setState('roam'); lose.flee = true; lose.fleeFast = true; lose.cooldown = 120; lose.courtCD = 600; lose.courtWhy = 'he lost the fight over you'; lose.hp = Math.max(lose.hp, 15); }
+    if (!lose.removed) { lose.duelFoe = null; lose.setState('roam'); lose.flee = true; lose.fleeFast = true; lose.cooldown = 120; lose.courtCD = 300; /* 5 minutes (user, 2026-12-16) */ lose.courtWhy = 'he lost the fight over you'; lose.hp = Math.max(lose.hp, 15); }
     if (win.removed || win.state !== 'duel') return;
     win.duelFoe = null; win.setState('suitor'); win.courtT = 0; win.danceA = 0; win.seenNear = false;
     this.suitorR = win;

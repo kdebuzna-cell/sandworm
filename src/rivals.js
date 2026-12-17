@@ -1101,6 +1101,15 @@ export class Rivals {
     if (d > r.R * 0.3) { const v = Math.min(d, (0.4 + 0.6 * pit.danger) * normalMax(r.L) * 0.6 * dt); h.x += (dx / d) * v; h.z += (dz / d) * v; }
     r.speed *= 0.5;
     r.worm.thrash = { from: 0, t: r.t, amp: 1.3 };
+    // Dragged sideways down the funnel's slope, its height used to lag behind
+    // (it can only sink so fast), so the head and the path its body follows
+    // hung in the air over the slope. It lies on the sand instead.
+    const W = r.worm, top = r.R * 0.3, g = groundAt(h.x, h.z);
+    if (h.y > g - top) h.y = g - top;
+    for (let i = 0; i < W.hist.length; i++) {
+      const p = W.hist[i], gp = groundAt(p.x, p.z);
+      if (p.y > gp - top) { p.y = gp - top; W.histO[i] = -top; }
+    }
   }
 
   hurtPlayer(n, yaw, kick, text) {
@@ -1207,7 +1216,7 @@ export class Rivals {
     for (const r of this.list) {
       if (r.removed || r.giant || r === this.engaged || r.trapped || r.flee) continue;
       const mate = r.myMate;
-      if (!(mate ? ['escort', 'guard', 'home'].includes(r.state) : r.child && r.state === 'roam')) continue;
+      if (!(mate ? ['escort', 'guard', 'home'].includes(r.state) : r.child && !r.child.grown && r.state === 'roam')) continue;   // grown young (40 m) have left home
       let best = null, bd = mate ? 900 : 1000;
       for (const p of mine) {
         const d = Math.hypot(p.x - r.head.x, p.z - r.head.z);

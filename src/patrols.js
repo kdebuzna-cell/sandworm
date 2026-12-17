@@ -28,9 +28,9 @@
 //                sand as they flee: they tick (your vibration sense feels
 //                them), and go off when the fuse runs out or a worm touches
 //                them. Deep under the sand, the sand takes most of the blast.
-// Bullet damage is unchanged: an average patrol (1–2 jeep guns, 2–3 rifles)
-// firing nonstop takes about 600/length % of your health per 10 s (40% at
-// 15 m, 10% at 60 m, 4% at 149 m), measured 2026-12-16.
+// Bullets: an average patrol (1–2 jeep guns, 2–3 rifles) firing nonstop
+// takes about 900/length % of your health per 10 s (60% at 15 m, 15% at
+// 60 m, 6% at 149 m): measured as 600/length on 2026-12-16, then raised 50%.
 //
 // Three patrols in ten bring a rocket truck (rocketTruck.js). It stops, drops
 // its jacks, swings its launcher round and fires one rocket at a time: you
@@ -64,12 +64,12 @@ const MAX_PATROLS = 2;
 const SPAWN_MIN = 900, SPAWN_MAX = 1400, GONE = 3000;
 const SIGHT = 280;                 // they spot a worm at the surface this close
 const RIFLE_RANGE = 190, GUN_RANGE = 260;
-const RIFLE_DMG = 5, GUN_DMG = 8;  // health per bullet that hits (before the size factor)
+const RIFLE_DMG = 7.5, GUN_DMG = 12;  // health per bullet that hits (before the size factor); 50% up on 5 and 8 (user, 2026-12-16)
 const BULLET_SPEED = 420;
 const WALK = 1.4, RUN = 4.6, DRIVE = 4, FLEE_DRIVE = 15;
 const LOSE_SIGHT = 8;              // seconds without seeing the worm before they give up
 const TRUCK_CHANCE = 0.3;          // patrols that bring a rocket truck
-const TRUCK_EAT_LEN = 40;          // body length (m) from which you can swallow the rocket truck
+const TRUCK_EAT_LEN = 50;          // body length (m) from which you can swallow the rocket truck
 const ROCKET_RANGE = 650;          // the truck fires at a worm it can see this close
 const ROCKET_APEX = 70;            // a rocket climbs this high (m above its launcher) before it turns over
 const ROCKET_CD = 14;              // seconds between rockets

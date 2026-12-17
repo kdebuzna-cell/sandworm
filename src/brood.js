@@ -12,6 +12,16 @@
 // it's close. A grown one in view is a full wild worm (rivals.js), but paler,
 // and it never fights you, and you can never eat it (nor it you).
 // If you die, you can carry on as one of them (J).
+//
+// Leaving home: at 40 m long (GROWN_M) a youngster can fend for itself. You're
+// told, it swims off 1.5–3 km away from you, and from then on it no longer
+// comes to feed in your funnels nor grows faster in them: it lives like any
+// wild worm (still your young: on the map, never fights you, J still works).
+// (Before that, young already wander: off screen, drift() sends each one every
+// 8–16 s to the richest of six spots a little way off, so a brood spreads out
+// from the nest as the sand round it is grazed; in view, a grown one is a wild
+// worm that forages the same way. Only your funnel, while it's rich, pulls the
+// still-dependent ones back in.)
 import * as THREE from 'three';
 import { surfaceInfo } from './terrain.js';
 import { food, groundAt, pocketAt } from './ecology.js';
@@ -24,6 +34,7 @@ const HATCH = 120;         // seconds from laying to hatching
 const MAX_YOUNG = 40;
 const LARVA_T = 240, SANDLING_T = 360;   // about how long each small stage lasts on average sand
 const GRAINS = 520;
+const GROWN_M = 40;        // body length (m) at which your young leave you
 const grainGeo = new THREE.SphereGeometry(1, 7, 5).scale(0.42, 0.42, 1);
 // The eggs lie buried in the sand: they glow through it, as you do when you're deep.
 const grainMat = new THREE.MeshBasicMaterial({ color: '#ffeccc', transparent: true, opacity: 0.5, depthTest: false, depthWrite: false, blending: THREE.AdditiveBlending, fog: false });
@@ -139,6 +150,7 @@ export class Brood {
     const mgr = this.rivals, pw = P.stage === 'worm' ? P.worm : null;
     const far = (mgr.viewR || 1700) * 1.05 + 150;
     let nl = 0, nm = 0;
+    const left = [];
     for (const y of this.young) {
       if (y.rival && y.rival.removed) y.rival = null;
       // Feeding: grows faster on rich sand.
@@ -159,6 +171,7 @@ export class Brood {
         const need = xpNeeded(L);
         if (y.xp >= need) {
           y.xp -= need; y.level++;
+          if (!y.grown && bodyLength(levelSize(y.level)) >= GROWN_M) { this.leave(y); left.push(y); }
           // In view: it gets its bigger body.
           if (y.rival && ['roam', 'dig', 'lurk', 'feast'].includes(y.rival.state)) { y.rival.dispose(); y.rival = null; }
         }
@@ -169,6 +182,13 @@ export class Brood {
         if (!y.rival && d < far) { y.rival = mgr.spawnChild(y); }
         else if (y.rival && d > far * 1.3) { y.rival.dispose(); y.rival = null; }
       } else if (y.rival) { y.rival.dispose(); y.rival = null; }
+      if (y.rival && y.leaveGoal) {
+        // Leaving: in view, it forages its way off toward where it's going.
+        const r = y.rival;
+        if (r.state === 'feast') r.setState('roam');
+        if (r.state === 'roam') { r.goal = { x: y.leaveGoal.x, z: y.leaveGoal.z, f: 1 }; r.forageT = 5; }
+        if (Math.hypot(r.head.x - y.leaveGoal.x, r.head.z - y.leaveGoal.z) < 60) y.leaveGoal = null;
+      }
       if (y.rival) { const h = y.rival.head; y.x = h.x; y.z = h.z; y.yaw = y.rival.yaw; }
       else this.drift(y, dt, f);
       // A body for the little ones when they're close.
@@ -183,17 +203,39 @@ export class Brood {
         }
       }
     }
+    if (left.length) {
+      const y = left[0];
+      P.say(left.length === 1
+        ? `Your ${y.sex === 'F' ? 'daughter' : 'son'} is ${bodyLength(levelSize(y.level))} m long now: grown large enough to fend for ${y.sex === 'F' ? 'herself' : 'himself'}. ${y.sex === 'F' ? 'She' : 'He'} will now leave you and grow on ${y.sex === 'F' ? 'her' : 'his'} own.`
+        : `${left.length} of your young have grown large enough to fend for themselves. They will now leave you and grow on their own.`, 7);
+    }
     this.larvae.count = nl; this.makers.count = nm;
     this.larvae.instanceMatrix.needsUpdate = true; this.makers.instanceMatrix.needsUpdate = true;
+  }
+
+  // Grown (40 m): it leaves, heading off 1.5–3 km away from you.
+  leave(y) {
+    y.grown = true;
+    const P = this.player, base = Math.atan2(y.x - P.x, y.z - P.z);
+    for (let k = 0; k < 12; k++) {
+      const a = base + rnd(-0.7, 0.7), d = rnd(1500, 3000), x = P.x + Math.sin(a) * d, z = P.z + Math.cos(a) * d;
+      if (surfaceInfo(x, z).rock || pocketAt(x, z)) continue;
+      y.leaveGoal = { x, z }; break;
+    }
   }
 
   // Off screen: now and then it picks the richest sand a little way off and swims there.
   drift(y, dt, f) {
     let speed = y.stage === 'larva' ? 0.04 : y.stage === 'sandling' ? 0.5 : cruiseSpeed(levelSize(y.level)) * 0.4;
     y.moveT -= dt;
+    if (y.leaveGoal) {
+      // Leaving home: straight off to its new ground, then it lives as before.
+      y.goal = { x: y.leaveGoal.x, z: y.leaveGoal.z, f: 1 }; speed *= 1.5; y.moveT = 5;
+      if (Math.hypot(y.x - y.leaveGoal.x, y.z - y.leaveGoal.z) < 60) { y.leaveGoal = null; y.goal = null; y.moveT = 0; return; }
+    }
     // A funnel you've stirred up nearby: it heads in to feed (the little ones
     // feel the churning and wriggle toward it, as fast as they can go).
-    const fp = this.familyPit(y);
+    const fp = y.leaveGoal ? null : this.familyPit(y);
     if (fp) {
       if (!y.goal || !y.goal.pit || y.goal.pit !== fp) {
         const a = Math.random() * 6.28, r = Math.random() * fp.r * 0.4;
@@ -225,7 +267,7 @@ export class Brood {
   // smaller it is next to the funnel (a larva in it is swimming in food).
   funnelBoost(y) {
     const P = this.player, pits = this.world.pits;
-    if (!pits || !pits.list.length) return 1;
+    if (!pits || !pits.list.length || y.grown) return 1;   // grown and gone: no special feeding
     const x = y.rival ? y.rival.head.x : y.x, z = y.rival ? y.rival.head.z : y.z;
     for (const p of pits.list) {
       if (p.owner !== P || p.collapsing || p.food < 0.15 || Math.hypot(x - p.x, z - p.z) > p.r) continue;
@@ -238,7 +280,7 @@ export class Brood {
 
   familyPit(y) {
     const P = this.player, pits = this.world.pits;
-    if (!pits || !pits.list.length) return null;
+    if (!pits || !pits.list.length || y.grown) return null;
     const reach = y.stage === 'larva' ? 60 : y.stage === 'sandling' ? 250 : 1000;
     let best = null, bd = reach;
     for (const p of pits.list) {
@@ -279,7 +321,8 @@ export class Brood {
       const k = { larva: 0, sandling: 0, worm: 0 };
       for (const y of this.young) k[y.stage]++;
       const parts = [k.larva && `${k.larva} larva${k.larva > 1 ? 'e' : ''}`, k.sandling && `${k.sandling} sandling${k.sandling > 1 ? 's' : ''}`, k.worm && `${k.worm} worm${k.worm > 1 ? 's' : ''}`].filter(Boolean).join(', ');
-      s += `<b style="color:#bff0c8">Your young</b>: ${n} (${parts})${this.funnelText()}<br>`;
+      const own = this.young.filter((y) => y.grown).length;
+      s += `<b style="color:#bff0c8">Your young</b>: ${n} (${parts}${own ? `; ${own} grown and on ${own > 1 ? 'their' : 'its'} own` : ''})${this.funnelText()}<br>`;
     }
     if (c) {
       const left = Math.max(0, HATCH - c.t), d = Math.hypot(this.player.x - c.x, this.player.z - c.z);
@@ -313,7 +356,7 @@ export class Brood {
   // For saving.
   toJSON() {
     return {
-      young: this.young.map((y) => ({ x: Math.round(y.x), z: Math.round(y.z), yaw: y.yaw, sex: y.sex, stage: y.stage, g: y.g, level: y.level, xp: y.xp, tough: y.tough || 0 })),
+      young: this.young.map((y) => ({ x: Math.round(y.x), z: Math.round(y.z), yaw: y.yaw, sex: y.sex, stage: y.stage, g: y.g, level: y.level, xp: y.xp, tough: y.tough || 0, grown: !!y.grown })),
       clutches: this.clutches.map((c) => ({ x: c.x, z: c.z, R: c.R, t: c.t, n: c.n, mine: c.guard === 'player', guarded: c.guarded, father: c.father || 0 })),
     };
   }
