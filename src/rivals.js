@@ -964,6 +964,10 @@ class Rival {
         if (mgr.engaged !== this) this.provoke();
         if (this.state !== 'fight') { this.setState('fight'); this.pt = 1.2; }
         if (this.phase === 'windup') { this.phase = 'recover'; this.pt = 0.8; }   // knocked out of its lunge
+      } else if (body.d < pw.R + 0.25 && P.speed > pMax * 0.15) {
+        // Bumping it too slowly to hurt it: say how to ram (now and then).
+        const now = performance.now();
+        if (!(now - (mgr.ramHintAt || 0) < 8000)) { mgr.ramHintAt = now; P.say('Too slow to ram: surge (Shift) into it for a hit.', 2.5); }
       }
     }
     // Launching up out of the sand into it, or crashing down onto it: a big hit.
