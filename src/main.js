@@ -668,7 +668,7 @@ requestAnimationFrame(frame);
 }
 
 // Handy for debugging from the console.
-window.__desert = { net, renderer, sharpness: () => pixelRatio, scene, minimap, updateHud: () => updateHud, rig, camera, chunks, surfaceInfo, world, player, input, keys, setFollow: (c) => { follow = c; }, setPlaying, startGame: (s) => startGame(s) };
+window.__desert = { step: (dt, now, live = false) => step(dt, now ?? performance.now(), live), net, renderer, sharpness: () => pixelRatio, scene, minimap, updateHud: () => updateHud, rig, camera, chunks, surfaceInfo, world, player, input, keys, setFollow: (c) => { follow = c; }, setPlaying, startGame: (s) => startGame(s) };
 
 // The steady sounds follow what's going on round you.
 function soundLevels() {

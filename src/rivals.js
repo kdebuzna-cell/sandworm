@@ -214,9 +214,9 @@ class Rival {
       if (n) { if (this.scars.length) paintScars(this); }
     }
     if (s === 'chase' && this.state !== 'chase') {
-      // The chase is measured from where you broke away.
-      const pw = this.mgr.player.worm;
-      this.chaseFrom = { x: pw.head.x, z: pw.head.z }; this.chaseT = 0;
+      // The chase is measured by how far it runs after you, from where it
+      // set off (it was already some way from you when you broke away).
+      this.chaseFrom = { x: this.head.x, z: this.head.z }; this.chaseT = 0;
     }
     this.state = s; this.t = 0; this.phase = 'circle'; this.pt = rnd(1.6, 2.8);
   }
@@ -790,7 +790,7 @@ class Rival {
           }
         }
         const run = Math.hypot(w.head.x - this.chaseFrom.x, w.head.z - this.chaseFrom.z);
-        if (run > TERRITORY || this.chaseT > 18) {
+        if (run > Math.max(TERRITORY, standoff * 6) || this.chaseT > 18) {   // big worms range further (about its 9 s surge)
           P.say('The rival gives up the chase and goes back to its patch.', 4);
           mgr.release(this); this.setState('roam'); this.goal = { x: this.home.x, z: this.home.z, f: 1 }; this.forageT = 20; this.cooldown = 30;
         } else if (d < standoff * 1.2 && this.t > 2 && (P.speed < normalMax(pw.L) * 0.4 || Math.abs(angleTo(P.yaw, toP + Math.PI)) < 1.2)) {
@@ -1158,7 +1158,7 @@ export class Rivals {
     if (r) {
       const a = bearing(r.head.x, r.head.z, P.worm.head.x, P.worm.head.z);
       P.kickX = Math.sin(a) * (6 + P.worm.L); P.kickZ = Math.cos(a) * (6 + P.worm.L);
-      r.hp = r.maxHp; r.setState('victor');
+      r.hp = Math.max(r.hp, r.maxHp * 0.4); r.setState('victor');   // it keeps its wounds (they mend slowly, like any rival's)
       this.release(r);
     }
     const MC = this.world.mating && this.world.mating.contest;
