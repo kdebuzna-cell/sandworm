@@ -1774,8 +1774,7 @@ export class Rivals {
     const doing = { roam: 'feeding', approach: 'coming for you', challenge: 'challenging you', fight: r.phase === 'windup' ? 'REARING TO LUNGE!' : r.phase === 'recover' ? 'off balance: ram it now!' : 'fighting you', chase: 'chasing you', beaten: 'fleeing', victor: 'holding its patch', eaten: 'being eaten', dig: 'digging a pit', lurk: 'lurking in its pit', court: 'dancing with you', suitor: 'courting you', inspect: 'circling you, looking you over', nest: 'off to lay her eggs', laying: 'laying her eggs', feast: r.feastPit && r.feastPit.byParent ? `feeding in your ${r.feastPit.byParent}'s funnel` : 'feeding in your funnel', brawl: 'fighting another worm!', guard: 'guarding her eggs', home: 'feeding by her nest, on guard', duel: 'fighting another male', await: 'waiting to see who wins', escort: 'staying near you, on guard', defend: 'driving off a rival!' }[r.state] || (r.flee ? 'fleeing' : 'feeding');
     if (r.myMate && !r.trapped) {
       // Your mate (pairs are for life): asking for another clutch, or digging one for the family.
-      const he = r.sex === 'F' ? 'she' : 'he';
-      if (r.state === 'suitor') return `<b>dancing for you: ${he} wants another clutch</b> (K: dance back; swim off: not now)`;
+      if (r.state === 'suitor') return `dancing for you`;   // (the courting line below says the rest: mating.js status)
       if (r.state === 'court') return `dancing with you for another clutch`;
       if (r.state === 'dig' && r.mateDig) return `digging a funnel for the family`;
     }
