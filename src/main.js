@@ -483,7 +483,7 @@ function playerHud() {
       s += `<b style="color:#e8c9a0">Nearest worm</b> ${sexBadge(gi.w.sex)}: a giant, ${Math.round(gi.w.L)} m long, ${dist(gi.d)} ${compass(gi.w.head.x - p.x, gi.w.head.z - p.z)}, ${gi.w.state === 'deep' ? 'deep below' : gi.w.state === 'breach' ? '<b style="color:#ff6a50">breaching!</b>' : 'at the surface'}<br>`;
     } else if (rv) {
       const engaged = world.rivals.engaged === rv.r;
-      s += `<b style="color:${rv.r.child ? '#bff0c8' : rv.r.myMate ? '#c89bff' : rv.fighting ? '#ffb347' : '#e8c9a0'}">${engaged ? 'Rival' : rv.r.child ? (rv.r.child.sib ? `Nearest worm (your ${rv.r.sex === 'F' ? 'sister' : 'brother'})` : 'Nearest worm (your young)') : rv.r.myMate ? 'Nearest worm (your mate)' : 'Nearest worm'}</b> ${sexBadge(rv.r.sex)}: ${bodyLength(rv.r.L)} m (${rv.size})${rv.r.child ? '' : p.sex === 'F' && rv.r.sex === 'M' && !rv.r.evaluated && !rv.r.myMate ? ', <span class="dim">scars: ? (circle him to look him over)</span>' : scarText(rv.r)}, ${rv.fighting && rv.d < 150 ? '' : dist(rv.d) + ' ' + compass(rv.r.head.x - p.x, rv.r.head.z - p.z) + ', '}${rv.r.phase === 'windup' && rv.r.state === 'fight' ? '<b style="color:#ff6a50">' + rv.doing + '</b>' : rv.doing}${rv.r.myMate && rv.r.catchUp > 1 ? ` <span style="color:#9fe0a8">· catching up with you: +${Math.round((rv.r.catchUp - 1) * 100)}% growth</span>` : ''}<br>`;
+      s += `<b style="color:${rv.r.child ? '#bff0c8' : rv.r.myMate ? '#c89bff' : rv.fighting ? '#ffb347' : '#e8c9a0'}">${engaged ? 'Rival' : rv.r.child ? (rv.r.child.sib ? `Nearest worm (your ${rv.r.sex === 'F' ? 'sister' : 'brother'})` : 'Nearest worm (your young)') : rv.r.myMate ? 'Nearest worm (your mate)' : 'Nearest worm'}</b> ${sexBadge(rv.r.sex)}: ${bodyLength(rv.r.L)} m (${rv.size})${rv.r.child ? '' : p.sex === 'F' && rv.r.sex === 'M' && !rv.r.evaluated && !rv.r.myMate ? ', <span class="dim">scars: ? (circle him to look him over)</span>' : scarText(rv.r)}, ${rv.fighting && rv.d < 150 ? '' : dist(rv.d) + ' ' + compass(rv.r.head.x - p.x, rv.r.head.z - p.z) + ', '}${rv.r.phase === 'windup' && rv.r.state === 'fight' ? '<b style="color:#ff6a50">' + rv.doing + '</b>' : rv.doing}<br>`;
       if (rv.fighting) s += `Rival health ${bar(Math.max(0, rv.hp), '#ffb347')}<br><span class="dim">Ram with Shift · dive (Z) + launch (Space) into it · dodge with A/D or Z · swim away to flee</span><br>`;
     }
   }
@@ -493,7 +493,7 @@ function playerHud() {
   const shownR = p.stage === 'worm' ? (world.rivals.status() || {}).r : null;
   for (const mate of p.stage === 'worm' ? (p.mates || []).filter((m) => !m.removed && m !== shownR) : []) {
     const md = Math.hypot(mate.head.x - p.x, mate.head.z - p.z);
-    s += `<b style="color:#c89bff">Your mate</b> ${sexBadge(mate.sex)} (${bodyLength(mate.L)} m): ${md >= 1000 ? (md / 1000).toFixed(1) + ' km' : Math.round(md) + ' m'} ${compass(mate.head.x - p.x, mate.head.z - p.z)}, ${world.rivals.doing(mate)}${mate.catchUp > 1 ? ` <span style="color:#9fe0a8">· catching up with you: +${Math.round((mate.catchUp - 1) * 100)}% growth</span>` : ''}<br>`;
+    s += `<b style="color:#c89bff">Your mate</b> ${sexBadge(mate.sex)} (${bodyLength(mate.L)} m): ${md >= 1000 ? (md / 1000).toFixed(1) + ' km' : Math.round(md) + ' m'} ${compass(mate.head.x - p.x, mate.head.z - p.z)}, ${world.rivals.doing(mate)}<br>`;
   }
   s += world.patrols.status() + world.pvp.status() + world.mating.status() + world.brood.status();
   s += `Stamina ${bar(p.stamina, '#c9b8ff')} <b>${kmh}</b> km/h<br>`;

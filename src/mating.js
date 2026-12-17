@@ -696,10 +696,10 @@ export class Mating {
     if (m.giant || m.worm.pose || (this.pair && this.pair.r === m)) return;
     const w = m.worm, f = food(w.head.x, w.head.z);
     const swim = Math.max(0.35, Math.min(1.5, m.speed / cruiseSpeed(m.L)));
-    // Fallen well behind you (25 m or more shorter): it grows faster to catch
-    // up: +100% at 25 m behind, +10% more per metre beyond, at most +300%.
+    // Fallen well behind you (20 m or more shorter): it grows faster to catch
+    // up, quietly: +100% at 20 m behind, +10% more per metre beyond, at most +300%.
     const pw = this.player.worm, gap = pw ? bodyLength(pw.L) - bodyLength(m.L) : 0;
-    m.catchUp = gap >= 25 ? Math.min(4, 2 + (gap - 25) / 10) : 1;
+    m.catchUp = gap >= 20 ? Math.min(4, 2 + (gap - 20) / 10) : 1;
     m.xp = (m.xp || 0) + f * 21 * Math.pow(m.L, 0.8) * swim * dt * foodK(w) * 1.3 * m.catchUp;
     if (m.xp < xpNeeded(m.L)) return;
     m.xp -= xpNeeded(m.L);
