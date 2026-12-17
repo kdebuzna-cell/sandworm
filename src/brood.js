@@ -96,6 +96,36 @@ export class Brood {
     return c;
   }
 
+  // Egg thieves: now and then a hungry worm comes for a clutch nobody is
+  // watching (you more than 300 m off; your mate away from her eggs). In view
+  // it's a real worm (rivals.js sendRaider); out of view it just takes some.
+  guardedNow(c, d) {
+    const P = this.player;
+    if (P.stage === 'worm' && d < 300) return true;
+    const m = c.guard && c.guard !== 'player' ? c.guard : null;
+    return !!(m && !m.removed && Math.hypot(m.head.x - c.x, m.head.z - c.z) < 250);
+  }
+  raids(c, dt, d) {
+    const P = this.player, mgr = this.rivals;
+    if (c.sib || !(c.guard === 'player' || (c.guard && c.guard.myMate))) return;
+    if (c.raider && (c.raider.removed || c.raider.state !== 'raid' || c.raider.raidC !== c)) c.raider = null;
+    if (c.raider || P.stage !== 'worm' || !mgr || !mgr.sendRaider) return;
+    if (c.raidT === undefined) c.raidT = rnd(20, 60);   // (eggs hatch in 2 minutes)
+    if (this.guardedNow(c, d)) return;
+    c.raidT -= dt;
+    if (c.raidT > 0) return;
+    c.raidT = rnd(45, 90);
+    const far = (mgr.viewR || 1700) * 0.9;
+    if (d < far) { mgr.sendRaider(c); return; }
+    const take = rnd(0.1, 0.25);
+    c.lost = Math.min(1, (c.lost || 0) + take); this.showEggs(c);
+    P.say(`Far off, something dug into ${c.guard === 'player' ? 'your' : "your mate's"} unguarded eggs: ${Math.round((c.lost) * 100)}% of them are gone.`, 6);
+  }
+  // Eaten eggs vanish from the heap.
+  showEggs(c) {
+    if (!c.lay) c.mesh.count = Math.round(GRAINS * (1 - Math.min(1, c.lost || 0)));
+  }
+
   hatch(c) {
     const P = this.player;
     c.done = true;
@@ -106,6 +136,9 @@ export class Brood {
     // A scarred father: tougher young, more of them make it.
     const f = Math.min(6, c.father || 0), n0 = n;
     n = Math.round(n * (1 + 0.15 * f));
+    // Eggs an egg thief ate never hatch.
+    const lost = Math.min(1, c.lost || 0), n1 = n;
+    n = Math.round(n * (1 - lost));
     n = Math.min(n, MAX_YOUNG - this.young.length);
     for (let k = 0; k < n; k++) {
       const a = Math.random() * Math.PI * 2, r = rnd(1, 6 + c.R * 2);
@@ -118,6 +151,7 @@ export class Brood {
     P.say((c.sib ? `Your ${c.sib}'s eggs hatched (${where})! Hundreds of tiny larvae wriggle out and scatter. Most won't make it; ${n} of them are marked on your map as your siblings.` : `Your eggs hatched (${where})! Hundreds of tiny larvae wriggle out and scatter. Most won't make it; ${n} of them are marked on your map as your young.`) +
       (f ? ` Their father's ${c.father} scar${c.father > 1 ? 's' : ''} made them tough: ${Math.max(0, n - n0)} more survived, and they'll grow ${f * 8}% faster.` : ' (Their father had no scars. Young from a scarred male are tougher: more survive and they grow faster.)') +
       (c.guard === 'player' && share <= 0.7 ? ' (Guard your eggs closely next time and more survive.)' : '') +
+      (lost > 0 ? ` An egg thief ate ${Math.round(lost * 100)}% of the eggs: ${n1 - Math.round(n1 * (1 - lost))} fewer young.` : '') +
       (c.co ? ` They're ${c.co}'s young too: if either of you dies, you can carry on as one of them (first to pick gets it).` : ''), 10);
   }
 
@@ -153,6 +187,7 @@ export class Brood {
       if (c.guard === 'player' && P.stage === 'worm' && d < 300) c.guarded += dt;
       c.mesh.visible = d < 2500;
       if (c.lay) this.laying(c, dt);
+      else this.raids(c, dt, d);
       if (c.t >= HATCH) this.hatch(c);
     }
     this.clutches = this.clutches.filter((c) => !c.done);
@@ -458,8 +493,11 @@ export class Brood {
       s += `<b style="color:#bff0c8">${label}</b>: ${list.length} (${parts}${own ? `; ${own} grown and on ${own > 1 ? 'their' : 'its'} own` : ''})${this.funnelText(list)}<br>`;
     }
     if (c) {
+      const raid = this.clutches.find((k) => k.raider) ;
+      if (raid) { const r = raid.raider, at = Math.hypot(r.head.x - raid.x, r.head.z - raid.z) < r.R * 2 + 6, dx = raid.x - this.player.x, dz = raid.z - this.player.z;
+        s += `<b style="color:#ff6a50">${at ? 'A worm is eating ' : 'A worm is going for '}${raid.guard === 'player' ? 'your' : "your mate's"} eggs!</b> ${Math.round(Math.hypot(dx, dz))} m away${raid.lost ? ` · ${Math.round(raid.lost * 100)}% gone` : ''}<br>`; }
       const left = Math.max(0, HATCH - c.t), d = Math.hypot(this.player.x - c.x, this.player.z - c.z);
-      s += `<b style="color:#f1e6cf">Eggs</b> hatch in ${Math.floor(left / 60)}:${String(Math.floor(left % 60)).padStart(2, '0')}, ${d > 1000 ? (d / 1000).toFixed(1) + ' km' : Math.round(d) + ' m'} away${c.guard === 'player' ? (d < 300 ? ' · <i>guarding</i>' : ' · <b style="color:#ff8a70">unguarded!</b>') : ''}<br>`;
+      s += `<b style="color:#f1e6cf">Eggs</b> hatch in ${Math.floor(left / 60)}:${String(Math.floor(left % 60)).padStart(2, '0')}, ${d > 1000 ? (d / 1000).toFixed(1) + ' km' : Math.round(d) + ' m'} away${c.guard === 'player' ? (d < 300 ? ' · <i>guarding</i>' : ' · <b style="color:#ff8a70">unguarded!</b>') : ''}${c.lost ? ` · <b style="color:#ff8a70">${Math.round(c.lost * 100)}% eaten</b>` : ''}${c.father ? ` · <span style="color:#ffcf8a">father's ${c.father} scar${c.father > 1 ? 's' : ''}: +${Math.min(6, c.father) * 15}% young</span>` : ''}<br>`;
     }
     return s;
   }
@@ -514,7 +552,7 @@ export class Brood {
   toJSON() {
     return {
       young: this.young.map((y) => ({ x: Math.round(y.x), z: Math.round(y.z), yaw: y.yaw, sex: y.sex, stage: y.stage, g: y.g, level: y.level, xp: y.xp, tough: y.tough || 0, grown: !!y.grown, genes: y.genes || null, pmut: y.pmut || null, sib: !!y.sib, co: y.co || null })),
-      clutches: this.clutches.map((c) => ({ x: c.x, z: c.z, R: c.R, t: c.t, n: c.n, mine: c.guard === 'player', guarded: c.guarded, father: c.father || 0, pmut: c.pmut || null, sib: c.sib || null, co: c.co || null })),
+      clutches: this.clutches.map((c) => ({ x: c.x, z: c.z, R: c.R, t: c.t, n: c.n, mine: c.guard === 'player', guarded: c.guarded, father: c.father || 0, pmut: c.pmut || null, sib: c.sib || null, co: c.co || null, lost: c.lost || 0 })),
     };
   }
   load(s) {
@@ -527,7 +565,7 @@ export class Brood {
     for (const c of s.clutches || []) {
       // A wild mother isn't saved: those eggs count as guarded.
       const k = this.addClutch(c.x, c.z, c.R, c.mine ? 'player' : null, c.t, c.n);
-      k.guarded = c.mine ? c.guarded : HATCH; k.father = c.father || 0; k.pmut = c.pmut || null; k.sib = c.sib || null; k.co = c.co || null;
+      k.guarded = c.mine ? c.guarded : HATCH; k.father = c.father || 0; k.pmut = c.pmut || null; k.sib = c.sib || null; k.co = c.co || null; k.lost = c.lost || 0; this.showEggs(k);
     }
   }
 }

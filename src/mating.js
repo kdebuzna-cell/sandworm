@@ -30,7 +30,7 @@ export const similar = (a, b) => Math.max(a, b) / Math.min(a, b) <= SIMILAR;
 export const MATE_MIN_M = 40;
 export const adult = (L) => L * BODY >= MATE_MIN_M - 0.5;
 const ADULT_L = MATE_MIN_M / BODY;
-const busy = ['eaten', 'beaten', 'court', 'suitor', 'nest', 'laying', 'guard', 'home', 'duel', 'defend', 'brawl', 'feast'];
+const busy = ['raid', 'eaten', 'beaten', 'court', 'suitor', 'nest', 'laying', 'guard', 'home', 'duel', 'defend', 'brawl', 'feast'];
 const smooth = (x) => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x));
 const COMPASS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
 const compass = (dx, dz) => COMPASS[Math.round((Math.atan2(dx, -dz) / (Math.PI * 2)) * 8 + 8) % 8];   // as on the map (north = −z)

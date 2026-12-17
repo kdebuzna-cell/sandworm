@@ -695,6 +695,25 @@ class Rival {
         if (nd < R * 4 + 3 || this.t > 40) { this.nest = null; this.speed = 0; const c = this.world.brood.layFrom(w, this); c.father = this.father || 0; c.pmut = this.fatherMut || null; this.setState('laying'); }
         break;
       }
+      case 'raid': {
+        // A hungry worm after your eggs (or your mate's): it swims over, dives
+        // under the clutch and eats egg after egg, until a guard comes.
+        const c = this.raidC;
+        if (!c || c.done || (c.lost || 0) >= 1) { if (c && c.raider === this) c.raider = null; this.raidC = null; this.setState('roam'); this.cooldown = 60; break; }
+        const cd = Math.hypot(c.x - w.head.x, c.z - w.head.z), ring = R * 2 + 3;
+        const mother = c.guard && c.guard !== 'player' && !c.guard.removed ? c.guard : null;
+        const you = P.stage === 'worm' && d < 40 + pw.R * 14;
+        const her = mother && Math.hypot(mother.head.x - w.head.x, mother.head.z - w.head.z) < 40 + mother.R * 12;
+        if (you || her) { mgr.raidOver(this, c, you); break; }
+        this.deep = cd < 150;
+        if (cd > ring) { wantYaw = bearing(w.head.x, w.head.z, c.x, c.z); wantSpeed = max * (cd > 300 ? 1.6 : 0.8); }
+        else {
+          wantYaw = bearing(w.head.x, w.head.z, c.x, c.z) + this.circleDir * Math.PI / 2; wantSpeed = max * 0.2; open = 1;
+          this.biteT = (this.biteT ?? 1) - dt;
+          if (this.biteT <= 0) { this.biteT = 4; mgr.eggBite(this, c); }
+        }
+        break;
+      }
       case 'laying':
         // Lying still while the eggs pour out of her (brood.js), then she guards them.
         wantSpeed = 0;
@@ -1285,6 +1304,49 @@ export class Rivals {
     return null;
   }
 
+  // An egg thief: a hungry worm comes for a clutch nobody is watching (brood.js).
+  sendRaider(c) {
+    const P = this.player, pw = P.worm;
+    if (!pw || c.raider) return null;
+    // It comes from a few hundred metres off, from the side away from you.
+    const L = Math.max(0.6, Math.round(pw.L * rnd(0.4, 0.8))), away = Math.atan2(c.x - pw.head.x, c.z - pw.head.z);
+    let r = null;
+    for (let t = 0; t < 30 && !r; t++) {
+      const a = away + rnd(-1.4, 1.4), dd = rnd(250, 450), x = c.x + Math.sin(a) * dd, z = c.z + Math.cos(a) * dd;
+      if (surfaceInfo(x, z).rock || pocketAt(x, z)) continue;
+      r = new Rival(this, L, x, z, a + Math.PI); r.cooldown = 30; this.list.push(r);
+    }
+    if (!r) return null;
+    r.raidC = c; c.raider = r; r.biteT = 1; r.circleDir = Math.random() < 0.5 ? 1 : -1; r.setState('raid');
+    const whose = c.guard === 'player' ? 'your' : "your mate's", dx = c.x - pw.head.x, dz = c.z - pw.head.z, d = Math.hypot(dx, dz);
+    P.say(`A hungry ${bodyLength(r.L)} m worm has found ${whose} eggs (${d > 1000 ? (d / 1000).toFixed(1) + ' km' : Math.round(d) + ' m'} ${compass(dx, dz)}) and is going for them! Get there (or get your mate there) to drive it off.`, 8);
+    if (this.world.sfx) this.world.sfx.play('roar', 0.4);
+    return r;
+  }
+  eggBite(r, c) {
+    const P = this.player;
+    c.lost = Math.min(1, (c.lost || 0) + 0.04);   // the whole clutch in about 100 s
+    this.world.brood.showEggs?.(c);
+    this.burst(c.x, c.z, r.R * 1.5, 10);
+    const whose = c.guard === 'player' ? 'your' : "your mate's";
+    if (c.lost >= 1) { P.say(`The egg thief ate all of ${whose} eggs.`, 6); return; }
+    if (!(c.biteSaid > 0) || c.t - c.biteSaid > 20) {
+      c.biteSaid = c.t || 1;
+      const dx = c.x - P.worm.head.x, dz = c.z - P.worm.head.z, d = Math.hypot(dx, dz);
+      P.say(`A worm is eating ${whose} eggs, ${d > 1000 ? (d / 1000).toFixed(1) + ' km' : Math.round(d) + ' m'} ${compass(dx, dz)}! ${Math.round(c.lost * 100)}% gone.`, 5);
+    }
+  }
+  // A guard came (you, or the mother): the thief flees, or, bigger than you, turns on you.
+  raidOver(r, c, byYou) {
+    const P = this.player, pw = P.worm;
+    if (c.raider === r) c.raider = null;
+    r.raidC = null;
+    const ate = c.lost > 0 ? ` (it got ${Math.round(c.lost * 100)}% of them)` : '';
+    if (byYou && r.L > pw.L * 1.1 && !P.passive) { r.setState('roam'); r.notice(); P.say(`The egg thief is bigger than you and turns to fight for the eggs${ate}!`, 5); return; }
+    r.setState('beaten');
+    P.say(byYou ? `You drive the egg thief off your eggs${ate}!` : `Your mate drives the egg thief off her eggs${ate}!`, 5);
+  }
+
   // One of your young, grown into a worm, comes into view (brood.js keeps it the rest of the time).
   // Your funnels feed your family: your mate and your grown young nearby come
   // over to eat the plankton you stir up (a guarding mother only if it's
@@ -1650,7 +1712,7 @@ export class Rivals {
       if (r.removed || r.remote || r.L > pw.L * (r.trapped ? 1.0001 : PREY) || r.isDeep || ['eaten', 'beaten'].includes(r.state)) continue;
       // Passive: you leave alone worms that aren't attacking you; but one caught
       // in your own (or your family's) pit is a catch you set the trap for.
-      if (P.passive && r !== this.engaged && !this.caughtByYou(r)) continue;
+      if (P.passive && r !== this.engaged && !this.caughtByYou(r) && r.state !== 'raid') continue;
       if (r.child || COURTING.includes(r.state)) continue;   // never your own young, nor a worm you're courting
       if (Math.hypot(r.head.x - mx, r.head.z - mz) > pw.R * 2 + r.worm.len + 5) continue;
       if (pw.head.y > groundAt(r.head.x, r.head.z) + pw.R * 2 + r.R * 2) continue;   // flying over it
@@ -1771,7 +1833,7 @@ export class Rivals {
   }
   // What a wild worm is up to, in words.
   doing(r) {
-    const doing = { roam: 'feeding', approach: 'coming for you', challenge: 'challenging you', fight: r.phase === 'windup' ? 'REARING TO LUNGE!' : r.phase === 'recover' ? 'off balance: ram it now!' : 'fighting you', chase: 'chasing you', beaten: 'fleeing', victor: 'holding its patch', eaten: 'being eaten', dig: 'digging a pit', lurk: 'lurking in its pit', court: 'dancing with you', suitor: 'courting you', inspect: 'circling you, looking you over', nest: 'off to lay her eggs', laying: 'laying her eggs', feast: r.feastPit && r.feastPit.byParent ? `feeding in your ${r.feastPit.byParent}'s funnel` : 'feeding in your funnel', brawl: 'fighting another worm!', guard: 'guarding her eggs', home: 'feeding by her nest, on guard', duel: 'fighting another male', await: 'waiting to see who wins', escort: 'staying near you, on guard', defend: 'driving off a rival!' }[r.state] || (r.flee ? 'fleeing' : 'feeding');
+    const doing = { roam: 'feeding', approach: 'coming for you', challenge: 'challenging you', fight: r.phase === 'windup' ? 'REARING TO LUNGE!' : r.phase === 'recover' ? 'off balance: ram it now!' : 'fighting you', chase: 'chasing you', beaten: 'fleeing', victor: 'holding its patch', eaten: 'being eaten', dig: 'digging a pit', lurk: 'lurking in its pit', court: 'dancing with you', suitor: 'courting you', inspect: 'circling you, looking you over', nest: 'off to lay her eggs', laying: 'laying her eggs', feast: r.feastPit && r.feastPit.byParent ? `feeding in your ${r.feastPit.byParent}'s funnel` : 'feeding in your funnel', brawl: 'fighting another worm!', guard: 'guarding her eggs', raid: r.raidC && Math.hypot(r.raidC.x - r.head.x, r.raidC.z - r.head.z) < r.R * 2 + 6 ? 'EATING YOUR EGGS!' : 'going for your eggs!', home: 'feeding by her nest, on guard', duel: 'fighting another male', await: 'waiting to see who wins', escort: 'staying near you, on guard', defend: 'driving off a rival!' }[r.state] || (r.flee ? 'fleeing' : 'feeding');
     if (r.myMate && !r.trapped) {
       // Your mate (pairs are for life): asking for another clutch, or digging one for the family.
       if (r.state === 'suitor') return `dancing for you`;   // (the courting line below says the rest: mating.js status)
