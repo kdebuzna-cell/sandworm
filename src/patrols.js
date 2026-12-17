@@ -15,12 +15,36 @@
 //
 // Patrols are made out of sight, 1 to 1.5 km off, cross the land round you,
 // and are taken away once they're far behind.
+//
+// How they treat you depends on your size (tierOf):
+//   under 20 m   they hunt you;
+//   20–60 m      they fight but keep their distance, and the jeeps pull back
+//                when you charge (their guns still firing);
+//   60–150 m     they shoot for a second or two, then run for it: jeeps flee
+//                at full speed with their turrets firing back, and the crew
+//                radio for two ornithopters (convoy.js callBackup), ~30 s out;
+//   150 m and up they panic and scatter on sight; one or two radio for help
+//                (2–4 ornithopters), and some drop explosive charges in the
+//                sand as they flee: they tick (your vibration sense feels
+//                them), and go off when the fuse runs out or a worm touches
+//                them. Deep under the sand, the sand takes most of the blast.
+// Bullet damage is unchanged: an average patrol (1–2 jeep guns, 2–3 rifles)
+// firing nonstop takes about 600/length % of your health per 10 s (40% at
+// 15 m, 10% at 60 m, 4% at 149 m), measured 2026-12-16.
+//
+// Three patrols in ten bring a rocket truck (rocketTruck.js). It stops, drops
+// its jacks, swings its launcher round and fires one rocket at a time: you
+// feel the rumble just before. The rocket climbs to 70 m, turns over and homes
+// on any part of you showing above the sand. Get all of you under before it
+// arrives and it hits the sand instead; a worm under 10 m it kills outright,
+// bigger ones it badly hurts.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { surfaceInfo } from './terrain.js';
 import { groundAt } from './ecology.js';
 import { xpNeeded, bodyLength } from './player.js';
 import { EAT_LEN } from './folk.js';
+import { makeRocketTruck, poseRocketTruck, makeRocket, TRUCK } from './rocketTruck.js';
 
 // One material for everything (colours painted on per piece), as for the sand folk.
 const folkMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, metalness: 0.05, flatShading: true, side: THREE.DoubleSide });
@@ -44,6 +68,15 @@ const RIFLE_DMG = 5, GUN_DMG = 8;  // health per bullet that hits (before the si
 const BULLET_SPEED = 420;
 const WALK = 1.4, RUN = 4.6, DRIVE = 4, FLEE_DRIVE = 15;
 const LOSE_SIGHT = 8;              // seconds without seeing the worm before they give up
+const TRUCK_CHANCE = 0.3;          // patrols that bring a rocket truck
+const TRUCK_EAT_LEN = 40;          // body length (m) from which you can swallow the rocket truck
+const ROCKET_RANGE = 650;          // the truck fires at a worm it can see this close
+const ROCKET_APEX = 70;            // a rocket climbs this high (m above its launcher) before it turns over
+const ROCKET_CD = 14;              // seconds between rockets
+const RUMBLE = 2.5;                // seconds of warning (the rumble) before each launch
+const CHARGE_FUSE = 25, CHARGE_BLAST = 16;
+// Your size decides how they treat you: 0 hunt · 1 keep their distance · 2 shoot, then run · 3 panic.
+export const tierOf = (len) => (len < 20 ? 0 : len < 60 ? 1 : len < 150 ? 2 : 3);
 
 const rnd = (a, b) => a + Math.random() * (b - a);
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
@@ -51,6 +84,8 @@ const pick = (a) => a[Math.floor(Math.random() * a.length)];
 const angleTo = (a, b) => Math.atan2(Math.sin(b - a), Math.cos(b - a));
 const rock = (x, z) => surfaceInfo(x, z).rock;
 const cDust = new THREE.Color('#c99a6c'), cFlash = new THREE.Color('#ffe4a0');
+const UP = new THREE.Vector3(0, 1, 0), ZF = new THREE.Vector3(0, 0, 1), tv = new THREE.Vector3();
+const cFire = new THREE.Color('#ff9a3c'), cHot = new THREE.Color('#ffd27a'), cSmoke = new THREE.Color('#3b3430'), cTrail = new THREE.Color('#b9b2a6');
 
 // ---------------------------------------------------------------- models
 // Fatigues, vest and helmet colours (three kits), and skins.
@@ -298,8 +333,16 @@ class Walker {
   update(dt, threat) {
     const P = this.pat;
     let mode = 'walk';
-    if (threat && P.alert) {
-      const d = Math.hypot(threat.x - this.x, threat.z - this.z), panic = threat.R * 3 + 14;
+    if (threat && P.alert && P.flee) {
+      // Running for it: scattering away from the worm. Some drop a charge on the way.
+      mode = 'run';
+      if (this.scatter === undefined) this.scatter = rnd(-0.9, 0.9);
+      const a = Math.atan2(this.x - threat.x, this.z - threat.z) + this.scatter;
+      this.moveTo(this.x + Math.sin(a) * 20, this.z + Math.cos(a) * 20, RUN, dt);
+      if (this.planter && (this.plantT -= dt) <= 0) { this.planter = false; P.mgr.plantCharge(this.x, this.z); }
+    } else if (threat && P.alert) {
+      // (A worm 20 m or longer: they keep 90 m off it.)
+      const d = Math.hypot(threat.x - this.x, threat.z - this.z), panic = Math.max(threat.R * 3 + 14, threat.tier >= 1 ? 90 : 0);
       // A dune in the way? Then move up for a clear shot (checked twice a second).
       this.losT = (this.losT || 0) - dt;
       if (this.armed && threat.seen && this.losT <= 0) { this.losT = 0.5; this.los = this.pat.mgr.canSee(this.x, this.y + 1.48, this.z); }
@@ -385,9 +428,17 @@ class Jeep {
     const P = this.pat;
     if (threat && P.alert) {
       const d = Math.hypot(threat.x - this.x, threat.z - this.z), panic = threat.R * 3 + 20;
+      const closing = this.lastD === undefined ? 0 : (this.lastD - d) / Math.max(dt, 1e-3);
+      this.lastD = d;
       this.losT = (this.losT || 0) - dt;
       if (this.gun && threat.seen && this.losT <= 0) { this.losT = 0.5; this.los = P.mgr.canSee(this.x, this.y + 2.0, this.z); }
-      if (this.gun && d > panic * 1.5 && threat.seen && (d > GUN_RANGE || !this.los) && d < SIGHT + threat.R * 4) {
+      const away = Math.atan2(this.x - threat.x, this.z - threat.z);
+      if (P.flee || (threat.tier >= 1 && d < 140 + threat.R * 4 && closing > 3)) {
+        // Fleeing (or pulling back from a charging worm) at full speed; the
+        // gunner keeps firing back, except in a panic.
+        this.drive(this.x + Math.sin(away) * 60, this.z + Math.cos(away) * 60, FLEE_DRIVE, dt);
+        if (this.gun && threat.seen && d < GUN_RANGE && threat.tier < 3) this.shoot(dt, threat, d);
+      } else if (this.gun && d > panic * 1.5 && threat.seen && (d > GUN_RANGE || !this.los) && d < SIGHT + threat.R * 4) {
         this.drive(threat.x, threat.z, DRIVE * 2, dt);   // closing in for a clear line of fire
       } else if (this.gun && d > panic && d < GUN_RANGE && threat.seen) {
         this.speed = Math.max(0, this.speed - 10 * dt);
@@ -428,6 +479,86 @@ class Jeep {
   }
 }
 
+// The rocket truck: drives with the patrol; when it sees a worm in range it
+// stops, drops its jacks, turns its launcher and fires, one rocket at a time.
+class Truck {
+  constructor(pat, kit) {
+    this.pat = pat;
+    this.m = makeRocketTruck(); this.root = this.m.root;
+    // The commander stands in the roof hatch, head and shoulders out.
+    const cmd = makeFigure(kit, false, true); cmd.root.position.set(0.45, 1.62, 3.55); this.root.add(cmd.root);
+    poseFigure(cmd, 'stand', 0, 0);
+    this.figs = [cmd];
+    this.x = 0; this.z = 0; this.y = 0; this.yaw = 0; this.speed = 0; this.pitch = 0; this.roll = 0;
+    this.slot = { x: 0, z: 0 };
+    this.tYaw = 0; this.elev = 0; this.jack = 0; this.cd = rnd(1, 3); this.rumbleT = 0; this.rounds = 12; this.tube = 0;
+    pat.mgr.group.add(this.root);
+  }
+  get crew() { return 3; }
+  get armed() { return false; }
+  dispose() { this.pat.mgr.group.remove(this.root); this.gone = true; }
+  drive(tx, tz, v, dt) {
+    if (this.jack > 0.02 || this.elev > 0.02) { this.speed = Math.max(0, this.speed - 8 * dt); return; }   // pack up first
+    Jeep.prototype.drive.call(this, tx, tz, v * 0.85, dt);
+  }
+  update(dt, threat) {
+    const P = this.pat, mgr = P.mgr;
+    let deploy = false, aimYaw = 0;
+    const d = threat ? Math.hypot(threat.x - this.x, threat.z - this.z) : Infinity;
+    if (threat && P.alert) {
+      if (d < 120 + threat.R * 4 && this.rumbleT <= 0) {
+        // Too close: pack up and get away.
+        const a = Math.atan2(this.x - threat.x, this.z - threat.z);
+        this.drive(this.x + Math.sin(a) * 60, this.z + Math.cos(a) * 60, FLEE_DRIVE, dt);
+      } else if ((threat.seen && d < ROCKET_RANGE && this.rounds > 0) || this.rumbleT > 0) {
+        this.speed = Math.max(0, this.speed - 6 * dt);
+        deploy = this.speed < 0.5;
+        aimYaw = angleTo(this.yaw, Math.atan2(threat.x - this.x, threat.z - this.z));
+      } else this.speed = Math.max(0, this.speed - 4 * dt);
+    } else this.drive(this.slot.x, this.slot.z, Math.hypot(this.slot.x - this.x, this.slot.z - this.z) > 20 ? DRIVE * 2.5 : DRIVE, dt);
+    // Jacks down, then the launcher swings round and lifts; packing up runs it backwards.
+    this.jack = clamp(this.jack + (deploy ? 0.9 : -0.9) * dt, 0, 1);
+    if (deploy && this.jack > 0.95) {
+      this.tYaw += clamp(angleTo(this.tYaw, aimYaw), -0.7 * dt, 0.7 * dt);
+      this.elev += clamp(0.75 - this.elev, -0.4 * dt, 0.4 * dt);
+    } else if (!deploy) {
+      this.elev = Math.max(0, this.elev - 0.5 * dt);
+      if (this.elev < 0.05) this.tYaw += clamp(angleTo(this.tYaw, 0), -0.7 * dt, 0.7 * dt);
+    }
+    const ready = this.jack > 0.95 && Math.abs(angleTo(this.tYaw, aimYaw)) < 0.1 && this.elev > 0.72;
+    this.cd -= dt;
+    if (deploy && ready && this.cd <= 0 && this.rumbleT <= 0 && threat && threat.seen && threat.player) { this.rumbleT = RUMBLE; mgr.rumble(this, d); }
+    if (this.rumbleT > 0) {
+      this.rumbleT -= dt;
+      if (this.rumbleT <= 0) { this.fire(); this.cd = ROCKET_CD; this.rounds--; }
+    }
+    // Sit on the sand (held level by the jacks once they're down).
+    if (this.jack < 0.5) {
+      const s = Math.sin(this.yaw), c = Math.cos(this.yaw);
+      const gF = groundAt(this.x + s * 3.4, this.z + c * 3.4), gB = groundAt(this.x - s * 3.4, this.z - c * 3.4);
+      const gL = groundAt(this.x - c * 1.1, this.z + s * 1.1), gR = groundAt(this.x + c * 1.1, this.z - s * 1.1);
+      this.y = (gF + gB + gL + gR) / 4;
+      this.pitch += (Math.atan2(gB - gF, 6.8) - this.pitch) * Math.min(1, dt * 6);
+      this.roll += (Math.atan2(gR - gL, 2.2) - this.roll) * Math.min(1, dt * 6);
+    }
+    const r = this.root; r.position.set(this.x, this.y, this.z); r.rotation.set(this.pitch, this.yaw, this.roll, 'YXZ');
+    for (const w of this.m.wheels) w.rotation.x += this.speed * dt / TRUCK.wheelR;
+    poseRocketTruck(this.m, this.tYaw, this.elev, this.jack);
+    if (this.speed > 3 && Math.random() < dt * this.speed * 0.8) {
+      const s = Math.sin(this.yaw), c = Math.cos(this.yaw);
+      mgr.world.dust.emit(this.x - s * 5, this.y + 0.3, this.z - c * 5, -s * 2, 1.2, -c * 2, 1.8, 1.6, 7, 0.25, cDust, 1);
+    }
+  }
+  // One rocket out of the next tube, with a blast of smoke out of the back.
+  fire() {
+    this.root.updateMatrixWorld(true);
+    const t = TRUCK.tubes[this.tube++ % TRUCK.tubes.length];
+    const pod = this.m.pod, mz = pod.localToWorld(new THREE.Vector3(t.x, t.y, t.z)), ahead = pod.localToWorld(new THREE.Vector3(t.x, t.y, t.z + 1));
+    const back = pod.localToWorld(new THREE.Vector3(t.x, t.y, -0.5));
+    this.pat.mgr.launchRocket(mz, ahead.sub(mz).normalize(), groundAt(this.x, this.z), back);
+  }
+}
+
 // ---------------------------------------------------------------- a patrol
 class Patrol {
   constructor(mgr, x, z, heading) {
@@ -446,6 +577,7 @@ class Patrol {
       w.off = { x: (i % 2 ? 1 : -1) * rnd(3.5, 5.5), z: -Math.floor(i / 2) * 5 + rnd(-1, 1) + 2 };
       this.units.push(w);
     }
+    if (Math.random() < TRUCK_CHANCE) { const t = new Truck(this, kit); t.off = { x: 0, z: -nJ * 9 - 9 }; this.units.push(t); this.truck = t; }
     for (const u of this.units) { const p = this.slotOf(u); u.x = p.x; u.z = p.z; u.yaw = heading; }
   }
   slotOf(u) {
@@ -462,6 +594,11 @@ class Patrol {
       if (threat.seen) { this.lostT = 0; if (!this.alert) this.spotted(threat); }
       else if (this.alert) { this.lostT += dt; if (this.lostT > LOSE_SIGHT) this.calm(); }
     } else if (this.alert) this.calm();
+    // A big worm: a big one makes them shoot for a moment and then run; a huge one, panic at once.
+    if (this.alert && threat && threat.seen && !this.flee && threat.tier >= 2) {
+      if (threat.tier >= 3) this.startFlee(threat);
+      else if ((this.shootT = (this.shootT ?? rnd(1, 2)) - dt) <= 0) this.startFlee(threat);
+    }
     if (!this.alert) {
       // Walk on, round any rock ahead.
       const look = 30, ax = this.x + Math.sin(this.yaw) * look, az = this.z + Math.cos(this.yaw) * look;
@@ -484,11 +621,26 @@ class Patrol {
     const P = this.mgr.player, guns = this.units.filter((u) => u.armed).length;
     if (threat.player && !this.told) {
       this.told = true;
-      P.say(`A patrol has spotted you! ${guns} of them ${guns === 1 ? 'has a gun' : 'have guns'}. Dive (Z) to hide, or eat them: a quarter of a level each.`, 6);
+      P.say(`A patrol has spotted you! ${guns} of them ${guns === 1 ? 'has a gun' : 'have guns'}${this.truck ? ', and they have a rocket truck' : ''}. Dive (Z) to hide, or eat them: a quarter of a level each.`, 6);
     }
   }
+  // Running for it, and calling for help (once per patrol).
+  startFlee(threat) {
+    this.flee = true;
+    const P = this.mgr.player, walkers = this.units.filter((u) => u instanceof Walker);
+    if (this.called) return;
+    this.called = true;
+    const callers = threat.tier >= 3 ? 1 + (Math.random() < 0.5 ? 1 : 0) : 1;
+    const n = this.mgr.radio(callers);
+    if (threat.tier >= 3) {
+      // Some drop charges in the sand behind them as they run (at least one, if any are on foot).
+      for (const w of walkers) if (Math.random() < 0.4) { w.planter = true; w.plantT = rnd(2, 5); }
+      if (walkers.length && !walkers.some((w) => w.planter)) { walkers[0].planter = true; walkers[0].plantT = rnd(2, 4); }
+      if (threat.player) P.say(`The patrol panics and scatters! ${callers === 1 ? 'One of them radios' : 'Two of them radio'} for help: ${n} ornithopters on the way.${walkers.some((w) => w.planter) ? ' Some are dropping explosive charges as they run: feel for the ticking.' : ''}`, 6);
+    } else if (threat.player) P.say(`Your size scares them: the patrol stops shooting and runs, radioing for help. ${n} ornithopters will be here in about 30 seconds.`, 6);
+  }
   calm() {
-    this.alert = false; this.lostT = 0;
+    this.alert = false; this.lostT = 0; this.flee = false; this.shootT = undefined;
     // Regroup round where they are now, and carry on.
     const L = this.live;
     if (L.length) { this.x = L.reduce((s, u) => s + u.x, 0) / L.length; this.z = L.reduce((s, u) => s + u.z, 0) / L.length; }
@@ -507,6 +659,170 @@ export class Patrols {
     this.bullets = []; this.pool = [];
     this.bGeo = new THREE.BoxGeometry(0.07, 0.07, 2.4);
     this.bMat = new THREE.MeshBasicMaterial({ color: '#ffe0a0', transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false });
+    this.rockets = []; this.charges = [];
+    this.chargeGeo = (() => { const L = []; paint(L, new THREE.BoxGeometry(0.5, 0.26, 0.36), '#4f5833', 0, 0.08, 0); paint(L, new THREE.CylinderGeometry(0.05, 0.05, 0.12, 6), '#2a2a26', 0.15, 0.25, 0.1); paint(L, new THREE.CylinderGeometry(0.006, 0.006, 0.5, 4), '#222', -0.18, 0.45, -0.1); return mergeGeometries(L); })();
+    this.lightGeo = new THREE.SphereGeometry(0.09, 8, 6);
+    this.lightMat = new THREE.MeshBasicMaterial({ color: '#ff3020', transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false });
+  }
+
+  // ---- radio, rockets, charges, blasts
+  radio(callers) {
+    const n = 2 * callers, C = this.world.convoys;
+    if (C && C.callBackup) C.callBackup(n);
+    return n;
+  }
+  rumble(truck, d) {
+    const P = this.player;
+    P.say('You feel the rumbling of a rocket! Dive (Z) and get ALL of you under the sand before it comes down.', 4);
+    P.shake = Math.max(P.shake || 0, 0.25);
+    if (this.world.sfx) this.world.sfx.play('rumble', clamp(1 - d / 900, 0.3, 1));
+  }
+  launchRocket(pos, dir, g0, back) {
+    const m = makeRocket(); this.group.add(m.root);
+    m.root.position.copy(pos);
+    this.rockets.push({ m, pos: pos.clone(), vel: dir.clone().multiplyScalar(25), phase: 'climb', g0, t: 0, aim: null, peak: pos.y - g0 });
+    const W = this.world;
+    for (let i = 0; i < 30; i++) W.dust.emit(back.x + rnd(-1, 1), back.y + rnd(-0.5, 0.5), back.z + rnd(-1, 1), -dir.x * rnd(8, 20) + rnd(-3, 3), rnd(0, 4), -dir.z * rnd(8, 20) + rnd(-3, 3), rnd(2, 4), 2, 9, 0.5, cTrail, 0.9, 0.5);
+    for (let i = 0; i < 20; i++) W.sparks.emit(pos.x, pos.y, pos.z, dir.x * 20 + rnd(-6, 6), dir.y * 20 + rnd(-6, 6), dir.z * 20 + rnd(-6, 6), rnd(0.2, 0.5), 2, 1, 1, cHot, 1, -4);
+    const P = this.player, w = P.worm;
+    if (this.world.sfx) this.world.sfx.play('launch', w ? clamp(1 - Math.hypot(pos.x - w.head.x, pos.z - w.head.z) / 900, 0.2, 1) : 0.3);
+  }
+  // Parts of your worm showing above the sand (what a rocket can lock on to).
+  exposed(w, k) { const q = w.spine[k], rr = w.rad ? w.rad[k] : w.R; return q.y + rr > groundAt(q.x, q.z) + 0.05; }
+  updateRockets(dt) {
+    const P = this.player, w = P.stage === 'worm' && P.worm && !P.gulped ? P.worm : null;
+    for (let i = this.rockets.length - 1; i >= 0; i--) {
+      const r = this.rockets[i], p = r.pos, v = r.vel;
+      r.t += dt;
+      let sp = v.length();
+      if (r.phase === 'climb') {
+        // Up off the rails, bending toward straight up, to the top of its climb.
+        sp = Math.min(60, sp + 45 * dt);
+        v.normalize().lerp(UP, Math.min(1, dt * 1.6)).normalize().multiplyScalar(sp);
+        if (p.y - r.g0 > ROCKET_APEX - 27) r.phase = 'dive';   // it carries on up ~27 m while it turns over
+      } else {
+        // Homing: on the part of you that's showing nearest to it, or, once
+        // you're diving, on the last of you still out (your tail). All of you
+        // under? Then on the sand where it last saw you.
+        let best = null, bk = -1, bd = Infinity;
+        if (w) for (let k = 0; k < w.spine.length; k++) {
+          if (!this.exposed(w, k)) continue;
+          const q = w.spine[k], dd = (q.x - p.x) ** 2 + (q.y - p.y) ** 2 + (q.z - p.z) ** 2;
+          if (P.deep ? k > bk : dd < bd) { bd = dd; best = q; bk = k; }
+        }
+        // (aimed at the top of the body, where it shows above the sand)
+        if (best) r.aim = { x: best.x, y: Math.max(best.y + (w.rad ? w.rad[bk] : w.R) * 0.7, groundAt(best.x, best.z) + 0.3), z: best.z, live: true };
+        else if (!r.aim) r.aim = w ? { x: w.head.x, y: groundAt(w.head.x, w.head.z), z: w.head.z } : { x: p.x + v.x, y: groundAt(p.x + v.x, p.z + v.z), z: p.z + v.z };
+        else if (r.aim.live) { r.aim.live = false; r.aim.y = groundAt(r.aim.x, r.aim.z) - 0.5; }
+        sp = Math.min(140, sp + 70 * dt);
+        tv.set(r.aim.x - p.x, r.aim.y - p.y, r.aim.z - p.z).normalize();
+        const close = Math.hypot(r.aim.x - p.x, r.aim.y - p.y, r.aim.z - p.z) < 60;   // steers harder at the end
+        const cur = v.normalize(), ang = Math.acos(clamp(cur.dot(tv), -1, 1)), turn = (close ? 7 : 2.8) * dt;
+        if (ang > 1e-4) cur.lerp(tv, Math.min(1, turn / ang)).normalize();
+        v.copy(cur).multiplyScalar(sp);
+      }
+      const x0 = p.x, y0 = p.y, z0 = p.z;
+      p.addScaledVector(v, dt);
+      r.peak = Math.max(r.peak, p.y - r.g0);
+      let done = false;
+      // Into you? (Only a part above the sand can be hit.)
+      if (w) {
+        const sx = p.x - x0, sy = p.y - y0, sz = p.z - z0, l2 = sx * sx + sy * sy + sz * sz;
+        for (let k = 0; k < w.spine.length && !done; k++) {
+          if (!this.exposed(w, k)) continue;
+          const q = w.spine[k], rr = (w.rad ? w.rad[k] : w.R) + 1.2;
+          const u = l2 > 0 ? clamp(((q.x - x0) * sx + (q.y - y0) * sy + (q.z - z0) * sz) / l2, 0, 1) : 0;
+          const cx = x0 + sx * u - q.x, cy = y0 + sy * u - q.y, cz = z0 + sz * u - q.z;
+          if (cx * cx + cy * cy + cz * cz < rr * rr) { this.rocketHit(w, k); done = true; }
+        }
+      }
+      const g = groundAt(p.x, p.z);
+      if (!done && (p.y < g || r.t > 16)) {
+        // Into the sand: a big blast, but sand all round you takes it.
+        this.blast(p.x, Math.max(p.y, g), p.z, 1.2);
+        if (w) {
+          const dd = Math.hypot(p.x - w.head.x, p.z - w.head.z);
+          if (dd < 250) P.shake = Math.max(P.shake || 0, 0.7 * (1 - dd / 250));
+          if (dd < w.len + 60) P.say('The rocket slams into the sand over you. The sand takes the blast!', 3);
+        }
+        done = true;
+      }
+      if (done) { this.lastRocketPeak = r.peak; this.group.remove(r.m.root); this.rockets.splice(i, 1); continue; }
+      // Fly it: point along its path, flame flickering, a trail of smoke.
+      r.m.root.position.copy(p);
+      r.m.root.quaternion.setFromUnitVectors(ZF, tv.copy(v).normalize());
+      r.m.flame.scale.set(1, 1, 0.7 + Math.random() * 0.6);
+      const W = this.world, bx = p.x - tv.x * 2.4, by = p.y - tv.y * 2.4, bz = p.z - tv.z * 2.4;
+      W.dust.emit(bx, by, bz, rnd(-0.6, 0.6), rnd(0.2, 1.2), rnd(-0.6, 0.6), rnd(2.5, 4.5), 0.8, 4.5, 0.55, cTrail, 0.6, 0.3);
+      if (Math.random() < 0.7) W.sparks.emit(bx, by, bz, -tv.x * 15 + rnd(-3, 3), -tv.y * 15 + rnd(-3, 3), -tv.z * 15 + rnd(-3, 3), rnd(0.1, 0.25), 1.6, 0.6, 1, cHot, 1, 0);
+    }
+  }
+  // A rocket struck the part of you at ring k.
+  rocketHit(w, k) {
+    const P = this.player, q = w.spine[k], len = bodyLength(w.L), u = k / (w.spine.length - 1);
+    this.blast(q.x, q.y, q.z, 1.3);
+    P.shake = Math.max(P.shake || 0, 1.3);
+    if (this.world.sfx) this.world.sfx.play('hit', 1);
+    if (len < 10) { P.hp = 0; P.die('A rocket blew you apart! You crawl away to recover.'); return; }
+    const n = P.maxHp * clamp(0.6 - 0.3 * (len - 10) / 140, 0.3, 0.6);   // 60% of your health at 10 m … 30% from 150 m
+    P.hp -= n;
+    if (P.hp <= 0) { P.hp = 0; P.die('A rocket drove you down. You crawl away to recover.'); return; }
+    P.say(`The rocket slams into your ${u > 0.6 ? 'tail' : u < 0.2 ? 'head' : 'body'} where it showed above the sand! (−${Math.round(n)} health)`, 4);
+  }
+  plantCharge(x, z) {
+    if (rock(x, z)) return;
+    const m = new THREE.Mesh(this.chargeGeo, folkMat), light = new THREE.Mesh(this.lightGeo, this.lightMat);
+    const g = groundAt(x, z);
+    m.position.set(x, g - 0.12, z); m.rotation.y = Math.random() * 6.28; light.position.set(x + 0.1, g + 0.22, z);
+    this.group.add(m, light);
+    this.charges.push({ x, z, m, light, fuse: CHARGE_FUSE, tickT: 0, blink: 0, touched: false, trig: 0, arm: 1.5 });
+  }
+  nearestCharge(x, z) {
+    let best = null;
+    for (const c of this.charges) { const d = Math.hypot(c.x - x, c.z - z); if (d < 600 && (!best || d < best.d)) best = { d, x: c.x, z: c.z, what: 'charge' }; }
+    return best;
+  }
+  updateCharges(dt) {
+    const P = this.player, w = P.stage === 'worm' && P.worm && !P.gulped ? P.worm : null;
+    for (let i = this.charges.length - 1; i >= 0; i--) {
+      const c = this.charges[i];
+      c.fuse -= dt; c.arm -= dt; c.blink -= dt;
+      // Ticking: once a second, faster near the end, very fast once touched.
+      if ((c.tickT -= dt) <= 0) {
+        c.tickT = c.touched ? 0.1 : c.fuse < 6 ? 0.35 : 1; c.blink = 0.08;
+        const d = w ? Math.hypot(c.x - w.head.x, c.z - w.head.z) : Infinity;
+        if (d < 400 && this.world.sfx) this.world.sfx.play('tick', 0.7 * (1 - d / 400));
+      }
+      c.light.visible = c.blink > 0;
+      // Touched by any part of a worm: a click, and it goes.
+      let near = Infinity, nk = 0;
+      if (w) for (let k = 0; k < w.spine.length; k++) { const q = w.spine[k], d = Math.hypot(q.x - c.x, q.z - c.z) - (w.rad ? w.rad[k] : w.R); if (d < near) { near = d; nk = k; } }
+      if (!c.touched && c.arm <= 0 && near < 2.5) { c.touched = true; c.trig = 0.4; }
+      if (c.touched) c.trig -= dt;
+      if (c.fuse > 0 && !(c.touched && c.trig <= 0)) continue;
+      // Boom.
+      const g = groundAt(c.x, c.z);
+      this.blast(c.x, g, c.z, 1.1);
+      this.group.remove(c.m, c.light); this.charges.splice(i, 1);
+      if (!w) continue;
+      const BR = CHARGE_BLAST + w.R * 1.5;
+      if (near < BR) {
+        const deep = !this.exposed(w, nk), n = P.maxHp * 0.4 * Math.pow(1 - Math.max(0, near) / BR, 0.7) * (deep ? 0.25 : 1);
+        P.hp -= n; P.shake = Math.max(P.shake || 0, deep ? 0.6 : 1.1);
+        if (P.hp <= 0) { P.hp = 0; P.die('A charge blew you apart! You crawl away to recover.'); continue; }
+        P.say(deep ? `A charge goes off above you: the sand takes most of it (−${Math.round(n)} health).` : `A charge explodes against you! (−${Math.round(n)} health)`, 4);
+      } else if (Math.hypot(c.x - w.head.x, c.z - w.head.z) < 200) P.shake = Math.max(P.shake || 0, 0.3);
+    }
+  }
+  // Fireball, sparks, sand thrown up, smoke: k scales it.
+  blast(x, y, z, k) {
+    const W = this.world, g = groundAt(x, z);
+    for (let i = 0; i < 70 * k; i++) W.sparks.emit(x + rnd(-2, 2) * k, y + rnd(0, 3) * k, z + rnd(-2, 2) * k, rnd(-35, 35) * k, rnd(10, 50) * k, rnd(-35, 35) * k, rnd(0.4, 1.1), 3, 1.2, 1, Math.random() < 0.5 ? cFire : cHot, 0.8, -9.8);
+    for (let i = 0; i < 16 * k; i++) W.dust.emit(x + rnd(-4, 4) * k, y + rnd(0, 4) * k, z + rnd(-4, 4) * k, rnd(-9, 9), rnd(6, 18), rnd(-9, 9), rnd(0.8, 1.5), 6 * k, 18 * k, 0.9, cFire, 1.2, 3);
+    for (let i = 0; i < 28 * k; i++) W.dust.emit(x + rnd(-5, 5) * k, y + rnd(0, 8) * k, z + rnd(-5, 5) * k, rnd(-3, 3), rnd(4, 14), rnd(-3, 3), rnd(5, 11), 7 * k, 32 * k, 0.6, cSmoke, 0.5, 2);
+    for (let i = 0; i < 45 * k; i++) { const a = Math.random() * 6.28, s = rnd(6, 22) * k; W.sand.emit(x + Math.cos(a) * 2, g + 0.5, z + Math.sin(a) * 2, Math.cos(a) * s, rnd(8, 24) * k, Math.sin(a) * s, rnd(1.2, 2.6), 1.5 * k, 6 * k, 0.6, cDust, 0.8, -9); }
+    const w = this.player.worm;
+    if (this.world.sfx) this.world.sfx.play('boom', w ? clamp(1 - Math.hypot(x - w.head.x, z - w.head.z) / 1500, 0.1, 1) : 0.2);
   }
 
   // Can a gun at (x, y, z) see the worm's back over the sand in between?
@@ -614,7 +930,8 @@ export class Patrols {
       this.spawnT = rnd(70, 160);
       if (this.list.length < MAX_PATROLS) this.spawn();
     }
-    const threat = w ? { x: w.head.x, z: w.head.z, R: w.R, deep: P.deep && !P.air, player: true } : null;
+    const len = w ? bodyLength(w.L) : 0;
+    const threat = w ? { x: w.head.x, z: w.head.z, R: w.R, deep: P.deep && !P.air, player: true, len, tier: tierOf(len) } : null;
     for (const p of this.list) {
       p.update(dt, threat);
       const c = p.centre(), far = Math.hypot(c.x - view.x, c.z - view.z);
@@ -623,6 +940,8 @@ export class Patrols {
     }
     this.list = this.list.filter((p) => p.units.length);
     this.updateBullets(dt);
+    this.updateRockets(dt);
+    this.updateCharges(dt);
     if (w) this.eat(w);
   }
 
@@ -637,10 +956,10 @@ export class Patrols {
     for (const p of this.list) {
       for (const u of p.units) {
         if (u.gone) continue;
-        const isJeep = u instanceof Jeep;
-        if (isJeep && len < JEEP_EAT_LEN) continue;
-        const reach = isJeep ? R * 1.3 + 2.2 : R * 1.3 + 0.4;
-        if (Math.hypot(u.x - mx, u.z - mz) > reach || !low(groundAt(u.x, u.z), isJeep ? 2 : 1.8)) continue;
+        const isTruck = u instanceof Truck, isJeep = u instanceof Jeep || isTruck;
+        if (isJeep && len < (isTruck ? TRUCK_EAT_LEN : JEEP_EAT_LEN)) continue;
+        const reach = isTruck ? R * 1.3 + 4.5 : isJeep ? R * 1.3 + 2.2 : R * 1.3 + 0.4;
+        if (Math.hypot(u.x - mx, u.z - mz) > reach || !low(groundAt(u.x, u.z), isTruck ? 3.5 : isJeep ? 2 : 1.8)) continue;
         const n = u.crew, xp = Math.max(1, Math.round(xpNeeded(w.L) / 4)) * n;
         P.xp += xp; this.eaten += n;
         u.dispose();
@@ -649,18 +968,23 @@ export class Patrols {
         for (let k = 0; k < (isJeep ? 30 : 12); k++) S.emit(u.x + rnd(-0.5, 0.5), u.y + 0.2, u.z + rnd(-0.5, 0.5), rnd(-1.5, 1.5), rnd(0.5, 2.5), rnd(-1.5, 1.5), rnd(0.5, 1.2), 0.08, isJeep ? 0.8 : 0.3, 0.5, cDust, 2, -4);
         p.alert = true; p.lostT = 0;
         if (this.world.sfx) { this.world.sfx.play('gulp', 0.8); if (isJeep) this.world.sfx.play('crunch', 0.8); }
-        P.say(isJeep ? `You swallowed a jeep with ${n === 1 ? 'its driver' : `its ${n} crew`}! +${xp} growth.` : `You swallowed one of the patrol! +${xp} growth (a quarter of a level)${this.eaten > 1 ? `, ${this.eaten} eaten so far` : ''}.`, 3);
+        P.say(isTruck ? `You swallowed the rocket truck, launcher, crew and all! +${xp} growth.` : isJeep ? `You swallowed a jeep with ${n === 1 ? 'its driver' : `its ${n} crew`}! +${xp} growth.` : `You swallowed one of the patrol! +${xp} growth (a quarter of a level)${this.eaten > 1 ? `, ${this.eaten} eaten so far` : ''}.`, 3);
       }
     }
   }
 
   // A line for the HUD while a patrol is after you.
   status() {
+    let s = '';
+    if (this.rockets.length) s += '<b style="color:#ff5a40">ROCKET INCOMING</b>: dive (Z) and get all of you under the sand<br>';
+    const eta = this.world.convoys && this.world.convoys.backupETA ? this.world.convoys.backupETA() : null;
+    if (eta !== null) s += `<b style="color:#ff8a70">Ornithopters coming</b> in about ${Math.max(1, Math.round(eta))} s<br>`;
     const p = this.list.find((q) => q.alert && q.units.length);
-    if (!p) return '';
+    if (!p) return s;
     const guns = p.units.filter((u) => u.armed).length, w = this.player.worm, c = p.centre();
     const d = w ? Math.round(Math.hypot(c.x - w.head.x, c.z - w.head.z)) : 0;
-    return `<b style="color:#ff8a70">A patrol is after you</b>, ${d} m off: ${p.units.length} left, ${guns} with guns. Dive (Z) to hide · eat them for a quarter of a level each<br>`;
+    if (p.flee) return s + `<b style="color:#ff8a70">The patrol is running from you</b>, ${d} m off${p.truck && !p.truck.gone ? ' · its rocket truck is still firing' : ''}<br>`;
+    return s + `<b style="color:#ff8a70">A patrol is after you</b>, ${d} m off: ${p.units.length} left, ${guns} with guns. Dive (Z) to hide · eat them for a quarter of a level each<br>`;
   }
   // For the map: one mark per patrol.
   mapDots() { return this.list.map((p) => p.centre()); }

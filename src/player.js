@@ -1139,6 +1139,9 @@ export class Player {
     // …and the steady beat of the sand folk's thumpers.
     const th = this.world.folk && this.world.folk.nearestThumper(w.head.x, w.head.z);
     if (th && (!this.thump || th.d < this.thump.d)) this.thump = th;
+    // …and, close by, the ticking of a patrol's explosive charge (that matters most).
+    const ch = this.world.patrols && this.world.patrols.nearestCharge && this.world.patrols.nearestCharge(w.head.x, w.head.z);
+    if (ch) this.thump = ch;
 
     // Sense: the best plankton patch within the sense map's range (the same
     // square the minimap shows with V). Each spot is judged as a patch (a few

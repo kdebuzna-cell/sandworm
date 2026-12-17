@@ -555,12 +555,72 @@ class Convoy {
   }
 }
 
+// ---------------------------------------------------------------- backup
+// Ornithopters a patrol radioed for (patrols.js): they come in from the
+// stronghold's side about 30 s after the call, hold a ring round you and
+// shoot while you're at the surface, and go home once they've lost you for
+// a while (or after a minute and a half on station).
+// Ornithopter reads its convoy's threat, harvesterMode, finished and
+// car.group.position (the formation centre): a Flight provides them.
+const BACKUP_DELAY = 17, BACKUP_FROM = 1500, BACKUP_HERE = 350;   // spawned 17 s after the call, 1.5 km out: within 350 m ~30 s after it
+class Flight {
+  constructor(world, n) {
+    this.world = world; this.n = n; this.delay = BACKUP_DELAY; this.t = 0;
+    this.thopters = []; this.threat = null; this.harvesterMode = 'none'; this.finished = false; this.carrierState = 'backup';
+    this.car = { group: { position: new THREE.Vector3() } };
+    this.lostT = 0; this.arrived = false; this.done = false;
+  }
+  get eta() {
+    if (this.arrived) return null;
+    if (this.delay > 0) return this.delay + (BACKUP_FROM - BACKUP_HERE) / THOPTER_SPEED;
+    const P = this.world.player, h = P.worm ? P.worm.head : P;
+    return Math.max(0, Math.min(...this.thopters.map((o) => Math.hypot(o.pos.x - h.x, o.pos.z - h.z))) - BACKUP_HERE) / THOPTER_SPEED;
+  }
+  spawn() {
+    const P = this.world.player, h = P.worm ? P.worm.head : P;
+    const pad = THOPTER_PADS[0], a = Math.atan2(pad.x - h.x, pad.z - h.z);   // from the stronghold's side
+    for (let i = 0; i < this.n; i++) {
+      const o = new Ornithopter(this.world, this, i, this.n);
+      const b = a + (i - (this.n - 1) / 2) * 0.12;
+      o.pos.set(h.x + Math.sin(b) * BACKUP_FROM, 0, h.z + Math.cos(b) * BACKUP_FROM);
+      o.pos.y = ground(o.pos.x, o.pos.z) + 140;
+      o.vel.set(-Math.sin(b), 0, -Math.cos(b)).multiplyScalar(THOPTER_SPEED * 0.8);
+      o.yaw = Math.atan2(o.vel.x, o.vel.z);
+      o.mode = 'fly'; o.gear = 0; o.m.setGear(0); o.flapRate = 1;
+      this.thopters.push(o);
+    }
+    this.car.group.position.set(h.x, ground(h.x, h.z), h.z);
+  }
+  update(dt, t) {
+    const P = this.world.player;
+    if (this.delay > 0) { if ((this.delay -= dt) <= 0) this.spawn(); return; }
+    this.t += dt;
+    const h = P.worm ? P.worm.head : null;
+    const seen = !!(h && P.alive && !this.finished);
+    this.threat = seen ? P : null;
+    if (seen) { this.lostT = 0; this.car.group.position.set(h.x, ground(h.x, h.z), h.z); } else this.lostT += dt;
+    if (!this.arrived && h && this.thopters.some((o) => Math.hypot(o.pos.x - h.x, o.pos.z - h.z) < BACKUP_HERE)) {
+      this.arrived = true;
+      P.say(`${this.n} ornithopters have arrived! Their guns hurt even a big worm. Dive (Z) to hide.`, 4);
+    }
+    if (!this.finished && (this.lostT > 12 || this.t > 105 || P.stage !== 'worm')) { this.finished = true; this.threat = null; }
+    for (const o of this.thopters) o.update(dt, t);
+    if (this.finished) {
+      // Gone home: taken away once well out of sight, or landed.
+      const far = (o) => !h || o.mode === 'landed' || Math.hypot(o.pos.x - h.x, o.pos.z - h.z) > 3500;
+      if (this.thopters.every(far)) this.done = true;
+    }
+  }
+  dispose() { for (const o of this.thopters) o.dispose(); }
+}
+
 // ---------------------------------------------------------------- manager
 export class ConvoyManager {
   constructor(world, maxConvoys = 12) {   // was 3: the bigger base has 17 carrier pads
     this.world = world;
     this.max = maxConvoys;
     this.list = [];
+    this.flights = [];
     this.timer = 1;
     world.convoyCounter = 0;
     world.thopterPadCursor = 0;
@@ -577,7 +637,14 @@ export class ConvoyManager {
     return c;
   }
 
+  // A patrol radioed for help: n ornithopters, about 30 s away.
+  callBackup(n) { this.flights.push(new Flight(this.world, n)); }
+  // Seconds until the next called-in flight arrives (null if none is coming).
+  backupETA() { let e = null; for (const f of this.flights) { const v = f.eta; if (v !== null && (e === null || v < e)) e = v; } return e; }
+
   update(dt, t) {
+    for (const f of this.flights) f.update(dt, t);
+    for (let i = this.flights.length - 1; i >= 0; i--) if (this.flights[i].done) { this.flights[i].dispose(); this.flights.splice(i, 1); }
     this.timer -= dt;
     if (this.timer <= 0) {
       this.timer = this.list.length < 3 ? 25 : 40;

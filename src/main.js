@@ -460,7 +460,7 @@ function playerHud() {
       `Growth ${bar(p.xp / need)} ${Math.floor(p.xp)} / ${need}<br>` +
       `Health ${bar(p.hp / p.maxHp, p.hp < p.maxHp * 0.4 ? '#ff7a5a' : '#9be07a')} <b>${Math.max(0, Math.round(p.hp))}</b>/${p.maxHp}<br>` +
       `Plankton here: ${level(p.foodHere || 0)} ${p.deep ? '· <i>deep</i>' : ''}<br>` +
-      (p.thump ? `Vibration: ${p.thump.what === 'thumper' ? 'a thumper beating the sand' : 'a machine thumping'} ${(p.thump.d / 1000).toFixed(1)} km ${compass(p.thump.x - p.x, p.thump.z - p.z)}<br>` : '') +
+      (p.thump ? (p.thump.what === 'charge' ? `<b style="color:#ff8a70">Vibration: an explosive charge ticking</b> ${Math.round(p.thump.d)} m ${compass(p.thump.x - p.x, p.thump.z - p.z)}<br>` : `Vibration: ${p.thump.what === 'thumper' ? 'a thumper beating the sand' : 'a machine thumping'} ${(p.thump.d / 1000).toFixed(1)} km ${compass(p.thump.x - p.x, p.thump.z - p.z)}<br>`) : '') +
       `Feeding: ${p.feeding ? ((p.foodHere || 0) > 0.05 ? '<b style="color:#9be07a">yes</b>' : 'yes, but nothing here') : p.air ? 'no (in the air)' : 'no (too deep)'}<br>` +
       (p.sense ? `Sense: best plankton ${p.sense.here ? '<b>here</b>' : Math.round(p.sense.d) + ' m ' + compass(p.sense.x - p.x, p.sense.z - p.z)}<br>` : '') +
       pitLine(p) +

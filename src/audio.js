@@ -97,6 +97,12 @@ export class Sound {
         this.tone('sine', 60, 22, 1.6, 0.9 * vol); this.burst('lowpass', 260, 2.2, 0.9 * vol); this.burst('bandpass', 1500, 0.4, 0.4 * vol, 0.6, 0.05); break;
       case 'shot':    // a rifle or a mounted gun, some way off
         this.burst('bandpass', rnd(1400, 2200), 0.07, 0.5 * vol, 1.2); this.tone('sine', 140, 60, 0.12, 0.3 * vol); break;
+      case 'tick':    // an explosive charge ticking in the sand
+        this.tone('square', 1900, 1750, 0.035, 0.1 * vol); break;
+      case 'rumble':  // a rocket truck about to fire: a low, building rumble
+        this.tone('sine', 38, 55, 2.4, 0.7 * vol); this.burst('lowpass', 140, 2.4, 0.6 * vol); break;
+      case 'launch':  // a rocket leaving its tube
+        this.burst('bandpass', 700, 1.4, 0.6 * vol, 0.7); this.tone('sawtooth', 160, 520, 0.9, 0.12 * vol); this.burst('lowpass', 300, 0.5, 0.5 * vol); break;
       case 'click':   // menu
         this.tone('triangle', 520, 380, 0.08, 0.15 * vol); break;
     }
