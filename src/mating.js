@@ -878,6 +878,7 @@ export class Mating {
     if (this.pair) return this.pair.phase === 'answer' ? `<b style="color:#ffb3d9">Courting</b>: ${this.word(this.pair.r)} dances back, keep dancing (K)<br>` : '<b style="color:#ffb3d9">Mating…</b><br>';
     if (this.suitorR) {
       const r = this.suitorR, h = P.worm.head, ns = (r.scars || []).length;
+      if (r.myMate) return `<b style="color:#c89bff">Your mate is dancing for you</b>, ${Math.round(this.dist(r))} m ${compass(r.head.x - h.x, r.head.z - h.z)}: ${r.sex === 'F' ? 'she' : 'he'} wants another clutch · K dance back · swim off: not now<br>`;
       return `<b style="color:#6fa8ff">A male is courting you</b>, ${Math.round(this.dist(r))} m ${compass(r.head.x - h.x, r.head.z - h.z)}${r.isDeep ? ' (coming under the sand)' : ''}: K dance back · swim away or attack to refuse<br>` +
         (r.evaluated ? `<span class="dim">His scars: <b style="color:#ffcf8a">${ns}</b>. ${fatherText(ns)}</span><br>`
           : `<span class="dim">Swim a full circle round him to look him over: ${Math.round(this.inspectShare(r) * 100)}%</span><br>`);
