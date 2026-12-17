@@ -479,6 +479,12 @@ class Rival {
         if (mgr.canSense(this, d)) this.notice();
         // Now and then, on good sand not far from you, it digs a pit and lurks in it.
         const pits = this.world.pits;
+        // One of the young off to dig its own funnel (the family one ran poor): as soon as it's on rich sand.
+        if (this.wantOwnPit && (this.wantOwnT = (this.wantOwnT ?? 120) - dt) <= 0) { this.wantOwnPit = false; this.wantOwnT = undefined; }   // (no rich sand found: back to family funnels)
+        if (this.wantOwnPit && pits && !this.flee && f > 0.25 && pits.list.length < 8) {
+          this.wantOwnT = undefined;
+          this.wantOwnPit = false; this.ownPit = true; this.setState('dig'); this.circleDir = Math.random() < 0.5 ? 1 : -1; break;
+        }
         if (pits && !this.flee && this.cooldown <= 0 && mgr.engaged !== this && f > 0.3 && d < 1500 && pits.list.length < 5 && Math.random() < dt / 150) {
           this.setState('dig'); this.circleDir = Math.random() < 0.5 ? 1 : -1;
         }
@@ -537,6 +543,20 @@ class Rival {
         // slow circles down in it, mouth open, eating the plankton you brought
         // up (familyToPits sends it). Off again once the funnel's eaten out.
         const p = this.feastPit, pits = this.world.pits;
+        // One of the young, and the family funnel is running poor: a funnel of
+        // its own would hold more (a new one starts at about 1.15 x its
+        // nutrients, pits.js), so it goes off and digs one.
+        if (this.child && p && !p.collapsing && pits.list.includes(p) && (this.ownT = (this.ownT || 0) - dt) <= 0) {
+          this.ownT = 3;
+          const own = 1.15 * (0.55 + 0.45 * clamp((L - 0.6) / 11.4, 0, 1));
+          if (p.food < own * 0.5) {
+            // (The sand round a funnel is eaten out: it forages off to rich sand first, then digs.)
+            this.feastPit = null; this.backTo = null; this.setState('roam'); this.wantOwnPit = true; this.cooldown = 0;
+            const P0 = mgr.player, sib = this.child.sib, he = this.sex === 'F' ? 'she' : 'he';
+            if (Math.hypot(w.head.x - P0.x, w.head.z - P0.z) < 1500 && !(mgr.ownSaidT > 0)) { mgr.ownSaidT = 60; P0.say(`${p.byParent ? `Your ${p.byParent}'s` : 'Your'} funnel is running poor: your ${sib ? (this.sex === 'F' ? 'sister' : 'brother') : (this.sex === 'F' ? 'daughter' : 'son')} goes off to dig ${he === 'she' ? 'her' : 'his'} own.`, 5); }
+            break;
+          }
+        }
         if (!p || p.collapsing || !pits.list.includes(p) || p.food < 0.06 || this.t > 300) {
           this.feastPit = null; this.setState(this.backTo || 'roam'); this.cooldown = Math.max(this.cooldown, 20); break;
         }
@@ -1219,9 +1239,11 @@ export class Rivals {
     for (const r of this.list) {
       if (r.removed || r.giant || r === this.engaged || r.trapped || r.flee) continue;
       const mate = r.myMate;
-      if (!(mate ? ['escort', 'guard', 'home'].includes(r.state) : r.child && !r.child.grown && r.state === 'roam')) continue;   // grown young (40 m) have left home
+      if (!(mate ? ['escort', 'guard', 'home'].includes(r.state) : r.child && !r.child.grown && r.state === 'roam' && !r.wantOwnPit)) continue;   // grown young (40 m) have left home
       let best = null, bd = mate ? 900 : 1000;
       for (const p of mine) {
+        // Your brothers and sisters feed in your parent's funnels, not in yours; your own young and mate the other way round.
+        if (r.child ? !!r.child.sib !== !!p.byParent : !!p.byParent) continue;
         const d = Math.hypot(p.x - r.head.x, p.z - r.head.z);
         if (r.state === 'guard' && r.clutch && Math.hypot(p.x - r.clutch.x, p.z - r.clutch.z) > 400) continue;
         if (r.state === 'home' && r.homeAt && Math.hypot(p.x - r.homeAt.x, p.z - r.homeAt.z) > 400) continue;   // she won't leave the nest for it
@@ -1389,7 +1411,7 @@ export class Rivals {
       this.lastDeaths = P.deaths;
       if (this.engaged) { this.engaged.setState('roam'); this.engaged.cooldown = 40; this.release(this.engaged); }
     }
-    this.peaceT -= dt;
+    this.peaceT -= dt; this.ownSaidT = (this.ownSaidT || 0) - dt;
     const pw = P.worm, far = this.viewR * 1.05 + 150;
     const away = (r) => Math.hypot(r.head.x - pw.head.x, r.head.z - pw.head.z);
     const guest = this.remoteMode;

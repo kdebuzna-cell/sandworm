@@ -301,7 +301,7 @@ export class Brood {
     if (!pits || !pits.list.length || y.grown) return 1;   // grown and gone: no special feeding
     const x = y.rival ? y.rival.head.x : y.x, z = y.rival ? y.rival.head.z : y.z;
     for (const p of pits.list) {
-      if (p.owner !== P || p.collapsing || p.food < 0.15 || Math.hypot(x - p.x, z - p.z) > p.r) continue;
+      if (p.owner !== P || p.collapsing || p.food < 0.15 || !!y.sib !== !!p.byParent || Math.hypot(x - p.x, z - p.z) > p.r) continue;
       if (y.stage !== 'worm') return 4;
       const R = levelSize(y.level) / 18;
       return Math.max(2, Math.min(5, p.r / (R * 8)));
@@ -315,7 +315,7 @@ export class Brood {
     const reach = y.stage === 'larva' ? 60 : y.stage === 'sandling' ? 250 : 1000;
     let best = null, bd = reach;
     for (const p of pits.list) {
-      if (p.owner !== P || p.collapsing || p.food < 0.15) continue;
+      if (p.owner !== P || p.collapsing || p.food < 0.15 || !!y.sib !== !!p.byParent) continue;   // siblings: only your parent's funnels
       const d = Math.hypot(p.x - y.x, p.z - y.z);
       if (d < bd) { bd = d; best = p; }
     }
@@ -325,7 +325,8 @@ export class Brood {
   // For the HUD: how many of your young are eating at your funnel, or on their way.
   funnelText(list = this.young) {
     const P = this.player, pits = this.world.pits;
-    const mine = pits ? pits.list.filter((p) => p.owner === P && !p.collapsing && p.food >= 0.15) : [];
+    const sib = !!(list[0] && list[0].sib);
+    const mine = pits ? pits.list.filter((p) => p.owner === P && !p.collapsing && p.food >= 0.15 && sib === !!p.byParent) : [];
     if (!mine.length) return '';
     const whose = mine.every((p) => p.byParent === mine[0].byParent) && mine[0].byParent ? `your ${mine[0].byParent}'s` : 'your';
     let eat = 0, coming = 0;
