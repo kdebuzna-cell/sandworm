@@ -381,7 +381,12 @@ export class Brood {
     this.young = this.young.filter((o) => o !== y);
     if (y.stage === 'worm') { P.genes = y.genes || rollGenes(y.pmut || null); P.genes.rolled = true; P.young = false; }
     else { P.genes = { tone: randomTone(), mut: null, traits: [], rolled: false }; P.young = true; P.parentMut = y.pmut || null; }   // it spins the wheel when it becomes a worm
-    this.rivals.clear();
+    const mgr = this.rivals;
+    if (mgr.others && !mgr.remoteMode && mgr.others().length) {
+      // Hosting: your friends' wild worms and giants stay; only yours (family) go.
+      for (const r of mgr.list) if (r.child || r.myMate) r.dispose();
+      mgr.list = mgr.list.filter((r) => !r.removed); mgr.engaged = null; mgr.meal = null; mgr.seeded = false; P.inFight = false;
+    } else mgr.clear();
     for (const o of this.young) o.rival = null;
     P.sex = y.sex; P.mates = []; P.gravid = false; P.dancing = false; P.mating = false; P.takeOverT = 0;
     P.x = y.x; P.z = y.z; P.yaw = y.yaw;

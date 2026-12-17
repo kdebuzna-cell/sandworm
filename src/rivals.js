@@ -964,7 +964,7 @@ export class Rivals {
 
   // Everyone whose worm wild worms should live round: you, and (hosting) your guests.
   wormsOut() {
-    const pw = this.player.stage === 'worm' && this.player.worm, out = pw ? [{ id: 'me', x: pw.head.x, z: pw.head.z, L: pw.L }] : [];
+    const pw = this.player.stage === 'worm' && !this.player.dead && this.player.worm, out = pw ? [{ id: 'me', x: pw.head.x, z: pw.head.z, L: pw.L }] : [];
     if (this.others) for (const o of this.others()) out.push(o);
     return out;
   }
@@ -1374,6 +1374,11 @@ export class Rivals {
 
   update(dt) {
     const P = this.player;
+    if (P.dead) {
+      // Dead (the death screen): hosting, your friends' wild worms carry on; alone, all waits.
+      if (this.others && !this.remoteMode && this.others().length) this.hostAway(dt);
+      return;
+    }
     if (P.stage !== 'worm' || !P.worm) {
       // Hosting, with friends out there as worms: their wild worms carry on without you.
       if (this.others && !this.remoteMode && this.others().length) { this.hostAway(dt); return; }

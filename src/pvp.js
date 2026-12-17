@@ -100,7 +100,7 @@ export class PvP {
   // A blow on your worm, from player `id`.
   take(id, n, yaw, kick, hx, hz, text) {
     const P = this.player, pw = P.worm, f = this.foe(id);
-    if (!pw || P.stage !== 'worm') return;
+    if (!pw || P.stage !== 'worm' || P.dead) return;
     n *= P.maxHp / 100;   // as with wild worms: a hit costs the same share of anyone's health
     P.hp -= n;
     P.kickX = (P.kickX || 0) + Math.sin(yaw) * kick; P.kickZ = (P.kickZ || 0) + Math.cos(yaw) * kick;
@@ -124,7 +124,7 @@ export class PvP {
     const P = this.player, f = this.foe(id), name = f.name || 'The other player';
     if (m.k === 'hit') {
       const nums = ['n', 'yaw', 'kick', 'hx', 'hz'];
-      if (!nums.every((k) => Number.isFinite(m[k])) || P.stage !== 'worm' || !P.worm || P.mating || f.truce > 0) return;
+      if (!nums.every((k) => Number.isFinite(m[k])) || P.stage !== 'worm' || !P.worm || P.dead || P.mating || f.truce > 0) return;
       f.attackedT = this.t;
       if (m.kind === 'clash') f.hitCD = Math.max(f.hitCD, 0.8);   // (so you don't count the same clash twice)
       const text = m.kind === 'clash' ? `Heads clash with ${name}!` : m.kind === 'burst' ? `${name} bursts up into you from below!` : `${name} rams you!`;

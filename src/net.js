@@ -19,6 +19,7 @@
 import * as THREE from 'three';
 import { SmallWorm, bodyLength, paintScars } from './player.js';
 import { groundAt } from './ecology.js';
+import { geneTint } from './genes.js';
 
 const PEER_LIB = 'https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js';
 const PREFIX = 'sndwrm-v1-';
@@ -71,13 +72,17 @@ class Avatar {
   update(dt, now) {
     const s = this.s; if (!s) return;
     const isWorm = s.st === 'worm' && s.L > 0;
+    // Dead (on their death screen): nothing to draw until they carry on as one of their young.
+    if (s.st === 'dead') { if (this.worm) { this.worm.dispose(); this.worm = null; } if (this.marker) this.marker.visible = false; if (this.label) this.label.visible = false; return; }
+    if (this.label) this.label.visible = true;
     // Where it should be now: the last position, carried on a little at its speed.
     const ahead = Math.min(0.3, now - this.recvT);
     const want = this.target.clone().addScaledVector(this.vel, ahead);
     if (isWorm) {
       // A jump (respawn, teleport): a fresh body there, not one stretched across the gap.
       if (this.worm && this.worm.head.distanceTo(want) > Math.max(60, this.worm.len)) { this.worm.dispose(); this.worm = null; }
-      if (!this.worm || Math.abs(this.worm.L - s.L) > 1e-3) this.build(s, want);
+      const gk = s.gn ? JSON.stringify(s.gn) : '';
+      if (!this.worm || Math.abs(this.worm.L - s.L) > 1e-3 || gk !== this.geneKey) this.build(s, want);
       const w = this.worm;
       w.head.lerp(want, 1 - Math.exp(-12 * dt));
       this.yaw += angDiff(s.yaw, this.yaw) * Math.min(1, dt * 10);
@@ -105,9 +110,16 @@ class Avatar {
     const L = s.L, g = groundAt(at.x, at.z);
     this.yaw = s.yaw;
     this.worm = new SmallWorm(this.scene, L, at.x, old ? old.head.y : Math.min(at.y, g - L / 18 * 0.3), at.z, s.yaw,
-      old ? (d) => old.samplePath(d, new THREE.Vector3()) : null);
+      old ? (d) => old.samplePath(d, new THREE.Vector3()) : null, this.tintOf(s));
     if (old) old.dispose();
     this.scarKey = '';   // paint the scars onto the new body
+  }
+  // Their own shade and mutation (sent as s.gn), checked: it's from another browser.
+  tintOf(s) {
+    const g = s.gn;
+    this.geneKey = g ? JSON.stringify(g) : '';
+    if (!g || !Array.isArray(g.t) || g.t.length !== 3 || !g.t.every((v) => Number.isFinite(v) && v > 0.5 && v < 1.6)) return null;
+    return geneTint({ tone: g.t, mut: ['black', 'rust', 'albino'].includes(g.m) ? g.m : null, traits: [] });
   }
   updateLabel(isWorm) {
     const text = this.name + (this.s && this.s.st === 'worm' ? `  ${bodyLength(this.s.L)} m` : '');
@@ -309,8 +321,8 @@ export class Net {
 
   // Your worm, as the others see it.
   myState() {
-    const P = this.player, w = P.worm, isWorm = P.stage === 'worm' && w && !P.gulped;
-    const s = { st: isWorm ? 'worm' : P.stage, sex: P.sex, lv: P.level || 0, x: r2(P.x), y: r2(P.y || 0), z: r2(P.z), yaw: r2(P.yaw || 0) };
+    const P = this.player, w = P.worm, isWorm = P.stage === 'worm' && w && !P.gulped && !P.dead;
+    const s = { st: P.dead ? 'dead' : isWorm ? 'worm' : P.stage, sex: P.sex, lv: P.level || 0, x: r2(P.x), y: r2(P.y || 0), z: r2(P.z), yaw: r2(P.yaw || 0) };
     if (isWorm) {
       s.L = w.L; s.h = [r2(w.head.x), r2(w.head.y), r2(w.head.z)]; s.dp = P.deep ? 1 : 0;
       s.o = r2(P.netOpen || 0); s.rr = r2(P.netRear || 0);
@@ -319,6 +331,7 @@ export class Net {
       if (s.ps && w.pose2) s.ps2 = flat(w.pose2);
       s.hp = Math.max(0, Math.round(P.hp / P.maxHp * 100));
       s.dn = P.dancing ? 1 : 0; s.mt = P.mating ? 1 : 0; s.gv = P.gravid ? 1 : 0;
+      if (P.genes) s.gn = { t: (P.genes.tone || [1, 1, 1]).map(r2), m: P.genes.mut || null };   // your shade and mutation (genes.js)
       s.sc = (P.scars || []).map((c) => [r2(c.u), r2(c.ang), r2(c.size), c.type, r2(Math.min(600, c.age || 0)), r2(c.seed)]);
     }
     return s;

@@ -395,7 +395,7 @@ export class Mating {
     } else {
       // He stays with you, and drives off any other worm that comes near.
       r.setState('escort'); r.escortT = 0; r.flee = false;
-      P.gravid = true; P.eggFather = (r.scars || []).length;
+      P.gravid = true; P.eggFather = (r.scars || []).length; P.eggFatherMut = null;
       P.say('You mated! He stays close and will drive off other worms. Now dive (Z) and press G to lay your eggs deep in the sand.', 8);
     }
   }
@@ -410,7 +410,7 @@ export class Mating {
     P.gravid = false;
     P.layingT = 7.5; P.speed = 0;   // you lie still while they come out
     const c = this.world.brood.layFrom(w, 'player');
-    c.father = P.eggFather || 0; c.pmut = P.genes ? P.genes.mut : null;   // your mutation may pass to your young (genes.js)
+    c.father = P.eggFather || 0; c.pmut = ((m) => m.length ? m[Math.floor(Math.random() * m.length)] : null)([P.genes && P.genes.mut, P.eggFatherMut].filter(Boolean));   // either parent's mutation may pass to your young (genes.js)
     P.say(`You hold still as ${c.n} eggs pour out of you near your tail, into a heap deep in the sand. Then guard them: stay within 300 m for 2 minutes until they hatch.`, 8);
   }
 
@@ -797,6 +797,7 @@ export class Mating {
     if (this.world.sfx) this.world.sfx.play('gulp', 0.4);
     if (P.sex === 'F') {
       P.gravid = true; P.eggFather = p.scars || 0;
+      const gm = p.o && p.o.s && p.o.s.gn ? p.o.s.gn.m : null; P.eggFatherMut = ['black', 'rust', 'albino'].includes(gm) ? gm : null;   // a friend's mutation can pass on too
       P.say(`You mated with ${p.name}! Now dive (Z) and press G to lay your eggs deep in the sand. They're ${p.name}'s young too: guard them together.`, 8);
     } else P.say(`You mated with ${p.name}! She'll lay your eggs deep in the sand: help her guard them.`, 8);
   }

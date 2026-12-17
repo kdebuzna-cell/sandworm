@@ -615,6 +615,8 @@ function step(dt, now, live) {
     }
     if (zoomTo) { rig.dist += (zoomTo - rig.dist) * Math.min(1, dt * 1.5); if (Math.abs(zoomTo - rig.dist) < 0.05 * zoomTo) zoomTo = 0; }
   }
+  // Hosting and dead (the death screen): the wild worms round your friends carry on.
+  else if (player.dead && net.mode === 'host') { world.rivals.viewR = farR; world.rivals.update(dt); }
   input.action = false; input.dive = false; input.lurk = false;
   const cx = playing ? player.x : rig.x, cz = playing ? player.z : rig.z;
   world.swarm.setCentre(cx, cz, playing ? player.swarmRadius() : 30);
