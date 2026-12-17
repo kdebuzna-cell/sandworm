@@ -501,7 +501,8 @@ function playerHud() {
   if (ws) s += `<b style="color:#ffb27a">Tremor</b>: a giant ${Math.round(ws.d)} m away<br>`;
   if (p.hunted) s += '<b style="color:#ff8a70">A sandling is coming for you! Space to burrow</b><br>';
   if (p.inWater && p.stage === 'worm') s += '<b style="color:#ff8a70">WATER! It burns — get out!</b><br>';
-  if (p.msgT > 0) s += `<div class="msg">${p.msg}</div>`;
+  // Newest on top; older ones below, fading, and each fades out in its last second.
+  (p.msgs || []).forEach((m, i) => { s += `<div class="msg${i ? ' old' : ''}" style="opacity:${((i ? (i === 1 ? 0.6 : 0.4) : 1) * Math.min(1, m.t)).toFixed(2)}">${m.text}</div>`; });
   if (flashTime > 0) s += `<b>${flashText}</b><br>`;
   return s + `<span class="dim">${fps} fps · P: watch the desert · V: sense map</span>`;
 }

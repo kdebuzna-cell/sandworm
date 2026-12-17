@@ -465,7 +465,7 @@ export class Player {
 
     this.x = 0; this.z = 0; this.y = 0; this.yaw = 0; this.speed = 0; this._vel = new THREE.Vector3();
     this.stamina = 1;
-    this.msg = ''; this.msgT = 0;
+    this.msg = ''; this.msgT = 0; this.msgs = [];
     this.deaths = 0;
     this.genes = freshGenes();   // your shade, mutation and traits (genes.js)
     this.sense = null;       // { x, z, label } — where the sense arrow points
@@ -473,7 +473,15 @@ export class Player {
     this.setStage('plankton');
   }
 
-  say(text, time = 4) { this.msg = text; this.msgT = time; }
+  // Messages stack: the newest on top, older ones pushed down below it and
+  // faded (main.js), each staying its own time (+3 s, so there's time to read).
+  // The same message again (or a running one, like a count) just replaces the top one.
+  say(text, time = 4) {
+    const t = time + 3, list = this.msgs || (this.msgs = []), top = list[0];
+    if (top && (top.text === text || top.text.slice(0, 14) === String(text).slice(0, 14))) { top.text = text; top.t = Math.max(top.t, t); }
+    else { list.unshift({ text, t }); if (list.length > 3) list.length = 3; }
+    this.msg = text; this.msgT = list[0].t;
+  }
 
   setStage(s) {
     this.stage = s;
@@ -682,7 +690,9 @@ export class Player {
 
   update(dt, input, camYaw) {
     if (!this.placed) this.place();
-    this.msgT -= dt; this.takeOverT = (this.takeOverT || 0) - dt; this.layingT = (this.layingT || 0) - dt; this.gulpCD = (this.gulpCD || 0) - dt;
+    this.msgT -= dt;
+    if (this.msgs && this.msgs.length) { for (const m of this.msgs) m.t -= dt; this.msgs = this.msgs.filter((m) => m.t > 0); }
+    this.takeOverT = (this.takeOverT || 0) - dt; this.layingT = (this.layingT || 0) - dt; this.gulpCD = (this.gulpCD || 0) - dt;
     if (this.gulped) { this.updateGulped(dt, input); return; }
     if (this.stage === 'plankton') this.updatePlankton(dt, input, camYaw);
     else if (this.stage === 'morph') this.updateMorph(dt);
