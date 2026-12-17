@@ -29,15 +29,16 @@
 //                them), and go off when the fuse runs out or a worm touches
 //                them. Deep under the sand, the sand takes most of the blast.
 // Bullets: an average patrol (1–2 jeep guns, 2–3 rifles) firing nonstop
-// takes about 900/length % of your health per 10 s (60% at 15 m, 15% at
-// 60 m, 6% at 149 m): measured as 600/length on 2026-12-16, then raised 50%.
+// takes about 1350/length % of your health per 10 s (about 90% at 15 m,
+// 22% at 60 m, 9% at 149 m): measured as 600/length on 2026-12-16, then
+// raised 50% twice.
 //
 // Three patrols in ten bring a rocket truck (rocketTruck.js). It stops, drops
 // its jacks, swings its launcher round and fires one rocket at a time: you
 // feel the rumble just before. The rocket climbs to 70 m, turns over and homes
 // on any part of you showing above the sand. Get all of you under before it
-// arrives and it hits the sand instead; a worm under 10 m it kills outright,
-// bigger ones it badly hurts.
+// arrives and it hits the sand instead; a worm 25 m or shorter it kills
+// outright, bigger ones it badly hurts (90% of your health … 55% from 150 m).
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { surfaceInfo } from './terrain.js';
@@ -64,7 +65,7 @@ const MAX_PATROLS = 2;
 const SPAWN_MIN = 900, SPAWN_MAX = 1400, GONE = 3000;
 const SIGHT = 280;                 // they spot a worm at the surface this close
 const RIFLE_RANGE = 190, GUN_RANGE = 260;
-const RIFLE_DMG = 7.5, GUN_DMG = 12;  // health per bullet that hits (before the size factor); 50% up on 5 and 8 (user, 2026-12-16)
+const RIFLE_DMG = 11.25, GUN_DMG = 18;  // health per bullet that hits (before the size factor); 2.25× the old 5 and 8 (user raised it 50% twice, 2026-12-16)
 const BULLET_SPEED = 420;
 const WALK = 1.4, RUN = 4.6, DRIVE = 4, FLEE_DRIVE = 15;
 const LOSE_SIGHT = 8;              // seconds without seeing the worm before they give up
@@ -763,8 +764,8 @@ export class Patrols {
     this.blast(q.x, q.y, q.z, 1.3);
     P.shake = Math.max(P.shake || 0, 1.3);
     if (this.world.sfx) this.world.sfx.play('hit', 1);
-    if (len < 10) { P.hp = 0; P.die('A rocket blew you apart! You crawl away to recover.'); return; }
-    const n = P.maxHp * clamp(0.6 - 0.3 * (len - 10) / 140, 0.3, 0.6);   // 60% of your health at 10 m … 30% from 150 m
+    if (len <= 25) { P.hp = 0; P.die('A rocket blew you apart! You crawl away to recover.'); return; }
+    const n = P.maxHp * clamp(0.9 - 0.35 * (len - 25) / 125, 0.55, 0.9);   // kills up to 25 m; 90% of your health just over … 55% from 150 m (user, 2026-12-16)
     P.hp -= n;
     if (P.hp <= 0) { P.hp = 0; P.die('A rocket drove you down. You crawl away to recover.'); return; }
     P.say(`The rocket slams into your ${u > 0.6 ? 'tail' : u < 0.2 ? 'head' : 'body'} where it showed above the sand! (−${Math.round(n)} health)`, 4);
