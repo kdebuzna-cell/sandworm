@@ -1,4 +1,4 @@
-// Sound, all made in code (no recordings): wind that howls in a sandstorm,
+// Sound, all made in code (no recordings), from soft pink and brown noise: wind that howls in a sandstorm,
 // sand hissing past as you swim, a deep rumble under the sand, the drone of a
 // working harvester, the beat of thumpers, and one-off sounds for bites,
 // rams, roars, crunches and gulps. Starts on the first click (browsers only
@@ -13,21 +13,48 @@ export class Sound {
     const AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) return;
     const c = this.ctx = new AC();
-    this.master = c.createGain(); this.master.gain.value = this.muted ? 0 : 0.8; this.master.connect(c.destination);
-    // Two seconds of white noise, looped, feeds the steady sounds.
-    const buf = c.createBuffer(1, c.sampleRate * 2, c.sampleRate), d = buf.getChannelData(0);
-    for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
-    this.noise = buf;
-    const loop = (type, freq, q) => {
+    // Everything goes through a gentle top cut (no fizz) and a compressor that
+    // rounds off loud peaks when many sounds pile up.
+    this.master = c.createGain(); this.master.gain.value = this.muted ? 0 : 0.8;
+    const top = c.createBiquadFilter(); top.type = 'lowpass'; top.frequency.value = 6500; top.Q.value = 0.5;
+    const comp = c.createDynamicsCompressor();
+    comp.threshold.value = -18; comp.knee.value = 12; comp.ratio.value = 4; comp.attack.value = 0.01; comp.release.value = 0.25;
+    this.master.connect(top); top.connect(comp); comp.connect(c.destination);
+    // Four seconds of noise, looped. Pink noise (softer, more like real sand
+    // and wind than white noise's fizz) and brown noise (deep, for weight).
+    const n = c.sampleRate * 4;
+    const pink = c.createBuffer(1, n, c.sampleRate), pd = pink.getChannelData(0);
+    const brown = c.createBuffer(1, n, c.sampleRate), bd = brown.getChannelData(0);
+    let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0, last = 0;
+    for (let i = 0; i < n; i++) {
+      const w = Math.random() * 2 - 1;
+      b0 = 0.99886 * b0 + w * 0.0555179; b1 = 0.99332 * b1 + w * 0.0750759; b2 = 0.969 * b2 + w * 0.153852;
+      b3 = 0.8665 * b3 + w * 0.3104856; b4 = 0.55 * b4 + w * 0.5329522; b5 = -0.7616 * b5 - w * 0.016898;
+      pd[i] = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + w * 0.5362) * 0.11; b6 = w * 0.115926;
+      last = (last + 0.02 * w) / 1.02; bd[i] = last * 3.5;
+    }
+    this.noise = pink; this.brown = brown;
+    const loop = (buf, type, freq, q) => {
       const s = c.createBufferSource(); s.buffer = buf; s.loop = true;
       const f = c.createBiquadFilter(); f.type = type; f.frequency.value = freq; if (q) f.Q.value = q;
       const g = c.createGain(); g.gain.value = 0;
-      s.connect(f); f.connect(g); g.connect(this.master); s.start();
-      return { g, f };
+      s.connect(f); f.connect(g); g.connect(this.master); s.start(0, Math.random() * 3);
+      return { g, f, s };
     };
-    this.wind = loop('lowpass', 500);
-    this.hiss = loop('bandpass', 1800, 0.7);
-    this.rumble = loop('lowpass', 110);
+    this.wind = loop(pink, 'lowpass', 500);
+    // Swimming through sand: a soft 'shhh' (pink noise with its lowest and
+    // highest parts cut) over a deep pour of brown noise, swelling and easing
+    // slowly as the body pushes through, instead of a steady hiss.
+    this.hiss = loop(pink, 'lowpass', 900, 0.6);
+    const hp = c.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 160;
+    this.hiss.s.disconnect(); this.hiss.s.connect(hp); hp.connect(this.hiss.f);
+    this.pour = loop(brown, 'lowpass', 420, 0.5);
+    this.swell = c.createGain(); this.swell.gain.value = 0.75;
+    const lfo = c.createOscillator(); lfo.frequency.value = 0.9; const lg = c.createGain(); lg.gain.value = 0.25;
+    lfo.connect(lg); lg.connect(this.swell.gain); lfo.start(); this.swellLfo = lfo;
+    for (const l of [this.hiss, this.pour]) { l.g.disconnect(); l.g.connect(this.swell); }
+    this.swell.connect(this.master);
+    this.rumble = loop(brown, 'lowpass', 110);
     // Harvester: two low saw tones beating against each other.
     const dg = c.createGain(); dg.gain.value = 0;
     const df = c.createBiquadFilter(); df.type = 'lowpass'; df.frequency.value = 260;
@@ -46,9 +73,12 @@ export class Sound {
   levels(o) {
     if (!this.ctx) return;
     const t = this.ctx.currentTime;
-    this.wind.g.gain.setTargetAtTime(0.05 + 0.45 * o.storm, t, 0.4);
+    this.wind.g.gain.setTargetAtTime(0.03 + 0.27 * o.storm, t, 0.4);
     this.wind.f.frequency.setTargetAtTime(400 + 900 * o.storm + 150 * Math.sin(t * 0.7), t, 0.5);
-    this.hiss.g.gain.setTargetAtTime(0.22 * o.hiss, t, 0.15);
+    this.hiss.g.gain.setTargetAtTime(0.17 * o.hiss, t, 0.25);
+    this.hiss.f.frequency.setTargetAtTime(900 + 1100 * o.hiss, t, 0.3);
+    this.pour.g.gain.setTargetAtTime(0.09 * o.hiss, t, 0.3);
+    this.swellLfo.frequency.setTargetAtTime(0.5 + 0.8 * o.hiss, t, 0.5);
     this.rumble.g.gain.setTargetAtTime(0.7 * o.rumble, t, 0.2);
     this.drone.g.gain.setTargetAtTime(0.12 * o.drone, t, 0.3);
   }
@@ -89,20 +119,20 @@ export class Sound {
         break;
       }
       case 'crunch':  // chewing up wreckage
-        for (let i = 0; i < 5; i++) this.burst('bandpass', rnd(900, 2200), 0.06, 0.35 * vol, 2, i * rnd(0.04, 0.07));
+        for (let i = 0; i < 5; i++) this.burst('bandpass', rnd(450, 1100), 0.07, 0.4 * vol, 1.1, i * rnd(0.04, 0.07));
         break;
       case 'gulp':    // swallowing someone
         this.tone('sine', 260, 110, 0.22, 0.4 * vol); this.burst('lowpass', 600, 0.15, 0.2 * vol); break;
       case 'boom':    // a harvester blows apart
-        this.tone('sine', 60, 22, 1.6, 0.9 * vol); this.burst('lowpass', 260, 2.2, 0.9 * vol); this.burst('bandpass', 1500, 0.4, 0.4 * vol, 0.6, 0.05); break;
+        this.tone('sine', 60, 22, 1.6, 0.9 * vol); this.burst('lowpass', 260, 2.2, 0.9 * vol); this.burst('bandpass', 900, 0.4, 0.4 * vol, 0.6, 0.05); break;
       case 'shot':    // a rifle or a mounted gun, some way off
-        this.burst('bandpass', rnd(1400, 2200), 0.07, 0.5 * vol, 1.2); this.tone('sine', 140, 60, 0.12, 0.3 * vol); break;
+        this.burst('bandpass', rnd(800, 1300), 0.09, 0.45 * vol, 0.9); this.tone('sine', 140, 60, 0.14, 0.3 * vol); break;
       case 'tick':    // an explosive charge ticking in the sand
-        this.tone('square', 1900, 1750, 0.035, 0.1 * vol); break;
+        this.tone('triangle', 1250, 1150, 0.04, 0.09 * vol); break;
       case 'rumble':  // a rocket truck about to fire: a low, building rumble
         this.tone('sine', 38, 55, 2.4, 0.7 * vol); this.burst('lowpass', 140, 2.4, 0.6 * vol); break;
       case 'launch':  // a rocket leaving its tube
-        this.burst('bandpass', 700, 1.4, 0.6 * vol, 0.7); this.tone('sawtooth', 160, 520, 0.9, 0.12 * vol); this.burst('lowpass', 300, 0.5, 0.5 * vol); break;
+        this.burst('lowpass', 900, 1.4, 0.35 * vol, 0.7); this.tone('triangle', 160, 520, 0.9, 0.14 * vol); this.burst('lowpass', 300, 0.5, 0.5 * vol); break;
       case 'click':   // menu
         this.tone('triangle', 520, 380, 0.08, 0.15 * vol); break;
     }
