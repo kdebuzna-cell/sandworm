@@ -148,7 +148,7 @@ export function toneAt(x, z) {
 // sand-sea floor (0 m) it stays bare, so mountains are rock to their foot and
 // can't be climbed up a dune banked against them; round their foot the dunes
 // slope down into the rock. (chunks.js does the same when it builds the ground.)
-const sandOnRock = (sand, bed) => Math.min(sand, bed - 0.5 + 3 * Math.max(0, -bed));
+const sandOnRock = (sand, bed) => Math.min(sand, bed - 0.5 + 15 * Math.max(0, -bed));
 
 export function surfaceInfo(x, z) {
   const bed = bedrockHeight(x, z);

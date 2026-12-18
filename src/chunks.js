@@ -33,7 +33,7 @@ function buildGeometry(ix, iz, res) {
       const x = x0 + (i - 1) * step, z = z0 + (j - 1) * step;
       const k = j * G + i;
       // (sand kept off mountainsides, as in terrain.js surfaceInfo)
-      const b = bedrockHeight(x, z), s = Math.min(sandHeight(x, z), b - 0.5 + 3 * Math.max(0, -b));
+      const b = bedrockHeight(x, z), s = Math.min(sandHeight(x, z), b - 0.5 + 15 * Math.max(0, -b));
       sand[k] = s; bed[k] = b; surf[k] = s > b ? s : b;
     }
   }
