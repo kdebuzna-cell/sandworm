@@ -28,7 +28,7 @@ import { Patrols } from './patrols.js';
 import { Sound } from './audio.js';
 import { readSave, writeSave, clearSave, applySave, describe as describeSave, canSave } from './save.js';
 import { showCards, wormPicture, geneBadges, geneWords } from './cards.js';
-import { freshGenes } from './genes.js';
+import { freshGenes, MUTATIONS, MUTATION_KEYS, TRAITS, TRAIT_KEYS } from './genes.js';
 
 // ---------- renderer & scene ----------
 const renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -125,6 +125,70 @@ document.addEventListener('fullscreenchange', refocus);
 document.addEventListener('webkitfullscreenchange', refocus);
 window.addEventListener('focus', refocus);
 window.addEventListener('resize', refocus);
+// The worm creator (user, 2026-12-18): Ctrl/Cmd + Shift + Y, on the home
+// screen or in the game. Pick gender, up to two traits and a mutation; Save
+// puts a new level 1 sandworm in an empty save slot.
+let creator = null;
+function openCreator() {
+  if (creator) return;
+  const st = { sex: 'M', traits: [], mut: null, tone: freshGenes().tone };
+  const el = creator = document.createElement('div');
+  el.style.cssText = 'position:fixed;inset:0;z-index:90;display:flex;align-items:center;justify-content:center;background:rgba(20,8,2,.75);font-family:system-ui,-apple-system,sans-serif;color:#fff4e6';
+  const chip = (on, label, data, title = '') => `<button data-k="${data}" title="${esc(title)}" style="font:inherit;font-size:14px;cursor:pointer;margin:3px;padding:7px 11px;border-radius:9px;border:2px solid ${on ? '#e9a77c' : 'rgba(255,244,230,.2)'};background:${on ? 'rgba(233,167,124,.25)' : 'rgba(255,244,230,.06)'};color:#fff4e6">${label}</button>`;
+  const render = () => {
+    const genes = { tone: st.tone, mut: st.mut, traits: st.traits.slice(), rolled: true };
+    const free = freeSlots();
+    el.innerHTML = `<div style="background:rgba(40,20,9,.97);border-radius:16px;padding:20px 24px;width:min(560px,92vw);max-height:90vh;overflow:auto;box-shadow:0 10px 40px rgba(0,0,0,.5)">
+      <div style="font-size:22px;font-weight:800;margin-bottom:4px">Create a worm</div>
+      <div style="opacity:.7;font-size:13px;margin-bottom:10px">A new level 1 sandworm, saved in an empty slot. Esc closes.</div>
+      <div style="text-align:center;margin:6px 0"><img src="${wormPicture({ L: levelSize(1), genes, scars: [] })}" alt="" style="max-width:100%;height:150px;object-fit:contain"></div>
+      <div style="margin-top:8px;font-weight:700">Gender</div>
+      ${chip(st.sex === 'M', 'Male', 'sex:M')}${chip(st.sex === 'F', 'Female', 'sex:F')}
+      <div style="margin-top:10px;font-weight:700">Traits <span style="font-weight:400;opacity:.7">(up to 2)</span></div>
+      ${TRAIT_KEYS.map((k) => chip(st.traits.includes(k), `${TRAITS[k].name} <span style="opacity:.7">${TRAITS[k].text}</span>`, 'tr:' + k)).join('')}
+      <div style="margin-top:10px;font-weight:700">Mutation</div>
+      ${chip(!st.mut, 'None', 'mut:')}${MUTATION_KEYS.map((k) => chip(st.mut === k, `<span style="display:inline-block;width:11px;height:11px;border-radius:50%;background:${MUTATIONS[k].color};border:1px solid rgba(255,244,230,.5);vertical-align:-1px;margin-right:5px"></span>${MUTATIONS[k].name}`, 'mut:' + k, MUTATIONS[k].text)).join('')}
+      <div style="margin-top:16px;display:flex;gap:10px;align-items:center">
+        <button data-k="save" ${free.length ? '' : 'disabled'} style="font:inherit;font-weight:700;font-size:17px;cursor:pointer;padding:10px 22px;border:none;border-radius:11px;background:${free.length ? '#e9a77c' : '#6a5548'};color:#3a1d0c">Save</button>
+        <button data-k="close" style="font:inherit;font-size:16px;cursor:pointer;padding:10px 18px;border:none;border-radius:11px;background:rgba(255,244,230,.14);color:#fff4e6">Cancel</button>
+        <span style="font-size:13px;opacity:.8">${free.length ? `Goes in slot ${free[0]}.` : 'Your save slots are full: delete one on the home screen first.'}</span>
+      </div></div>`;
+  };
+  el.addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-k]');
+    if (!b) { if (e.target === el) closeCreator(); return; }
+    const [k, v] = b.dataset.k.split(':');
+    if (world.sfx) world.sfx.play('click');
+    if (k === 'sex') st.sex = v;
+    else if (k === 'tr') st.traits = st.traits.includes(v) ? st.traits.filter((t) => t !== v) : [...st.traits, v].slice(-2);
+    else if (k === 'mut') st.mut = v || null;
+    else if (k === 'close') return closeCreator();
+    else if (k === 'save') {
+      const slot = freeSlots()[0];
+      if (!slot) return;
+      writeSave({
+        placed: true, slot, world: { brood: { toJSON: () => ({ young: [], clutches: [] }) }, rivals: null },
+        sex: st.sex, stage: 'worm', x: undefined, z: undefined, yaw: 0, deaths: 0, level: 1, xp: 0, hp: undefined,
+        genes: { tone: st.tone, mut: st.mut, traits: st.traits.slice(), rolled: true }, young: false, parentMut: null,
+        scars: [], passive: player.passive, noDig: player.noDig,
+      });
+      closeCreator();
+      if (atHome) { showHome(); if (!document.getElementById('home-slots').classList.contains('hidden')) openSlots(slot - 1); }
+      if (!atHome) player.say(`Your new worm is saved in slot ${slot}. Open it from "Your worms" on the home screen.`, 5);
+      return;
+    }
+    render();
+  });
+  render();
+  document.body.appendChild(el);
+}
+function closeCreator() { if (creator) { creator.remove(); creator = null; } }
+window.addEventListener('keydown', (e) => {
+  if (e.shiftKey && (e.ctrlKey || e.metaKey) && e.code === 'KeyY') { e.preventDefault(); e.stopImmediatePropagation(); creator ? closeCreator() : openCreator(); return; }
+  if (!creator) return;
+  if (e.key === 'Escape') closeCreator();
+  e.stopImmediatePropagation();   // no game keys while it's open
+}, true);
 window.addEventListener('keydown', (e) => {
   if (typing(e.target) || atHome) return;
   if (e.target !== document.body && e.target.offsetParent === null && (e.key === ' ' || e.key === 'Enter')) { e.preventDefault(); refocus(); }   // a hidden button keeps the focus: don't press it again
