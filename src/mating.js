@@ -89,8 +89,11 @@ export class Mating {
   mutBonus() { const g = this.player.genes; return g && g.mut ? 0.1 : 0; }
   // Mates pair for life: once the last eggs have hatched (and the 5 minutes
   // after mating are up), your mate is ready to mate with you again.
-  eggsWaiting() { const B = this.world.brood; return !!(B && B.clutches.some((c) => !c.done)); }
-  mateReady(m) { return !!m && !m.removed && m.myMate && !(m.courtCD > 0) && !this.eggsWaiting() && adult(m.L) && adult(this.player.worm.L); }
+  // Only that mate's own eggs hold a mate back (user, 2026-12-17): eggs she
+  // laid (a wild female guards them), or yours that he fathered. Your other
+  // mates are free to mate with you meanwhile.
+  eggsWaiting(m) { const B = this.world.brood; return !!(B && m && B.clutches.some((c) => !c.done && (c.guard === m || c.sire === m))); }
+  mateReady(m) { return !!m && !m.removed && m.myMate && !(m.courtCD > 0) && !this.eggsWaiting(m) && adult(m.L) && adult(this.player.worm.L); }
   // A mate's courtship that came to nothing: back to keeping you (or her nest) company.
   backToMate(r) { if (r.sex === 'M') { r.setState('escort'); r.flee = false; } else r.backHome(); r.cooldown = 0; }
   // A male coming to fight you (a female) or your mate, who may think better
@@ -140,10 +143,10 @@ export class Mating {
     const sr = this.suitorR, mate = sr && sr.myMate && sr.state === 'suitor' ? sr : (P.mates || []).find((m) => this.mateReady(m) && Math.hypot(m.head.x - P.worm.head.x, m.head.z - P.worm.head.z) < this.courtRange() * 1.5);
     if (mate) { const he = mate.sex === 'F' ? 'she' : 'he'; P.say(`You rear up and dance for your mate: ${mate === sr ? `${he} wants another clutch too! Keep dancing while ${he} comes close.` : `if ${he} sees you, ${he}'ll dance back for another clutch.`} K again to stop.`, 6); return; }
     // You have a mate, but they can't answer this dance: say why.
-    const m0 = (P.mates || []).find((m) => m && !m.removed && m.myMate);
+    const m0 = (P.mates || []).filter((m) => m && !m.removed && m.myMate).sort((a, b) => Math.hypot(a.head.x - P.worm.head.x, a.head.z - P.worm.head.z) - Math.hypot(b.head.x - P.worm.head.x, b.head.z - P.worm.head.z))[0];
     if (m0) {
       const he = m0.sex === 'F' ? 'she' : 'he', d = Math.hypot(m0.head.x - P.worm.head.x, m0.head.z - P.worm.head.z), left = Math.ceil(m0.courtCD || 0);
-      const why = this.eggsWaiting() ? `your mate won't mate again until your eggs have hatched`
+      const why = this.eggsWaiting(m0) ? `your nearest mate won't mate again until ${m0.sex === 'F' ? 'her' : 'his'} eggs with you have hatched`
         : left > 0 ? `your mate isn't ready for another clutch yet (about ${left > 90 ? Math.ceil(left / 60) + ' min' : left + ' s'})`
         : !adult(m0.L) ? `your mate is still too young`
         : `your mate is too far away to see you (${d >= 1000 ? (d / 1000).toFixed(1) + ' km' : Math.round(d) + ' m'}): get closer`;
@@ -245,7 +248,7 @@ export class Mating {
       if (mate && this.hintT <= 0) {
         this.hintT = 15;
         const left = Math.ceil(mate.courtCD || 0);
-        P.say(this.eggsWaiting() ? 'Your mate won\'t mate again until your eggs have hatched.'
+        P.say(this.eggsWaiting(mate) ? `This mate won't mate again until ${mate.sex === 'F' ? 'her' : 'his'} eggs with you have hatched. Your other mates can.`
           : left > 0 ? `Your mate isn't ready to mate again yet: ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')} left.` : 'Your mate is busy right now.', 5);
         return;
       }
@@ -446,7 +449,7 @@ export class Mating {
     } else {
       // He stays with you, and drives off any other worm that comes near.
       r.setState('escort'); r.escortT = 0; r.flee = false;
-      P.gravid = true; P.eggFather = (r.scars || []).length; P.eggFatherMut = null; P.eggFatherName = null;
+      P.gravid = true; P.eggFather = (r.scars || []).length; P.eggFatherMut = null; P.eggFatherName = null; P.eggSire = r;
       P.say(again ? `You mated with your mate again (clutch ${r.clutchesWith} together)! Dive (Z) and press G to lay your eggs.`
         : 'You mated! He stays close and will drive off other worms. Worms pair for life: once these eggs hatch he\'ll court you again. Now dive (Z) and press G to lay your eggs deep in the sand.', 8);
     }
@@ -462,6 +465,7 @@ export class Mating {
     P.gravid = false;
     P.layingT = 7.5; P.speed = 0;   // you lie still while they come out
     const c = this.world.brood.layFrom(w, 'player');
+    c.sire = P.eggSire || null; P.eggSire = null;
     c.father = P.eggFather || 0; c.co = P.eggFatherName || null; c.pmut = ((m) => m.length ? m[Math.floor(Math.random() * m.length)] : null)([P.genes && P.genes.mut, P.eggFatherMut].filter(Boolean));   // either parent's mutation may pass to your young (genes.js)
     P.say(`You hold still as ${c.n} eggs pour out of you near your tail, into a heap deep in the sand. Then guard them: stay within 300 m for 2 minutes until they hatch.`, 8);
   }
