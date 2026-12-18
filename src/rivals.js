@@ -1260,7 +1260,7 @@ export class Rivals {
     this.peaceT = 180;
     const sc = P.addScars(this.fightLog); this.fightLog = null;
     const forHer = this.world.mating && this.world.mating.contest && this.world.mating.contest.m === r;
-    P.rewardNote = `You ${forHer ? 'beat the rival male' : 'drove the rival off'}! +${RIVAL_LEVELS} levels.${forHer ? ' She saw it all: dance for her now (K), 95% chance she says yes.' : ' This patch is yours for now.'}${sc ? ` The fight left you ${sc === 1 ? 'a scar' : sc + ' scars'}.` : ''}`;
+    P.rewardNote = `You ${forHer ? 'beat the rival male' : 'drove the rival off'}! +${RIVAL_LEVELS} levels.${forHer ? ' She saw it all: dance for her now (K), 95% chance she says yes.' : ' This patch is yours for now.'}${sc ? ` Once you've healed, the fight will leave you ${sc === 1 ? 'a scar' : sc + ' scars'}.` : ''}`;
     P.say(P.rewardNote, 6);
   }
 
@@ -1279,8 +1279,8 @@ export class Rivals {
     const MC = this.world.mating && this.world.mating.contest;
     if (MC && MC.m === r) MC.lost = true;
     const sc = P.addScars(this.fightLog); this.fightLog = null;
-    if (MC && MC.m === r) { P.say(`The rival male beat you (−${Math.round(loss)} growth), and she leaves with him. Swim away and recover.${sc ? ` The fight left you ${sc === 1 ? 'a scar' : sc + ' scars'}.` : ''}`, 6); return; }
-    P.say(`The rival beat you and drove you off its patch (−${Math.round(loss)} growth). Swim away and recover.${sc ? ` The fight left you ${sc === 1 ? 'a scar' : sc + ' scars'}.` : ''}`, 6);
+    if (MC && MC.m === r) { P.say(`The rival male beat you (−${Math.round(loss)} growth), and she leaves with him. Swim away and recover.${sc ? ` Once you've healed, the fight will leave you ${sc === 1 ? 'a scar' : sc + ' scars'}.` : ''}`, 6); return; }
+    P.say(`The rival beat you and drove you off its patch (−${Math.round(loss)} growth). Swim away and recover.${sc ? ` Once you've healed, the fight will leave you ${sc === 1 ? 'a scar' : sc + ' scars'}.` : ''}`, 6);
   }
 
   // A new wild worm, out where you can't see it, in whichever size range is

@@ -528,7 +528,7 @@ export class Brood {
     P.sex = y.sex; P.mates = []; P.gravid = false; P.dancing = false; P.mating = false; P.takeOverT = 0;
     P.x = y.x; P.z = y.z; P.yaw = y.yaw;
     if (y.stage === 'worm') {
-      P.debugStage('worm', y.level); P.xp = y.xp; P.scars = []; P.applyScars();
+      P.debugStage('worm', y.level); P.xp = y.xp; P.scars = []; P.scarsPending = []; P.applyScars();
       if (this.world.mating) this.world.mating.amt = 0;
     } else if (y.stage === 'sandling') { P.debugStage('maker'); P.fed = Math.max(1, y.g * 45); }
     else { P.debugStage('plankton'); P.growth = Math.max(1, y.g * 100); }

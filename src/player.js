@@ -703,7 +703,7 @@ export class Player {
       this.rebuildWorm(L, p.x, p.z);
       this.deep = false; this.hp = Math.max(1, this.hp - this.maxHp * 0.5); this.healWait = 8;
       const n = this.addScars({ taken: this.maxHp, hits: [], rivalR: gR * 0.35 });
-      this.say(`You tore your way out of the giant's throat! It cost you half your health and left ${n} deep scars, but you're still ${bodyLength(L)} m long. Get away before it turns!`, 8);
+      this.say(`You tore your way out of the giant's throat! It cost you half your health (${n} deep scars once you heal), but you're still ${bodyLength(L)} m long. Get away before it turns!`, 8);
       return;
     }
     // Digested: down to the level at half your length.
@@ -959,12 +959,20 @@ export class Player {
 
   // Scars from rival fights (see rivals.js): the more of your health a fight
   // cost you, the more it leaves, where the hardest blows landed. Win or lose.
+  // They show once you're back to full health (user, 2026-12-18): until then
+  // they wait in scarsPending (saved with the rest, see save.js).
   addScars(log) {
     if (!log || !this.worm) return 0;
-    this.scars = this.scars || [];
-    const n = rollScars(this.scars, log, this.maxHp);
-    this.applyScars();
+    const fresh = [], n = rollScars(fresh, log, this.maxHp);
+    if (n) this.scarsPending = (this.scarsPending || []).concat(fresh);
     return n;
+  }
+  healScars() {
+    const k = this.scarsPending.length;
+    this.scars = (this.scars || []).concat(this.scarsPending); this.scarsPending = [];
+    while (this.scars.length > MAX_SCARS) this.scars.shift();   // the oldest heal over
+    this.applyScars();
+    this.say(`Your wounds have healed, leaving ${k === 1 ? 'a scar' : k + ' scars'}.`, 4);
   }
   applyScars() { paintScars(this); }
 
@@ -1191,6 +1199,7 @@ export class Player {
     if (pk) { this.hp -= 30 * hpK * dt; if (Math.random() < dt * 20) this.world.sparks.emit(this.x + rnd(-R, R), g + 0.1, this.z + rnd(-R, R), 0, rnd(0.3, 0.8), 0, 0.6, R * 0.6, R * 0.2, 0.6, cWater, 1); }
     else this.hp = Math.min(this.maxHp, this.hp + (this.inFight || this.healWait > 0 ? 0 : 0.5 * hpK * this.tk('healer')) * dt);   // 0.5% a second (was 4%); none mid-fight
     this.lastHp = this.hp;
+    if (this.scarsPending && this.scarsPending.length && !this.inFight && this.hp >= this.maxHp - 0.01) this.healScars();
     // Scars darken as they age (fully after about 10 minutes).
     if (this.scars && this.scars.length) {
       for (const s of this.scars) s.age = (s.age || 0) + dt;
