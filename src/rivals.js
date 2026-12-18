@@ -1602,7 +1602,8 @@ export class Rivals {
     const guest = this.remoteMode;
     // Deep in a sandstorm, a rival coming for you (or chasing you) loses track of you.
     const e = this.engaged;
-    if (e && ['approach', 'chase'].includes(e.state) && this.world.weather) {
+    const MC = this.world.mating && this.world.mating.contest;   // a male come to fight you for a female keeps coming, storm or not
+    if (e && ['approach', 'chase'].includes(e.state) && this.world.weather && !(MC && MC.m === e)) {
       if (this.world.weather.vis(pw.head.x, pw.head.z) < 0.6 && away(e) > 120) {
         e.lostT = (e.lostT || 0) + dt;
         if (e.lostT > 5) { P.say('In the sandstorm the rival loses track of you.', 4); e.lostT = 0; e.setState('roam'); e.cooldown = 60; this.release(e); }
