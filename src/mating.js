@@ -5,7 +5,7 @@
 // A worm of the other sex close enough to see you watches for a few seconds.
 // Only worms of about the same size court: a much bigger or smaller one just
 // ignores you. One looking for a fight (coming for your patch, fighting you)
-// is far less likely to say yes (15% instead of 40%); every scar you carry
+// is far less likely to say yes (15% instead of 30%); every scar you carry
 // adds 5% (proof you survive fights).
 //  - Yes: it dances back, face to face; you rear up together, sway, then wind
 //    round one another in a rising spiral and sink back down.
@@ -67,7 +67,7 @@ export class Mating {
     return !this.pair && !this.duel && !this.contest && !(this.suitorR && this.second) && P.worm && !r.child && !r.remote && adult(P.worm.L) && adult(r.L) && similar(r.L, P.worm.L) && !(r.courtCD > 0) && this.dist(r) <= this.courtRange();
   }
 
-  // Chance a worm about your size says yes: 40% (15% if it's looking for a
+  // Chance a worm about your size says yes: 30% (15% if it's looking for a
   // fight), +5% for every scar you carry (proof you survive fights), at most 80%.
   // You won her in a fight with a rival male: 95%. Males are keener on a
   // female dancing for them: +20%.
@@ -84,7 +84,7 @@ export class Mating {
     if (this.territorial(r)) return Math.min(0.8, (this.player.sex === 'F' ? 0.15 : 0.05) + 0.05 * scars) + mut;
     if (this.player.sex === 'F') return 1;
     if (r && r.contestWon) return Math.min(1, 0.95 + mut);
-    return Math.min(0.8, 0.4 + 0.05 * scars) + mut;
+    return Math.min(0.8, 0.3 + 0.05 * scars) + mut;   // 30% (user, 2026-12-17)
   }
   mutBonus() { const g = this.player.genes; return g && g.mut ? 0.1 : 0; }
   // Mates pair for life: once the last eggs have hatched (and the 5 minutes
