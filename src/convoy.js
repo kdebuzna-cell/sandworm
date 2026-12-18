@@ -571,7 +571,8 @@ class Flight {
     this.lostT = 0; this.arrived = false; this.done = false;
   }
   get eta() {
-    if (this.arrived) return null;
+    // No countdown once they've arrived, or turned for home without reaching you.
+    if (this.arrived || this.finished) return null;
     if (this.delay > 0) return this.delay + (BACKUP_FROM - BACKUP_HERE) / THOPTER_SPEED;
     const P = this.world.player, h = P.worm ? P.worm.head : P;
     return Math.max(0, Math.min(...this.thopters.map((o) => Math.hypot(o.pos.x - h.x, o.pos.z - h.z))) - BACKUP_HERE) / THOPTER_SPEED;

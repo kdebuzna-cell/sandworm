@@ -139,6 +139,17 @@ export class Mating {
     // Dancing back for your mate (pairs are for life), or for your mate who's ready.
     const sr = this.suitorR, mate = sr && sr.myMate && sr.state === 'suitor' ? sr : (P.mates || []).find((m) => this.mateReady(m) && Math.hypot(m.head.x - P.worm.head.x, m.head.z - P.worm.head.z) < this.courtRange() * 1.5);
     if (mate) { const he = mate.sex === 'F' ? 'she' : 'he'; P.say(`You rear up and dance for your mate: ${mate === sr ? `${he} wants another clutch too! Keep dancing while ${he} comes close.` : `if ${he} sees you, ${he}'ll dance back for another clutch.`} K again to stop.`, 6); return; }
+    // You have a mate, but they can't answer this dance: say why.
+    const m0 = (P.mates || []).find((m) => m && !m.removed && m.myMate);
+    if (m0) {
+      const he = m0.sex === 'F' ? 'she' : 'he', d = Math.hypot(m0.head.x - P.worm.head.x, m0.head.z - P.worm.head.z), left = Math.ceil(m0.courtCD || 0);
+      const why = this.eggsWaiting() ? `your mate won't mate again until your eggs have hatched`
+        : left > 0 ? `your mate isn't ready for another clutch yet (about ${left > 90 ? Math.ceil(left / 60) + ' min' : left + ' s'})`
+        : !adult(m0.L) ? `your mate is still too young`
+        : `your mate is too far away to see you (${d >= 1000 ? (d / 1000).toFixed(1) + ' km' : Math.round(d) + ' m'}): get closer`;
+      P.say(`You rear up and dance, but ${why}. Another ${other} about your size, close enough to see you, may answer instead. K again to stop.`, 6);
+      return;
+    }
     P.say(`You rear up and dance! A ${other} about your size, close enough to see you, may answer. K again to stop.`, 5);
   }
 
