@@ -738,6 +738,7 @@ function step(dt, now, live) {
     if (slow && playing) scalePanel.update(player);
   }
   renderer.render(scene, camera);
+  if (player.worm && player.worm.camoSample && player.stage === 'worm') player.worm.camoSample(renderer, camera, dt);
 }
 requestAnimationFrame(frame);
 

@@ -30,6 +30,8 @@ export const WORM_SENSE_SPAN = 2400;   // metres across the worm's sense map
 const SUN = new THREE.Vector3(-0.55, 0.42, 0.72).normalize();
 const UP = new THREE.Vector3(0, 1, 0), ZAXIS = new THREE.Vector3(0, 0, 1);
 const v1 = new THREE.Vector3(), v2 = new THREE.Vector3(), n3 = new THREE.Vector3(), Nv = new THREE.Vector3(), Bv = new THREE.Vector3();
+const _cFlat = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1); _cFlat.needsUpdate = true;
+const CAMO_K = 8, _cv = new THREE.Vector3(), _cw = new THREE.Color(), _cg = new THREE.Color(), _cs = new THREE.Color();
 const cCamoDark = new THREE.Color('#c46a35'), cCamoSand = new THREE.Color('#e38a4c'), cCamoLight = new THREE.Color('#f2a868'), cCamoShallow = new THREE.Color('#b0785a'), cCamoRock = new THREE.Color('#7a5a42');   // the ground's colours (chunks.js)
 const cDust = new THREE.Color('#c99a6c'), cDustDark = new THREE.Color('#a8774c'), cWater = new THREE.Color('#9fc4d6'), cSpark = new THREE.Color('#ffd28a');
 
@@ -248,8 +250,8 @@ export class SmallWorm {
       let mean = 0; const lum = new Float32Array(col.length / 3);
       for (let k = 0; k < lum.length; k++) { lum[k] = col[k * 3] * 0.3 + col[k * 3 + 1] * 0.55 + col[k * 3 + 2] * 0.15; mean += lum[k]; }
       mean /= lum.length;
-      for (let k = 0; k < lum.length; k++) lum[k] = 1 + (lum[k] / mean - 1) * 0.45;
-      this.camo = { lum, attr: g.getAttribute('color'), cur: null, t: 0 };
+      for (let k = 0; k < lum.length; k++) lum[k] = 1 + (lum[k] / mean - 1) * 0.35;
+      this.camo = { lum, attr: g.getAttribute('color'), cur: null, t: 0, gain: Array.from({ length: CAMO_K }, () => new THREE.Color(1, 1, 1)), sampleT: 0 };
     }
     g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
     this.geo = g;
@@ -268,6 +270,7 @@ export class SmallWorm {
   }
 
   dispose() {
+    if (this.camo && this.camo.pbo && this.camo.gl) { this.camo.gl.deleteBuffer(this.camo.pbo); if (this.camo.job && this.camo.job.sync) this.camo.gl.deleteSync(this.camo.job.sync); }
     this.scene.remove(this.body, this.ghost, this.mouth);
     this.geo.dispose();
     if (this.berm) this.berm.dispose();
@@ -326,9 +329,96 @@ export class SmallWorm {
     if (d < 16) want.lerp(cCamoShallow, (1 - d / 16) * 0.35);
     if (info.rock) want.lerp(cCamoRock, 0.8);
     if (!m.cur) m.cur = want; else m.cur.lerp(want, 0.18);
-    const a = m.attr.array, L = m.lum, c = m.cur;
-    for (let k = 0; k < L.length; k++) { a[k * 3] = c.r * L[k]; a[k * 3 + 1] = c.g * L[k]; a[k * 3 + 2] = c.b * L[k]; }
+    this.camoPaint();
+  }
+  camoPaint() {
+    // No striped hide texture on a camouflaged worm (its bumps still show):
+    // its own copy of the material, so other worms keep theirs.
+    let mat = this.body.material;
+    if (mat.map !== _cFlat) { if (mat === skinMat) mat = this.body.material = skinMat.clone(); mat.map = _cFlat; mat.needsUpdate = true; }
+    const m = this.camo, a = m.attr.array, L = m.lum, c = m.cur, G = m.gain, per = RAD + 1;
+    for (let k = 0; k < L.length; k++) {
+      const f = Math.floor(k / per) / (RINGS - 1) * (CAMO_K - 1), j = Math.min(CAMO_K - 2, Math.floor(f)), t = f - j, g0 = G[j], g1 = G[j + 1];
+      a[k * 3] = c.r * L[k] * (g0.r + (g1.r - g0.r) * t); a[k * 3 + 1] = c.g * L[k] * (g0.g + (g1.g - g0.g) * t); a[k * 3 + 2] = c.b * L[k] * (g0.b + (g1.b - g0.b) * t);
+    }
     m.attr.needsUpdate = true;
+  }
+  // Your camouflage looks at the frame just drawn (main.js calls this right
+  // after rendering): along the body it compares how the worm came out on
+  // screen with the sand beside it, and nudges each part's colour until they
+  // match, light, shadow and all (user, 2026-12-18: it didn't change enough).
+  camoSample(renderer, camera, dt) {
+    const m = this.camo;
+    if (!m || !m.cur) return;
+    const gl = renderer.getContext();
+    // The pixels are copied on the graphics card and read back a frame or two
+    // later, so the game never waits for them (WebGL 2; else read at once).
+    if (m.job) {
+      const J = m.job;
+      if (J.sync && gl.getSyncParameter(J.sync, gl.SYNC_STATUS) !== gl.SIGNALED) return;
+      if (J.sync) {
+        gl.deleteSync(J.sync);
+        gl.bindBuffer(gl.PIXEL_PACK_BUFFER, m.pbo); gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, m.buf); gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+      }
+      m.job = null;
+      this.camoApply(J.list, m.buf);
+    }
+    if ((m.sampleT -= dt) > 0) return;
+    m.sampleT = 0.2;
+    const W = gl.drawingBufferWidth, H = gl.drawingBufferHeight, sp = this.spine;
+    const gl2 = typeof WebGL2RenderingContext !== 'undefined' && gl instanceof WebGL2RenderingContext;
+    if (!m.buf) { m.buf = new Uint8Array(CAMO_K * 3 * 100); if (gl2) { m.pbo = gl.createBuffer(); m.gl = gl; gl.bindBuffer(gl.PIXEL_PACK_BUFFER, m.pbo); gl.bufferData(gl.PIXEL_PACK_BUFFER, m.buf.byteLength, gl.STREAM_READ); gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null); } }
+    const list = [];
+    let slot = 0;
+    const read = (x, y, z) => {
+      _cv.set(x, y, z).project(camera);
+      if (_cv.z > 1 || Math.abs(_cv.x) > 0.97 || Math.abs(_cv.y) > 0.97) return -1;
+      const o = slot++ * 100, X = Math.round((_cv.x + 1) / 2 * W) - 2, Y = Math.round((_cv.y + 1) / 2 * H) - 2;
+      if (gl2) gl.readPixels(X, Y, 5, 5, gl.RGBA, gl.UNSIGNED_BYTE, o);
+      else gl.readPixels(X, Y, 5, 5, gl.RGBA, gl.UNSIGNED_BYTE, m.buf.subarray(o, o + 100));
+      return o;
+    };
+    if (gl2) gl.bindBuffer(gl.PIXEL_PACK_BUFFER, m.pbo);
+    for (let s = 0; s < CAMO_K; s++) {
+      const i = Math.round((0.06 + 0.88 * s / (CAMO_K - 1)) * (RINGS - 2)), p = sp[i], q = sp[i + 1], R = this.rad[i] || this.R;
+      const top = p.y + R * 0.85;
+      if (top < groundAt(p.x, p.z) + 0.2) continue;   // under the sand here: nothing to match
+      let dx = q.x - p.x, dz = q.z - p.z; const d = Math.hypot(dx, dz) || 1; dx /= d; dz /= d;
+      const w = read(p.x, top, p.z);
+      if (w < 0) continue;
+      const gr = [];
+      for (const side of [-1, 1]) {
+        const off = R * 4 + 4, gx = p.x - dz * side * off, gz = p.z + dx * side * off;   // clear of its shadow and the sand banked at its sides
+        const o = read(gx, groundAt(gx, gz) + 0.3, gz);
+        if (o >= 0) gr.push(o);
+      }
+      list.push({ s, w, gr });
+    }
+    if (gl2) { gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null); m.job = { list, sync: gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0) }; gl.flush(); }
+    else this.camoApply(list, m.buf);
+  }
+  camoApply(list, buf) {
+    const m = this.camo;
+    const lin = (b) => { const v = b / 255; return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+    const avg = (o, out) => { let r = 0, g = 0, b = 0; for (let k = o; k < o + 100; k += 4) { r += lin(buf[k]); g += lin(buf[k + 1]); b += lin(buf[k + 2]); } return out.setRGB(r / 25, g / 25, b / 25); };
+    for (const e of list) {
+      if (!e.gr.length) continue;
+      avg(e.w, _cw); _cg.setRGB(0, 0, 0);
+      for (const o of e.gr) _cg.add(avg(o, _cs));
+      _cg.multiplyScalar(1 / e.gr.length);
+      const g = m.gain[e.s]; m.seen = m.seen || []; m.seen[e.s] = true;
+      for (const ch of ['r', 'g', 'b']) {
+        const r = Math.min(1.6, Math.max(0.6, (_cg[ch] + 0.002) / (_cw[ch] + 0.002)));
+        g[ch] = Math.min(3, Math.max(0.25, g[ch] * Math.pow(r, 0.35)));
+      }
+    }
+    // Parts it couldn't see (the tail, down in the sand) take their neighbour's colour.
+    if (m.seen) {
+      const first = m.seen.findIndex(Boolean);
+      for (let s = first + 1; first >= 0 && s < CAMO_K; s++) if (!m.seen[s]) m.gain[s].copy(m.gain[s - 1]);
+      for (let s = first - 1; s >= 0; s--) m.gain[s].copy(m.gain[s + 1]);
+    }
+    this.camoPaint();
   }
 
   // rear: 0 … 1 lifts the front third of the body clear of the sand (threat display, lunge).
