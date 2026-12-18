@@ -144,6 +144,14 @@ function applyPose(w, sp, P) {
       const sw = Math.sin(P.t * 2.4 - v * 2.2) * R * 1.2 * v;  // swaying, most at the top
       lerpTo(sp[i], x + fz * sw, y, z - fx * sw);
     }
+    // The column's foot moved (under the head, toward the partner): the body
+    // behind follows it, so no segment stretches across the gap.
+    for (let i = b + 1; i < n; i++) {
+      const p = sp[i], q = sp[i - 1], dx = p.x - q.x, dz = p.z - q.z, d = Math.hypot(dx, dz);
+      if (d <= s) break;
+      p.x = q.x + dx / d * s; p.z = q.z + dz / d * s;
+    }
+    bury(b, 1);
   } else if (P.kind === 'mate') {
     // Only the spiral shows: the rest of each body runs in to its foot under the sand.
     const b = Math.round(0.6 * (n - 1)), B = sp[b], v0 = 0.2;
