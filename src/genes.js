@@ -18,6 +18,10 @@ export const MUTATIONS = {
   black:  { name: 'Melanistic', text: 'almost black, with dark sandy tones', color: '#2a231d', ink: '#c9b49a', to: '#15110d', k: 0.74 },
   rust:   { name: 'Rust',       text: 'deep rust red, like old iron',        color: '#a8452a', ink: '#ffd2b8', mul: [1.18, 0.78, 0.62], to: '#7a2a12', k: 0.55 },
   albino: { name: 'Albino',     text: 'pale, almost white',                  color: '#efe1d4', ink: '#7a5a4a', to: '#f1e4d8', k: 0.72 },
+  // Camouflage: takes on the colour of the sand under it as it goes
+  // (player.js SmallWorm), and people spot it much later (patrols.js). Half as
+  // likely as each of the others when a young rolls a random mutation.
+  camo:   { name: 'Camouflage', text: 'the colour of the sand it is on; people spot it much later', color: '#e38a4c', ink: '#5a2e12', to: '#e38a4c', k: 0.85, camo: true, odds: 0.5 },
 };
 export const MUTATION_KEYS = Object.keys(MUTATIONS);
 
@@ -54,7 +58,13 @@ export function freshGenes() { return { tone: randomTone(), mut: null, traits: [
 export function rollGenes(parentMut = null) {
   const g = freshGenes();
   if (parentMut && MUTATIONS[parentMut] && Math.random() < 0.3) { g.mut = parentMut; g.inherited = true; }
-  else if (Math.random() < 0.1) g.mut = pick(MUTATION_KEYS);
+  else if (Math.random() < 0.1) {
+    // Weighted: camouflage is half as likely as the rest.
+    const w = MUTATION_KEYS.map((k) => MUTATIONS[k].odds || 1), sum = w.reduce((a, b) => a + b, 0);
+    let x = Math.random() * sum, i = 0;
+    while (i < w.length - 1 && (x -= w[i]) >= 0) i++;
+    g.mut = MUTATION_KEYS[i];
+  }
   if (Math.random() < 0.3) {
     g.traits.push(pick(TRAIT_KEYS));
     if (Math.random() < 0.3) g.traits.push(pick(TRAIT_KEYS.filter((t) => t !== g.traits[0])));
@@ -75,7 +85,7 @@ export function geneTint(genes, base = null) {
   if (base) mul.multiply(base);
   const m = genes && genes.mut && MUTATIONS[genes.mut];
   if (m && m.mul) mul.multiply(new THREE.Color(m.mul[0], m.mul[1], m.mul[2]));
-  return { mul, to: m ? new THREE.Color(m.to) : null, k: m ? m.k : 0 };
+  return { mul, to: m ? new THREE.Color(m.to) : null, k: m ? m.k : 0, camo: !!(m && m.camo) };
 }
 
 // A line for messages: "Albino! Traits: Swift (+10% speed)".

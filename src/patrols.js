@@ -602,7 +602,8 @@ class Patrol {
     if (threat) {
       let near = Infinity;
       for (const u of this.units) near = Math.min(near, Math.hypot(u.x - threat.x, u.z - threat.z));
-      threat.seen = !threat.deep && near < SIGHT + threat.R * 4;
+      // Camouflaged: they only make you out at about a third of the distance.
+      threat.seen = !threat.deep && near < (SIGHT + threat.R * 4) * (threat.camo ? 0.35 : 1);
       if (threat.seen) { this.lostT = 0; if (!this.alert) this.spotted(threat); }
       else if (this.alert) { this.lostT += dt; if (this.lostT > LOSE_SIGHT) this.calm(); }
     } else if (this.alert) this.calm();
@@ -943,7 +944,7 @@ export class Patrols {
       if (this.list.length < MAX_PATROLS) this.spawn();
     }
     const len = w ? bodyLength(w.L) : 0;
-    const threat = w ? { x: w.head.x, z: w.head.z, R: w.R, deep: P.deep && !P.air, player: true, len, tier: tierOf(len) } : null;
+    const threat = w ? { x: w.head.x, z: w.head.z, R: w.R, deep: P.deep && !P.air, player: true, len, tier: tierOf(len), camo: !!(P.genes && P.genes.mut === 'camo') } : null;
     for (const p of this.list) {
       p.update(dt, threat);
       const c = p.centre(), far = Math.hypot(c.x - view.x, c.z - view.z);

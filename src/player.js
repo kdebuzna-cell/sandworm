@@ -10,7 +10,7 @@
 //              hidden, and launch out of the sand (Space while deep). Water is poison. The sense arrow now points
 //              to the richest plankton within the sense map's range.
 import * as THREE from 'three';
-import { surfaceInfo, HALF, BASE, WIND } from './terrain.js';
+import { surfaceInfo, toneAt, HALF, BASE, WIND } from './terrain.js';
 import { food, minerals, plankton, graze, grazeWake, pocketsNear, pocketAt, groundAt, groundNormal } from './ecology.js';
 import { larvaGeometry, critterMaterial, blobTexture } from './critters.js';
 import { makerMesh, poseMaker } from './makers.js';
@@ -30,6 +30,7 @@ export const WORM_SENSE_SPAN = 2400;   // metres across the worm's sense map
 const SUN = new THREE.Vector3(-0.55, 0.42, 0.72).normalize();
 const UP = new THREE.Vector3(0, 1, 0), ZAXIS = new THREE.Vector3(0, 0, 1);
 const v1 = new THREE.Vector3(), v2 = new THREE.Vector3(), n3 = new THREE.Vector3(), Nv = new THREE.Vector3(), Bv = new THREE.Vector3();
+const cCamoDark = new THREE.Color('#c46a35'), cCamoSand = new THREE.Color('#e38a4c'), cCamoLight = new THREE.Color('#f2a868'), cCamoShallow = new THREE.Color('#b0785a'), cCamoRock = new THREE.Color('#7a5a42');   // the ground's colours (chunks.js)
 const cDust = new THREE.Color('#c99a6c'), cDustDark = new THREE.Color('#a8774c'), cWater = new THREE.Color('#9fc4d6'), cSpark = new THREE.Color('#ffd28a');
 
 // Growth needed for the next metre: grows in step with your length, and since
@@ -233,6 +234,15 @@ export class SmallWorm {
     g.setAttribute('position', new THREE.BufferAttribute(this.bpos, 3).setUsage(THREE.DynamicDrawUsage));
     g.setAttribute('normal', new THREE.BufferAttribute(this.bnor, 3).setUsage(THREE.DynamicDrawUsage));
     g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    // Camouflage: keep the skin's light-and-dark pattern, and colour it like
+    // the sand under the head, fading over a second or so as the sand changes.
+    if (tint && tint.camo) {
+      let mean = 0; const lum = new Float32Array(col.length / 3);
+      for (let k = 0; k < lum.length; k++) { lum[k] = col[k * 3] * 0.3 + col[k * 3 + 1] * 0.55 + col[k * 3 + 2] * 0.15; mean += lum[k]; }
+      mean /= lum.length;
+      for (let k = 0; k < lum.length; k++) lum[k] = 1 + (lum[k] / mean - 1) * 0.45;
+      this.camo = { lum, attr: g.getAttribute('color'), cur: null, t: 0 };
+    }
     g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
     this.geo = g;
     this.body = new THREE.Mesh(g, skinMat);
@@ -297,8 +307,25 @@ export class SmallWorm {
     this.d0 = this.head.distanceTo(this.hist[0]);
   }
 
+  // Camouflage (genes.js 'camo'): the sand's colour here, as the ground is
+  // painted (chunks.js), and the skin fades toward it.
+  camoStep(dt) {
+    const m = this.camo, h = this.head;
+    if ((m.t -= dt || 0) > 0 && m.cur) return;
+    m.t = 0.15;
+    const info = surfaceInfo(h.x, h.z), tone = toneAt(h.x, h.z), d = info.depth;
+    const want = tone < 0.5 ? cCamoDark.clone().lerp(cCamoSand, tone * 2) : cCamoSand.clone().lerp(cCamoLight, (tone - 0.5) * 2);
+    if (d < 16) want.lerp(cCamoShallow, (1 - d / 16) * 0.35);
+    if (info.rock) want.lerp(cCamoRock, 0.8);
+    if (!m.cur) m.cur = want; else m.cur.lerp(want, 0.18);
+    const a = m.attr.array, L = m.lum, c = m.cur;
+    for (let k = 0; k < L.length; k++) { a[k * 3] = c.r * L[k]; a[k * 3 + 1] = c.g * L[k]; a[k * 3 + 2] = c.b * L[k]; }
+    m.attr.needsUpdate = true;
+  }
+
   // rear: 0 … 1 lifts the front third of the body clear of the sand (threat display, lunge).
   updateMesh(yaw, deep, open, dt, rear = 0) {
+    if (this.camo) this.camoStep(dt);
     const sp = this.spine;
     // Each ring follows the path the head took. Where the head was riding the
     // surface, the ring settles onto the sand there (back showing); where the

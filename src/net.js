@@ -119,7 +119,7 @@ class Avatar {
     const g = s.gn;
     this.geneKey = g ? JSON.stringify(g) : '';
     if (!g || !Array.isArray(g.t) || g.t.length !== 3 || !g.t.every((v) => Number.isFinite(v) && v > 0.5 && v < 1.6)) return null;
-    return geneTint({ tone: g.t, mut: ['black', 'rust', 'albino'].includes(g.m) ? g.m : null, traits: [] });
+    return geneTint({ tone: g.t, mut: ['black', 'rust', 'albino', 'camo'].includes(g.m) ? g.m : null, traits: [] });
   }
   updateLabel(isWorm) {
     const text = this.name + (this.s && this.s.st === 'worm' ? `  ${bodyLength(this.s.L)} m` : '') + (this.s && this.s.pz ? '  (paused)' : '');

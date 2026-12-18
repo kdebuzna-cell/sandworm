@@ -854,7 +854,7 @@ export class Mating {
     if (this.world.sfx) this.world.sfx.play('gulp', 0.4);
     if (P.sex === 'F') {
       P.gravid = true; P.eggFather = p.scars || 0; P.eggFatherName = p.name || null;   // the young are his too (brood.js shares them)
-      const gm = p.o && p.o.s && p.o.s.gn ? p.o.s.gn.m : null; P.eggFatherMut = ['black', 'rust', 'albino'].includes(gm) ? gm : null;   // a friend's mutation can pass on too
+      const gm = p.o && p.o.s && p.o.s.gn ? p.o.s.gn.m : null; P.eggFatherMut = ['black', 'rust', 'albino', 'camo'].includes(gm) ? gm : null;   // a friend's mutation can pass on too
       P.say(`You mated with ${p.name}! Now dive (Z) and press G to lay your eggs deep in the sand. They're ${p.name}'s young too: guard them together.`, 8);
     } else P.say(`You mated with ${p.name}! She'll lay your eggs deep in the sand: help her guard them. The young are yours too: if you die, you can carry on as one of them.`, 8);
   }

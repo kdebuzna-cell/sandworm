@@ -98,6 +98,7 @@ const CSS = `
 .wc-card.side { filter: brightness(0.7) saturate(0.85); }
 .wc-card.m-black { border-color: #120e0b; background: linear-gradient(170deg, #241c16, #0b0806 75%); box-shadow: 0 0 34px rgba(150,130,110,0.35), 0 10px 40px rgba(0,0,0,0.7), inset 0 0 26px rgba(0,0,0,0.9); }
 .wc-card.m-rust { border-color: #9b3a1c; background: linear-gradient(170deg, #4a1d10, #23100a 75%); box-shadow: 0 0 34px rgba(220,90,40,0.45), 0 10px 40px rgba(0,0,0,0.6), inset 0 0 22px rgba(160,60,20,0.5); }
+.wc-card.m-camo { border-color: #e38a4c; background: linear-gradient(170deg, #4a2a16, #24140b 75%); box-shadow: 0 0 34px rgba(227,138,76,0.45), 0 10px 40px rgba(0,0,0,0.6), inset 0 0 22px rgba(200,110,50,0.4); }
 .wc-card.m-albino { border-color: #f3e9df; background: linear-gradient(170deg, #5a4a40, #2a211b 75%); box-shadow: 0 0 40px rgba(255,245,235,0.55), 0 10px 40px rgba(0,0,0,0.5), inset 0 0 20px rgba(255,240,230,0.25); }
 .wc-card.empty { border-style: dashed; border-color: rgba(255,244,230,0.35); background: rgba(40,26,16,0.75); }
 .wc-title { font-size: 25px; font-weight: 800; text-align: center; letter-spacing: 0.02em; margin: 0 0 8px; text-shadow: 0 2px 6px rgba(0,0,0,0.6); }
