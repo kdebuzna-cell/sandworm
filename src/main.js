@@ -774,8 +774,39 @@ function youngCard(y) {
     ph: y.stage === 'sandling' ? 'A sandling, growing under the sand.<br>It spins the wheel of luck when it becomes a worm.' : 'A larva, among the sand plankton.<br>It spins the wheel of luck when it becomes a worm.',
     rows: [['Gender', sexWord(y.sex)], ['Size', worm ? `${bodyLength(L)} m · level ${y.level}` : y.stage === 'sandling' ? 'Sandling' : 'Larva'],
       ['Where', d > 1000 ? `${(d / 1000).toFixed(1)} km away` : `${Math.round(d)} m away`], ...(y.grown ? [['', '<span style="font-weight:400;opacity:.7">grown, on its own</span>']] : [])],
-    actions: [{ label: 'Become', run: () => (y.sharedFrom ? claimShared(y) : becomeYoung(y)) }],
+    actions: [{ label: 'Become', run: () => (y.sharedFrom ? claimShared(y) : becomeYoung(y)) },
+      // Keep this one too, as a worm of its own in an empty save slot.
+      ...(!y.sharedFrom && freeSlots().length ? [{ label: keepLabel(y), cls: 'alt', run: (b) => toggleKeep(y, b) }] : [])],
   };
+}
+// Young picked to keep as well, each in one of your empty save slots.
+const keepAlso = new Set();
+const freeSlots = () => slotSaves().map((s, i) => (s ? 0 : i + 1)).filter((n) => n && n !== player.slot);
+const keepLabel = (y) => (keepAlso.has(y) ? '✓ Saved too' : 'Also save');
+function keepNote() {
+  const free = freeSlots().length, n = keepAlso.size;
+  const el = document.getElementById('death-keep');
+  if (el) el.textContent = !world.brood.young.length ? '' : free
+    ? `Become one, and keep others as well, each as a worm of its own in an empty save slot (${n} of ${free} free slot${free > 1 ? 's' : ''} picked).`
+    : 'Your save slots are full: you can only carry on as one (free a slot on the home screen to keep more).';
+}
+function toggleKeep(y, b) {
+  world.sfx.play('click');
+  if (keepAlso.has(y)) keepAlso.delete(y);
+  else if (keepAlso.size < freeSlots().length) keepAlso.add(y);
+  else { const el = document.getElementById('death-keep'); if (el) el.textContent = `No more empty save slots: all ${keepAlso.size} are picked. Untick one to pick another.`; return; }
+  b.innerHTML = keepLabel(y); keepNote();
+}
+// Write a save of its own for a young you keep: it starts there next time.
+function saveYoungTo(y, slot) {
+  const worm = y.stage === 'worm', maker = y.stage === 'sandling';
+  writeSave({
+    placed: true, slot, world: { brood: { toJSON: () => ({ young: [], clutches: [] }) }, rivals: null },
+    sex: y.sex, stage: worm ? 'worm' : maker ? 'maker' : 'plankton', x: y.x, z: y.z, yaw: y.yaw || 0, deaths: 0,
+    level: worm ? y.level : 1, xp: worm ? y.xp : 0, growth: maker || worm ? undefined : Math.max(1, y.g * 100), fed: maker ? Math.max(1, y.g * 45) : undefined,
+    genes: worm ? { ...(y.genes || freshGenes()), rolled: true } : { ...freshGenes(), rolled: false }, young: !worm, parentMut: worm ? null : y.pmut || null,
+    scars: [], passive: player.passive, noDig: player.noDig,
+  });
 }
 function esc(t) { return String(t).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`); }
 // Young you share with another player live in their game: ask it first (first come, first served).
@@ -797,6 +828,9 @@ function showDeath(cause, now = false, refresh = false) {
   document.getElementById('death-who').textContent = P.worm
     ? `You were a level ${P.level} ${P.sex === 'F' ? 'female' : 'male'} sandworm, ${bodyLength(P.worm.L)} m long, with ${(P.scars || []).length === 1 ? '1 scar' : `${(P.scars || []).length} scars`}.` : '';
   document.getElementById('death-pick').textContent = young.length ? `Carry on as one of your ${young.length} young:` : 'You have no young to carry on as.';
+  if (!document.getElementById('death-keep')) { const k = document.createElement('div'); k.id = 'death-keep'; k.style.cssText = 'opacity:.75;font-size:14px;margin:4px 0 6px'; document.getElementById('death-pick').after(k); }
+  for (const y of keepAlso) if (!world.brood.young.includes(y)) keepAlso.delete(y);
+  keepNote();
   const was = refresh && deathCards && deathCards.current ? deathCards.current() : 0;
   if (deathCards) deathCards.destroy();
   deathCards = young.length ? showCards(document.getElementById('death-cards'), young.map(youngCard), Math.min(was, young.length - 1)) : null;
@@ -814,7 +848,13 @@ function becomeYoung(y = null) {
   player.dead = false; player.deadCause = null;
   death.classList.add('gone'); document.body.classList.remove('is-dead');
   if (deathCards) { deathCards.destroy(); deathCards = null; }
-  world.brood.takeOver(y);
+  // The ones you also keep leave this world: each starts in a save slot of its own.
+  const free = freeSlots(), kept = [...keepAlso].filter((o) => o !== y && world.brood.young.includes(o)).slice(0, free.length);
+  kept.forEach((o, i) => saveYoungTo(o, free[i]));
+  if (kept.length) world.brood.young = world.brood.young.filter((o) => !kept.includes(o));
+  keepAlso.clear();
+  world.brood.takeOver(y && world.brood.young.includes(y) ? y : null);
+  if (kept.length) setTimeout(() => player.say(`Also saved: ${kept.length === 1 ? '1 of your young, in its own save slot' : `${kept.length} of your young, each in its own save slot`}. Pick ${kept.length === 1 ? 'it' : 'them'} from Continue on the home screen.`, 7), 400);
   player.hp = player.maxHp || player.hp;
   setPlaying(true);
   writeSave(player);
