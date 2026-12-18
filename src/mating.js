@@ -271,15 +271,15 @@ export class Mating {
         const him = r.sex === 'F' ? 'her' : 'him', left = Math.ceil(r.courtCD);
         if (r.courtWhy === 'attacked' && !r.courtTold) { r.courtTold = true; P.say(`${He} was attacked by you or your mate recently: wait 5 minutes before trying to court ${him}.`, 6); }
         else if (r.courtWhy === 'attacked') P.say(`${He} isn't interested in mating right now. Try again later (${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')} left).`, 5);
-        else if (r.courtWhy === 'secret') P.say(`${He} isn't interested in mating right now. Try again later.`, 4);
+        else if (r.courtWhy === 'secret') P.say(`${He} isn't interested in mating right now. Try again in ${left} s.`, 4);
         else P.say(`${He} isn't interested right now${r.courtWhy ? ` (${r.courtWhy})` : ''}. Try again in about ${r.courtCD > 90 ? Math.ceil(r.courtCD / 60) + ' minutes' : Math.ceil(r.courtCD) + ' s'}.`, 5);
         return;
       }
       // Fighting you for your patch: it decides there and then, and seldom gives in.
       if (this.territorial(r)) {
         if (Math.random() < this.chance(r)) { r.contestWon = false; r.scorned = false; P.say(`${He} stops fighting and dances back!`, 4); this.startPair(r, false); return; }
-        r.courtCD = 30; r.courtWhy = 'secret';   // (a short wait the player isn't told about)
-        P.say(`${He} didn't take any interest in you. Try again later, swim away, or stand your ground and fight.`, 6);
+        r.courtCD = 30; r.courtWhy = 'secret';   // a short wait (shown since 2026-12-17)
+        P.say(`${He} didn't take any interest in you. Try again in 30 s, swim away, or stand your ground and fight.`, 6);
         return;
       }
       // A female looks you over first: she swims a full circle round you.

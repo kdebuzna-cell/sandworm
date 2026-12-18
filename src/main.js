@@ -115,8 +115,19 @@ const keys = new Set();
 const SHIFTED = { '+': '=', '_': '-' };
 const keyName = (e) => { const k = e.key.toLowerCase(); return SHIFTED[k] || k; };
 
+// Keys count wherever the focus is, except while typing in a text box: a
+// button you clicked (on the home screen, a worm card…) keeps the focus after
+// its screen closes, and going fullscreen can leave it on something odd, and
+// the game used to ignore every key until the focus found its way back.
+const typing = (t) => !!t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable);
+const refocus = () => { const a = document.activeElement; if (!atHome && a && a !== document.body && !typing(a) && a.offsetParent === null && a.blur) a.blur(); };
+document.addEventListener('fullscreenchange', refocus);
+document.addEventListener('webkitfullscreenchange', refocus);
+window.addEventListener('focus', refocus);
+window.addEventListener('resize', refocus);
 window.addEventListener('keydown', (e) => {
-  if (e.target !== document.body || atHome) return;
+  if (typing(e.target) || atHome) return;
+  if (e.target !== document.body && e.target.offsetParent === null && (e.key === ' ' || e.key === 'Enter')) { e.preventDefault(); refocus(); }   // a hidden button keeps the focus: don't press it again
   const k = keyName(e);
   // Cmd shortcuts (like Cmd + or Cmd - to zoom the page) aren't game keys: on
   // a Mac the browser never says when you let go of the key held with Cmd.
