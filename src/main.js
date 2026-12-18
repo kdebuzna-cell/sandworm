@@ -706,7 +706,7 @@ function soundLevels() {
   S.levels({ storm: world.weather.here, hiss, rumble, drone });
 }
 
-// Home screen: Continue or New game open the five save slots, shown as cards
+// Home screen: Your worms opens the five save slots, shown as cards
 // (cards.js); a new worm then picks male or female.
 let saveT = 10;
 const home = document.getElementById('home');
@@ -717,8 +717,7 @@ const mutCls = (g) => (g && g.mut ? 'm-' + g.mut : '');
 const TRASH = '<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><path d="M9 3h6l1 2h4v2H4V5h4zM6 9h12l-1 12H7z"/></svg>';
 function showHome() {
   const n = slotSaves().filter(Boolean).length;
-  document.getElementById('btn-continue').style.display = n ? '' : 'none';
-  document.getElementById('save-desc').textContent = n ? `${n} saved worm${n > 1 ? 's' : ''}` : '';
+  document.getElementById('save-desc').textContent = n ? `${n} saved worm${n > 1 ? 's' : ''}` : 'start your first worm';
   document.getElementById('save-note').textContent = !canSave() ? 'Saving isn\'t available in this browser: your progress won\'t be kept.'
     : `Up to ${NSLOTS} worms are saved in this browser, on this device.`;
 }
@@ -860,7 +859,8 @@ function becomeYoung(y = null) {
 }
 world.onDeath = (cause) => showDeath(cause);
 document.getElementById('death-home').onclick = () => { world.sfx.play('click'); writeSave(player); location.reload(); };
-document.getElementById('btn-continue').onclick = () => openSlots();
+// Your worms: the save slots, on your saved worms (or the first empty slot if you have none).
+document.getElementById('btn-continue').onclick = () => { const all = slotSaves(), i = all.findIndex(Boolean); openSlots(i < 0 ? 0 : i); };
 document.getElementById('btn-new').onclick = () => { const all = slotSaves(), e = all.findIndex((s) => !s); openSlots(e < 0 ? 0 : e); };
 document.getElementById('slots-back').onclick = () => { if (slotCards) { slotCards.destroy(); slotCards = null; } homePanel('home-main'); };
 document.getElementById('btn-back').onclick = () => openSlots(newSlot - 1);

@@ -28,7 +28,7 @@ export function writeSave(P) {
     level: P.level, xp: P.xp, hp: P.hp, gravid: !!P.gravid, eggFather: P.eggFather || 0,
     brood: P.world.brood ? P.world.brood.toJSON() : null,
     mates: P.world.rivals && P.world.rivals.matesJSON ? P.world.rivals.matesJSON() : [],   // pairs are for life: they come back with you
-    dead: P.dead ? P.deadCause || 'You died.' : undefined,   // killed: Continue shows the death screen again
+    dead: P.dead ? P.deadCause || 'You died.' : undefined,   // killed: opening it shows the death screen again
     scars: (P.scars || []).map((c) => ({ u: c.u, ang: c.ang, size: c.size, type: c.type, seed: c.seed, age: c.age || 0 })),
   };
   try { localStorage.setItem(keyOf(P.slot || 1), JSON.stringify(s)); } catch {}
