@@ -144,8 +144,14 @@ export function toneAt(x, z) {
   return clamp(0.5 + 0.7 * fbm(nTone, x / 1400, z / 1400, 3) + 0.18 * nTone2(x / 110, z / 45), 0, 1);
 }
 
+// Sand doesn't pile up on mountainsides: where the rock rises above the
+// sand-sea floor (0 m) it stays bare, so mountains are rock to their foot and
+// can't be climbed up a dune banked against them; round their foot the dunes
+// slope down into the rock. (chunks.js does the same when it builds the ground.)
+const sandOnRock = (sand, bed) => Math.min(sand, bed - 0.5 + 3 * Math.max(0, -bed));
+
 export function surfaceInfo(x, z) {
-  const sand = sandHeight(x, z);
   const bed = bedrockHeight(x, z);
+  const sand = sandOnRock(sandHeight(x, z), bed);
   return { sand, bed, surface: Math.max(sand, bed), depth: Math.max(0, sand - bed), rock: bed >= sand };
 }
