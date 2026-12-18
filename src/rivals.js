@@ -1391,7 +1391,7 @@ export class Rivals {
 
   // ---- wild worms fighting each other: two of about the same size, near
   // each other, may fight over the feeding ground. Circle, rear, lunge, as
-  // with you; the loser flees, and the winner comes away with scars.
+  // with you; the loser flees, and the winner of a hard fight comes away with a scar.
   updateBrawls(dt) {
     const P = this.player, pw = P.worm, list = this.brawls || (this.brawls = []);
     for (const B of list.slice()) {
@@ -1423,8 +1423,10 @@ export class Rivals {
       if (Math.max(a.L, b.L) / Math.min(a.L, b.L) > BRAWL_RATIO) continue;
       const d = Math.hypot(a.head.x - b.head.x, a.head.z - b.head.z);
       if (d > (a.R + b.R) * 10 + 250) continue;
-      if (Math.random() > (a.sex === 'M' && b.sex === 'M' ? 0.12 : 0.05)) continue;   // two males most often
+      const mm = a.sex === 'M' && b.sex === 'M';
+      if (Math.random() > (mm ? 0.3 : 0.05)) continue;   // two males most often (they win their scars this way: user, 2026-12-18)
       this.startBrawl(a, b);
+      if (mm) this.brawlT = rnd(20, 45);
       return;
     }
   }

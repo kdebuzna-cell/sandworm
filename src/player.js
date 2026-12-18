@@ -438,13 +438,21 @@ export class SmallWorm {
 
 // ---------------------------------------------------------------- player
 // Scars from a fight (you, or a wild worm: rivals.js), for the winner only
-// (callers see to that): one for every blow it took, where it landed, so an
-// easy win leaves none and a hard-won fight many (user, 2026-12-18). A log
-// with no blows in it (escaping a giant's throat) goes by the health it cost.
-// Adds them to `list` and returns how many.
+// (callers see to that): one scar, and only if the win cost it at least a
+// quarter of its health, on one of the places it was hit (the harder the blow,
+// the likelier) (user, 2026-12-18). A log with no blows in it (escaping a
+// giant's throat) goes by the health it cost. Adds them to `list`, returns how many.
 export function rollScars(list, log, maxHp) {
   const f = log.taken / maxHp;
-  const n = log.hits.length || (f < 0.15 ? 0 : f < 0.35 ? 1 : f < 0.6 ? 2 : 3);
+  if (log.hits.length) {
+    if (f < 0.25) return 0;
+    let t = Math.random() * log.hits.reduce((s, h) => s + h.n, 0), h = log.hits[0];
+    for (const q of log.hits) { t -= q.n; if (t <= 0) { h = q; break; } }
+    list.push(oneScar(clamp(h.u, 0.04, 0.9), h.ang + rnd(-0.25, 0.25), log.rivalR * rnd(0.9, 1.6) * (h.n / maxHp > 0.12 ? 1.2 : 1), h.n / maxHp > 0.12, 0));
+    while (list.length > MAX_SCARS) list.shift();
+    return 1;
+  }
+  const n = f < 0.15 ? 0 : f < 0.35 ? 1 : f < 0.6 ? 2 : 3;
   const hits = log.hits.slice().sort((a, b) => b.n - a.n);
   for (let k = 0; k < n; k++) {
     const h = hits[k % Math.max(1, hits.length)] || { u: rnd(0.08, 0.6), ang: rnd(-1.2, 1.2), n: 1 };
