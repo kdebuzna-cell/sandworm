@@ -96,6 +96,7 @@ const DEEPEN = 2.5;
 const V3S = 300, V3A = 0.08, V3B = 0.16;   // spacing and width of the third network of passes
 const VALLEY_FLOOR = -60;   // the rock floor of the valleys cut through rock (m): well under the sand      // …by this many times how far below DEEP_FROM it was
 
+let lastBig = -100;
 export function bedrockHeight(x, z) {
   // Deep basement: ~110–190 m below the dune field (before deepening, below).
   let b = -140 + 40 * fbm(nBed, x / 2600, z / 2600, 3);
@@ -108,6 +109,7 @@ export function bedrockHeight(x, z) {
   // Scattered inselbergs: lone rock towers, some buried, some breaking the surface.
   const ins = clamp((nIns(x / 560, z / 560) - 0.3) / 0.7, 0, 1);
   b += Math.pow(ins, 1.6) * 230 * (0.5 + 0.5 * prov);
+  let big = b;   // the rock's big shapes, before the crags and 10 m steps (for sandOnRock)
 
   b += 5 * nDet(x / 70, z / 70);   // craggy detail
   b = terrace(b, 10, 0.7);
@@ -124,6 +126,8 @@ export function bedrockHeight(x, z) {
   const v3 = Math.abs(nVal3((x + vw3) / V3S - 31, (z - vw3) / V3S + 5));
   const cut = Math.max(1 - smoothstep(0.05, 0.14, v1), 1 - smoothstep(0.04, 0.11, v2), 1 - smoothstep(V3A, V3B, v3));
   if (cut > 0 && b > VALLEY_FLOOR) b -= (b - VALLEY_FLOOR) * cut;
+  if (cut > 0 && big > VALLEY_FLOOR) big -= (big - VALLEY_FLOOR) * cut;
+  lastBig = big;
 
   // Deepen the sand sea so the biggest worms can still dive: rock that lies
   // well under the sand is pushed much further down, more the deeper it
@@ -134,6 +138,7 @@ export function bedrockHeight(x, z) {
 
   // Stronghold mesa: perfectly flat top, steep stepped cliffs.
   const bd = baseDist(x, z);
+  if (bd < BASE.r + 220) lastBig = -100;   // (the mesa keeps whatever sand it has)
   if (bd <= BASE.r) return BASE.h;
   if (bd < BASE.r + 220) b = Math.max(b, terrace(BASE.h - (bd - BASE.r) * 1.6, 8, 0.55));
   return b;
@@ -144,14 +149,26 @@ export function toneAt(x, z) {
   return clamp(0.5 + 0.7 * fbm(nTone, x / 1400, z / 1400, 3) + 0.18 * nTone2(x / 110, z / 45), 0, 1);
 }
 
-// Sand doesn't pile up on mountainsides: where the rock rises above the
-// sand-sea floor (0 m) it stays bare, so mountains are rock to their foot and
-// can't be climbed up a dune banked against them; round their foot the dunes
-// slope down into the rock. (chunks.js does the same when it builds the ground.)
-const sandOnRock = (sand, bed) => Math.min(sand, bed - 0.5 + 15 * Math.max(0, -bed));
+// Mountains are rock to their foot, so they can't be climbed up a dune banked
+// against them; but the ground keeps its shape: the sand piled against a
+// mountain turns to rock (weathered rock aprons) instead of being cut away.
+// Cutting it away (2026-12-16) left flat-topped dunes and sand cliffs over
+// buried rock shelves. Which rock is a mountain goes by the rock's big shapes
+// (lastBig, from the bedrockHeight call just made), not its 10 m steps and
+// crags: as they rise from -10 to 15 m the rock comes up through the sand, and
+// above that it's bare rock. Returns the rock height to use.
+const RU = { lo: -10, hi: 15 };
+bedrockHeight.RU = RU;
+const rockUnder = (sand, bed) => {
+  if (sand <= bed) return bed;
+  const t = Math.min(1, Math.max(0, (lastBig - RU.lo) / (RU.hi - RU.lo))), w = t * t * (3 - 2 * t);
+  return bed + w * (sand - bed);
+};
+// (for chunks.js, without a new export: a stale cached copy of this file
+// would break its import)
+bedrockHeight.rockUnder = rockUnder;
 
 export function surfaceInfo(x, z) {
-  const bed = bedrockHeight(x, z);
-  const sand = sandOnRock(sandHeight(x, z), bed);
+  const bed0 = bedrockHeight(x, z), sand = sandHeight(x, z), bed = rockUnder(sand, bed0);
   return { sand, bed, surface: Math.max(sand, bed), depth: Math.max(0, sand - bed), rock: bed >= sand };
 }
