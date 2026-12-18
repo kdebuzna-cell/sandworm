@@ -141,7 +141,7 @@ export class PvP {
       f.truce = TRUCE;
       const P2 = this.player;
       if (P2.stage === 'worm' && P2.worm) P2.xp += xpForLevels(P2.worm.L, RIVAL_LEVELS);
-      const sc = this.settle(f, true);
+      const sc = this.settle(f, true, true);
       P2.rewardNote = `You beat ${name}! +${RIVAL_LEVELS} levels. You can't hurt each other for a minute now.${sc ? ` Once you've healed, the fight will leave you ${sc === 1 ? 'a scar' : sc + ' scars'}.` : ''}`;
       P2.say(P2.rewardNote, 6);
     }
@@ -161,9 +161,10 @@ export class PvP {
   }
 
   // The fight's over: its blows leave scars (how many, see addScars). Returns how many.
-  settle(f, quiet) {
+  // Only a win leaves scars (a lost or drawn fight's blows don't count).
+  settle(f, quiet, won = false) {
     const log = f.log; f.log = null;
-    if (!log || !log.hits.length || !this.player.worm) return 0;
+    if (!won || !log || !log.hits.length || !this.player.worm) return 0;
     const n = this.player.addScars(log);
     if (n && !quiet) this.player.say(`Your fight with ${f.name || 'the other player'} is over. Once you've healed, it will leave you ${n === 1 ? 'a scar' : n + ' scars'}.`, 5);
     return n;

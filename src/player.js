@@ -437,12 +437,14 @@ export class SmallWorm {
 }
 
 // ---------------------------------------------------------------- player
-// Scars from a fight (you, or a wild worm: rivals.js). The more of its health
-// the fight cost, the more it leaves, where the hardest blows landed. Win or lose.
+// Scars from a fight (you, or a wild worm: rivals.js), for the winner only
+// (callers see to that): one for every blow it took, where it landed, so an
+// easy win leaves none and a hard-won fight many (user, 2026-12-18). A log
+// with no blows in it (escaping a giant's throat) goes by the health it cost.
 // Adds them to `list` and returns how many.
 export function rollScars(list, log, maxHp) {
   const f = log.taken / maxHp;
-  const n = f < 0.15 ? 0 : f < 0.35 ? 1 : f < 0.6 ? 2 : 3;
+  const n = log.hits.length || (f < 0.15 ? 0 : f < 0.35 ? 1 : f < 0.6 ? 2 : 3);
   const hits = log.hits.slice().sort((a, b) => b.n - a.n);
   for (let k = 0; k < n; k++) {
     const h = hits[k % Math.max(1, hits.length)] || { u: rnd(0.08, 0.6), ang: rnd(-1.2, 1.2), n: 1 };

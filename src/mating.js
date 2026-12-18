@@ -638,7 +638,7 @@ export class Mating {
     this.duel = null;
     if (!lose.removed) { lose.duelFoe = null; lose.setState('roam'); lose.flee = true; lose.fleeFast = true; lose.cooldown = 120; lose.courtCD = 300; /* 5 minutes (user, 2026-12-16) */ lose.courtWhy = 'he lost the fight over you'; lose.hp = Math.max(lose.hp, 15); }
     if (win.removed || win.state !== 'duel') return;
-    win.duelFoe = null; win.setState('suitor'); win.courtT = 0; win.danceA = 0; win.seenNear = false;
+    win.duelFoe = null; win.wonFight = true; win.setState('suitor'); win.courtT = 0; win.danceA = 0; win.seenNear = false;
     this.suitorR = win;
     P.say(`The ${bodyLength(win.L)} m male wins and drives his rival off. He turns back to court you: dance (K) to accept him.`, 6);
   }

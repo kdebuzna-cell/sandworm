@@ -242,7 +242,8 @@ class Rival {
   }
   setState(s) {
     if (this.fightLog && FIGHTING.includes(this.state) && !FIGHTING.includes(s)) {
-      const n = rollScars(this.scars, this.fightLog, this.maxHp);
+      const n = this.wonFight ? rollScars(this.scars, this.fightLog, this.maxHp) : 0;   // scars only for a win
+      this.wonFight = false;
       this.fightLog = null; this.newScars = n;
       if (n) { if (this.scars.length) paintScars(this); }
     }
@@ -1273,12 +1274,12 @@ export class Rivals {
     if (r) {
       const a = bearing(r.head.x, r.head.z, P.worm.head.x, P.worm.head.z);
       P.kickX = Math.sin(a) * (6 + P.worm.L); P.kickZ = Math.cos(a) * (6 + P.worm.L);
-      r.hp = Math.max(r.hp, r.maxHp * 0.4); r.setState('victor');   // it keeps its wounds (they mend slowly, like any rival's)
+      r.hp = Math.max(r.hp, r.maxHp * 0.4); r.wonFight = true; r.setState('victor');   // it keeps its wounds (they mend slowly, like any rival's)
       this.release(r);
     }
     const MC = this.world.mating && this.world.mating.contest;
     if (MC && MC.m === r) MC.lost = true;
-    const sc = P.addScars(this.fightLog); this.fightLog = null;
+    const sc = 0; this.fightLog = null;   // a lost fight leaves no scars (they're for winning)
     if (MC && MC.m === r) { P.say(`The rival male beat you (−${Math.round(loss)} growth), and she leaves with him. Swim away and recover.${sc ? ` Once you've healed, the fight will leave you ${sc === 1 ? 'a scar' : sc + ' scars'}.` : ''}`, 6); return; }
     P.say(`The rival beat you and drove you off its patch (−${Math.round(loss)} growth). Swim away and recover.${sc ? ` Once you've healed, the fight will leave you ${sc === 1 ? 'a scar' : sc + ' scars'}.` : ''}`, 6);
   }
@@ -1390,7 +1391,7 @@ export class Rivals {
 
   // ---- wild worms fighting each other: two of about the same size, near
   // each other, may fight over the feeding ground. Circle, rear, lunge, as
-  // with you; the loser flees, and both come away with scars.
+  // with you; the loser flees, and the winner comes away with scars.
   updateBrawls(dt) {
     const P = this.player, pw = P.worm, list = this.brawls || (this.brawls = []);
     for (const B of list.slice()) {
@@ -1403,10 +1404,10 @@ export class Rivals {
       list.splice(list.indexOf(B), 1);
       const win = lose === a ? b : a;
       if (!lose.removed && lose.state === 'brawl') { lose.duelFoe = null; lose.setState('roam'); lose.flee = true; lose.fleeFast = true; lose.fleeFar = 500; lose.cooldown = 150; lose.hp = Math.max(lose.hp, 15); }
-      if (!win.removed && win.state === 'brawl') { win.duelFoe = null; win.setState('roam'); win.cooldown = 60; }
+      if (!win.removed && win.state === 'brawl') { win.duelFoe = null; win.wonFight = true; win.setState('roam'); win.cooldown = 60; }
       if (!win.removed && !lose.removed && pw && Math.hypot(win.head.x - pw.head.x, win.head.z - pw.head.z) < 1500) {
-        const ns = (lose.newScars || 0) + (win.newScars || 0);
-        P.say(`The ${bodyLength(win.L)} m ${win.sex === 'M' ? 'male' : 'female'} won the fight; the other flees.${ns ? ` Between them they took ${ns === 1 ? 'a new scar' : ns + ' new scars'}.` : ''}`, 4);
+        const ns = win.newScars || 0;
+        P.say(`The ${bodyLength(win.L)} m ${win.sex === 'M' ? 'male' : 'female'} won the fight; the other flees.${ns ? ` The winner earned ${ns === 1 ? 'a new scar' : ns + ' new scars'}.` : ''}`, 4);
       }
     }
     for (const r of this.list) if (!r.removed && !FIGHTING.includes(r.state) && r !== this.engaged && r.hp < r.maxHp) r.hp = Math.min(r.maxHp, r.hp + dt * 0.5);   // wounds mend slowly
