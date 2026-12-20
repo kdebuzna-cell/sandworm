@@ -98,7 +98,7 @@ world.folk = new SandFolk(world, uCaves);
 world.swarm.pits = world.pits;
 world.threats.push(player);
 let playing = true, lastStage = 'plankton', lastL = null, zoomTo = 0;
-const input = { f: 0, r: 0, sprint: false, action: false, hold: false, dive: false, lurk: false };
+const input = { f: 0, r: 0, sprint: false, action: false, hold: false, dive: false, lurk: false, surf: false };
 
 // ---------- camera rig ----------
 // The camera orbits a target point on the ground, always looking down at it.
@@ -226,6 +226,7 @@ window.addEventListener('keydown', (e) => {
   if (k === 'o' && playing && !e.repeat) { player.passive = !player.passive; flash(player.passive ? 'Passive ON: you won\'t hurt worms that aren\'t attacking you (O)' : 'Passive OFF (O)'); }
   if (k === 'u' && playing && !e.repeat) { player.noDig = !player.noDig; if (player.noDig) player.digS = null; flash(player.noDig ? 'Funnel digging OFF: circling under the sand won\'t dig a pit (U)' : 'Funnel digging ON (U)'); }
   if (k === 'v') { minimap.sense = !minimap.sense; minimapTimer = 0; }
+  if (playing && k === 'c') { if (!e.repeat) input.surf = true; return; }   // surface gulp (player.js, gulp.js)
   if (playing && 'cbtn'.includes(k)) { flash('Press P to leave your creature and watch the wider desert'); return; }
   if (k === 'x') toggleSeismic();
   if (k === 'h') document.getElementById('help').classList.toggle('hidden');
@@ -702,7 +703,7 @@ function step(dt, now, live) {
   else if (player.dead && net.mode === 'host') { world.rivals.viewR = farR; world.rivals.update(dt); }
   // Hosting and paused: the wild worms round your friends carry on (yours wait for you).
   else if (net.mode === 'host' && world.rivals.whilePaused) { world.rivals.viewR = farR; world.rivals.whilePaused(dt); }
-  input.action = false; input.dive = false; input.lurk = false;
+  input.action = false; input.dive = false; input.lurk = false; input.surf = false;
   const cx = playing ? player.x : rig.x, cz = playing ? player.z : rig.z;
   world.swarm.setCentre(cx, cz, playing ? player.swarmRadius() : 30);
   world.swarm.visible = rig.dist < 120;

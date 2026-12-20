@@ -16,6 +16,7 @@ import { larvaGeometry, critterMaterial, blobTexture } from './critters.js';
 import { makerMesh, poseMaker } from './makers.js';
 import { wormStorm } from './storm.js';
 import { freshGenes, rollGenes, geneTint, traitK, genesText } from './genes.js';
+import { SURF_CD, SURF_TOP, surfSpot, risePath, sinkPath, followPath, addQuick, dropQuick, surfSand, warnNear } from './gulp.js';
 import { makeMouth, makeScarMaterial, MAX_SCARS, skinMat, skinA, skinB, skinGroove, skinHead, hideRough, hideRidge, hideRidgeTilt, ridgeFade, SideBerm } from './worms.js';
 
 // The grub (first stage) hatches 2-4 cm long and becomes a sand trout at 25 cm.
@@ -265,6 +266,8 @@ export class SmallWorm {
     this.maw = makeMouth();
     this.maw.scale.setScalar(this.R * 0.98);
     this.mouth.add(this.maw);
+    this.flaps = this.maw.children.filter((c) => c.userData.flap);   // the three lips (worms.js)
+    this.fold = 0; this.foldTo = 0;
     this.open = 0;
     scene.add(this.body, this.ghost, this.mouth);
   }
@@ -521,6 +524,17 @@ export class SmallWorm {
     // Gaping: the rim stretches a little wider and the bristles fan out.
     const gape = this.R * (0.9 + 0.12 * this.open);
     this.maw.scale.set(gape, gape, this.R * (0.98 - 0.15 * Math.min(1, this.open)));
+    // The three lips fold in over the mouth (a surface gulp: gulp.js), or back out of the way.
+    if (this.flaps && this.flaps.length) {
+      this.fold += clamp((this.foldTo || 0) - this.fold, -2.2 * (dt || 0), 2.2 * (dt || 0));
+      // (two shapes: standing up off the rim half way, then folded shut over the mouth)
+      const k = this.fold, a = k < 0.5 ? k * 2 : 2 - k * 2, b = k < 0.5 ? 0 : k * 2 - 1;
+      for (const f of this.flaps) {
+        f.visible = k > 0.01;
+        const m = f.morphTargetInfluences;
+        if (m) { m[0] = a; if (m.length > 1) m[1] = b; }
+      }
+    }
     // The see-through outline shows once your head is under the sand.
     this.ghost.visible = deep && this.head.y + this.R * 0.5 < groundAt(this.head.x, this.head.z);
   }
@@ -724,6 +738,7 @@ export class Player {
   die(text) {
     if (this.dead) return;
     this.deaths++;
+    if (this.surf) this.endSurf();
     if (this.ridden) this.ridden.end(false);
     this.exhaustT = 0;
     const brood = this.world.brood, kids = brood ? brood.young.length : 0;
@@ -753,6 +768,7 @@ export class Player {
     if (this.dead) return;
     this.dead = true; this.deadCause = cause; this.hp = 0;
     this.deaths++;
+    if (this.surf) this.endSurf();
     if (this.ridden) this.ridden.end(false);
     this.exhaustT = 0; this.dancing = false; this.takeOverT = 0;
     const P = this.world.sand;
@@ -767,7 +783,7 @@ export class Player {
   // your length.
   startGulp(giant) {
     const g = giant.twin || giant, ratio = giant.D / this.worm.D;
-    this.gulped = { g, ratio, t: 0, dur: 6.5, power: 0, need: clamp(15 + (ratio - 3) * 14, 15, 150), sprint: false, side: 0 };
+    this.gulped = { g, ratio, word: giant.word || 'giant', t: 0, dur: 6.5, power: 0, need: clamp(15 + (ratio - 3) * 14, 15, 150), sprint: false, side: 0 };
     this.speed = 0; this.dancing = false; this.lurk = null; this.lurkPath = null;
     if (this.ridden) this.ridden.end(false);
     for (const m of [this.worm.body, this.worm.ghost, this.worm.mouth]) if (m) m.visible = false;
@@ -786,7 +802,7 @@ export class Player {
     const p = Math.min(1, G.power / G.need), left = Math.max(0, G.dur - G.t);
     this.veil = Math.min(0.9, G.t * 3);
     const bar = '█'.repeat(Math.round(p * 20)) + '░'.repeat(20 - Math.round(p * 20));
-    this.veilText = `SWALLOWED BY A GIANT ${G.ratio.toFixed(1)}× YOUR SIZE!\nMash Shift and A / D to tear your way out\n${bar}  ${Math.round(p * 100)}%\n${left.toFixed(1)} s`;
+    this.veilText = `SWALLOWED BY A ${(G.word || 'giant').toUpperCase()} ${G.ratio.toFixed(1)}× YOUR SIZE!\nMash Shift and A / D to tear your way out\n${bar}  ${Math.round(p * 100)}%\n${left.toFixed(1)} s`;
     this.shake = 0.4 + 0.6 * p;
     if (G.power >= G.need) { this.endGulp(true); return; }
     if (G.t >= G.dur) this.endGulp(false);
@@ -803,7 +819,7 @@ export class Player {
       this.rebuildWorm(L, p.x, p.z);
       this.deep = false; this.hp = Math.max(1, this.hp - this.maxHp * 0.5); this.healWait = 8;
       const n = this.addScars({ taken: this.maxHp, hits: [], rivalR: gR * 0.35 });
-      this.say(`You tore your way out of the giant's throat! It cost you half your health (${n} deep scars once you heal), but you're still ${bodyLength(L)} m long. Get away before it turns!`, 8);
+      this.say(`You tore your way out of the ${G.word || 'giant'}'s throat! It cost you half your health (${n} deep scars once you heal), but you're still ${bodyLength(L)} m long. Get away before it turns!`, 8);
       return;
     }
     // Digested: down to the level at half your length.
@@ -811,7 +827,7 @@ export class Player {
     let k = 1; while (levelSize(k + 1) <= half) k++;
     this.level = Math.min(was, k);
     this.rebuildWorm(levelSize(this.level), h.x, h.z);
-    this.die(`The giant swallowed you and you couldn't break free. Half digested, you slip out of its gut: down from level ${was} to ${this.level} (${bodyLength(L)} m to ${bodyLength(this.worm.L)} m).`);
+    this.die(`The ${G.word || 'giant'} swallowed you and you couldn't break free. Half digested, you slip out of its gut: down from level ${was} to ${this.level} (${bodyLength(L)} m to ${bodyLength(this.worm.L)} m).`);
   }
 
   safeSpotNear(x, z, rMin, rMax, minDepth = 6, waterOk = false) {
@@ -827,7 +843,7 @@ export class Player {
     if (!this.placed) this.place();
     this.msgT -= dt;
     if (this.msgs && this.msgs.length) { for (const m of this.msgs) m.t -= dt; this.msgs = this.msgs.filter((m) => m.t > 0); }
-    this.takeOverT = (this.takeOverT || 0) - dt; this.layingT = (this.layingT || 0) - dt; this.gulpCD = (this.gulpCD || 0) - dt;
+    this.takeOverT = (this.takeOverT || 0) - dt; this.layingT = (this.layingT || 0) - dt; this.gulpCD = (this.gulpCD || 0) - dt; this.surfCD = (this.surfCD || 0) - dt;
     if (this.gulped) { this.updateGulped(dt, input); return; }
     if (this.stage === 'plankton') this.updatePlankton(dt, input, camYaw);
     else if (this.stage === 'morph') this.updateMorph(dt);
@@ -1080,7 +1096,7 @@ export class Player {
     const w = this.worm, L = w.L, R = w.R;
     let { yaw, throttle } = this.steer(input, camYaw);
     // Dancing or mating (mating.js): you stay where you are.
-    if (this.dancing || this.mating || this.layingT > 0) { throttle = 0; yaw = this.yaw; input.dive = false; input.action = false; input.lurk = false; }
+    if (this.dancing || this.mating || this.layingT > 0) { throttle = 0; yaw = this.yaw; input.dive = false; input.action = false; input.lurk = false; input.surf = false; }
     const base = cruiseSpeed(L);                 // cruising speed
     const pits = this.world.pits;
     // Lurking at the bottom of your pit: L or W (or Z) climbs out.
@@ -1088,6 +1104,10 @@ export class Player {
     if (input.lurk) this.toggleLurk(pits);
     else if (this.lurk && (input.f > 0 || input.dive)) { this.lurk = null; this.lurkPath = null; this.say('You slip back down out of your pit.', 2); }
     if (this.lurk) { throttle = 0; this.speed = 0; this.deep = false; input.dive = false; input.action = false; }
+    // Surface gulp (C, from deep: gulp.js): straight up under whatever's above you.
+    if (this.surf && (this.surf.w !== w || this.ridden || this.gulped)) this.endSurf();
+    if (input.surf) this.startSurf();
+    if (this.surf) { throttle = 0; yaw = this.yaw; this.speed = 0; input.dive = false; input.action = false; input.lurk = false; }
     // Ridden by sand folk (folk.js): they steer, the tail rider drives you on,
     // and the plate they've hooked open stops you diving.
     const ride = this.ridden;
@@ -1127,7 +1147,7 @@ export class Player {
     // Slid into a rival's pit (one dug by a worm at least your size): the
     // loose sand holds you and drags you down toward its middle.
     const wasTrapped = this.trappedIn;
-    this.trappedIn = !this.deep && !this.air && !this.lurk && pits ? pits.trapFor(this, L, w.head.x, w.head.z) : null;
+    this.trappedIn = !this.deep && !this.air && !this.lurk && !this.surf && pits ? pits.trapFor(this, L, w.head.x, w.head.z) : null;
     if (this.trappedIn && !wasTrapped) {
       this.say('You slid into a rival\'s pit! The sand drags you down. Dive (Z) to slip out under it.', 4);
       const o = this.trappedIn.owner;
@@ -1144,7 +1164,7 @@ export class Player {
     // Circling tightly under the sand churns it into a pit (pits.js).
     if (this.noDig) this.digS = null;   // funnel digging switched off (U)
     else if (pits) this.pitNotes(pits.digTick(this, dt, w.head, this.yaw, this.speed, this.deep && !this.air, L, w.D, turn));
-    if (this.deep && !canDeep && !this.air) { this.deep = false; this.say('The sand is too thin here to stay hidden.', 2.5); }
+    if (this.deep && !canDeep && !this.air && !this.surf) { this.deep = false; this.say('The sand is too thin here to stay hidden.', 2.5); }
 
     // Up and down. In the air you fly an arc; in the sand the head eases toward
     // where it wants to be, quickly when just following the dunes, and in a
@@ -1234,6 +1254,9 @@ export class Player {
     if (this.lurk) {
       this.lurkMove(dt, base);
       this.speed = 0; this.vy = 0;
+    } else if (this.surf) {
+      this.surfMove(dt, base, input);
+      this.speed = 0; this.vy = 0;
     } else if (this.trappedIn) {
       const p = this.trappedIn, dx = p.x - w.head.x, dz = p.z - w.head.z, d = Math.hypot(dx, dz);
       if (d > R * 0.5) { const v = Math.min(d, (0.4 + 0.6 * p.danger) * base * 0.5 * dt); w.head.x += (dx / d) * v; w.head.z += (dz / d) * v; }
@@ -1274,9 +1297,11 @@ export class Player {
     const need = xpNeeded(L);
     if (this.xp >= need) {
       this.xp -= need; this.level++;
+      const fold = w.fold;
       this.hp += HP_PER_LEVEL;   // the new health comes filled in
       const L2 = nextL(L);
       this.rebuildWorm(L2, w.head.x, w.head.z);
+      if (this.surf) { this.surf.w = this.worm; this.worm.fold = fold; this.worm.foldTo = w.foldTo; if (this.gulpAt) this.gulpAt.r = this.worm.R * 1.5; }   // mid-gulp: carry on with the bigger body
       if (L < TROUT_EATER_L && L2 >= TROUT_EATER_L) this.troutNote = true;
       // Several levels at once (a big reward): one message at the end, with the reward's.
       if (this.xp < xpNeeded(L2)) {
@@ -1393,13 +1418,14 @@ export class Player {
     const mouthOpen = feeding || this.air ? 1 : this.inFight ? 0.6 * this.rearT : 0;
     this.huntSandlings(dt, sprint);
     // Eating a worm (see rivals.js): the bite gapes wider and lifts the head.
-    this.netOpen = Math.max(mouthOpen, this.biteOpen || 0, this.snackOpen || 0, this.lurk ? 1.5 : 0);   // (net.js sends these to other players)
+    this.netOpen = Math.max(mouthOpen, this.biteOpen || 0, this.snackOpen || 0, this.lurk ? 1.5 : 0, this.surf && this.surf.phase === 'eat' ? 1.5 : 0);   // (net.js sends these to other players)
+    if (this.surf && ['close', 'hold', 'open'].includes(this.surf.phase)) this.netOpen = 0;   // lips shut over a gulp
     this.netRear = Math.max(this.rearT * 0.5, this.biteRear || 0);
     w.updateMesh(this.yaw, this.deep, this.netOpen, dt, this.netRear);
-    if (this.lurk) w.ghost.visible = false;
+    if (this.lurk || this.surf) w.ghost.visible = false;
     this.sandOff(dt);
-    if (!this.deep && !this.air && !this.lurk) this.surfaceStorm(dt, base);
-    if (w.pose) w.berm.mesh.visible = false; else w.berm.update(w, !this.deep && !this.air && !this.lurk, dt);
+    if (!this.deep && !this.air && !this.lurk && !this.surf) this.surfaceStorm(dt, base);
+    if (w.pose) w.berm.mesh.visible = false; else w.berm.update(w, !this.deep && !this.air && !this.lurk && !this.surf, dt);
   }
 
   // Sand and dust you churn up at the surface (see storm.js).
@@ -1505,6 +1531,88 @@ export class Player {
       new THREE.Vector3(p.x, g - dd * 0.55, p.z),                                   // curling back up under it
       new THREE.Vector3(p.x, top, p.z),                                             // straight up to the bottom of the funnel
     ];
+  }
+  // Surface gulp (C, while deep): curl round under the spot just ahead and come
+  // straight up, the mouth breaking out of the sand; swallow what's standing
+  // there; the three lips fold shut over it. W/A/S/D: open up and swim on.
+  startSurf() {
+    const w = this.worm;
+    if (this.stage !== 'worm' || !w || this.surf || this.air || this.lurk || this.ridden || this.gulped || this.swallowing) return;
+    if (!this.deep) { this.say('Dive first (Z). From deep under the sand, C brings you straight up under whatever is above you, to gulp it.', 4); return; }
+    if (this.surfCD > 0) { this.say(`Not yet: you can rise again in ${Math.ceil(this.surfCD)} s.`, 1.5); return; }
+    const spot = surfSpot(w, this.yaw);
+    if (!spot) { this.say('The sand just above you is too thin (or there\'s rock) to come up through here.', 2.5); return; }
+    this.surf = { w, phase: 'rise', t: 0, x: spot.x, z: spot.z, path: risePath(w, spot.x, spot.z, this.yaw), xp0: this.xp, q: null };
+    this.digS = null; this.speed = 0;
+    this.say('You curl round under the sand and rise straight up. The sand above you starts to shake…', 3);
+  }
+  surfMove(dt, base, input) {
+    const S = this.surf, w = this.worm, h = w.head, R = w.R, g = groundAt(S.x, S.z);
+    S.t += dt;
+    const top = () => { const k = Math.min(1, dt * 3); h.x += (S.x - h.x) * k; h.z += (S.z - h.z) * k; h.y += (g + R * SURF_TOP - h.y) * k; };
+    switch (S.phase) {
+      case 'rise': {
+        const done = followPath(h, S.path, Math.max(base * 1.1, 3) * dt);
+        this.deep = h.y < g - R;
+        // Nearly there: the sand over you turns to quicksand, and people further off feel it and run.
+        if (!S.q && h.y > g - R * 5 - 3) {
+          S.q = addQuick(this.world, S.x, S.z, R * 1.5 + 1);
+          warnNear(this.world, S.x, S.z, R * 6 + 60, w.len);
+          this.shake = Math.max(this.shake || 0, 0.4);
+        }
+        if (S.q) surfSand(this.world, S.x, S.z, R, dt, false);
+        if (done) {
+          S.phase = 'eat'; S.t = 0; this.deep = false;
+          this.gulpAt = { x: S.x, z: S.z, r: R * 1.5 };   // patrols.js, folk.js and rivals.js eat from here
+          surfSand(this.world, S.x, S.z, R, dt, true);
+          this.shake = Math.max(this.shake || 0, 0.8);
+        }
+        break;
+      }
+      case 'eat': {
+        top(); surfSand(this.world, S.x, S.z, R, dt, false);
+        const meal = this.world.rivals && this.world.rivals.meal;
+        if (S.t > 0.6 && !meal) { S.phase = 'close'; S.t = 0; w.foldTo = 1; if (this.world.sfx) this.world.sfx.play('gulp', 0.6); }
+        break;
+      }
+      case 'close': {
+        top();
+        if (w.fold > 0.95) {
+          S.phase = 'hold'; S.t = 0; this.gulpAt = null;
+          dropQuick(this.world, S.q); S.q = null;
+          const ate = this.xp > S.xp0 + 1e-6;
+          this.say(`${ate ? 'Your lips fold shut over your meal.' : 'Your lips fold shut, on nothing but sand.'} W, A, S or D: open up and swim on.`, 4);
+        }
+        break;
+      }
+      case 'hold': {
+        top();
+        if (input.f || input.r) { S.phase = 'open'; S.t = 0; w.foldTo = 0; }
+        break;
+      }
+      case 'open': {
+        top();
+        if (w.fold < 0.1) { S.phase = 'sink'; S.t = 0; S.path = sinkPath(w, S.x, S.z, this.yaw); }
+        break;
+      }
+      case 'sink': {
+        const done = followPath(h, S.path, Math.max(base * 1.2, 3) * dt);
+        this.deep = h.y < g - R;
+        if (done) {
+          const info = surfaceInfo(h.x, h.z);
+          this.endSurf();
+          this.deep = info.depth > R * 2 + 0.5 + w.D + 0.5;
+        }
+        break;
+      }
+    }
+  }
+  endSurf() {
+    const S = this.surf;
+    if (!S) return;
+    dropQuick(this.world, S.q);
+    this.surf = null; this.gulpAt = null; this.surfCD = SURF_CD;
+    if (this.worm) this.worm.foldTo = 0;
   }
   lurkMove(dt, base) {
     const w = this.worm, h = w.head, path = this.lurkPath;

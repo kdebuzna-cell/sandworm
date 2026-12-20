@@ -229,7 +229,10 @@ const cSandDark = new THREE.Color('#c46a35'), cSand = new THREE.Color('#e38a4c')
 const dustA = new THREE.Color('#b8814f'), dustB = new THREE.Color('#8f6040'), dustPale = new THREE.Color('#e2b585');
 
 // ---------------------------------------------------------------- mouth
-// A round maw that never closes. Its rim is a thick, crusted ring of hide.
+// The maw: its rim is a thick, crusted ring of hide, rounded into a soft
+// triangle. Three lips (flaps of hide, hidden folded back under the collar)
+// can fold in over the mouth and meet in a Y: a worm closing over a meal it
+// came up under (gulp.js). Otherwise it never closes.
 // Just inside, a ring of curved, milky crystal teeth. Then the whole mouth is filled with baleen: hundreds of long,
 // thin, wispy bristles growing from the throat wall and curling in toward a
 // dark centre, a sieve that strains plankton out of the sand. Built once at
@@ -238,6 +241,47 @@ const toothMat = new THREE.MeshStandardMaterial({ color: '#dfe3dc', roughness: 0
 const bristleTipMat = new THREE.MeshStandardMaterial({ color: '#b89f7c', roughness: 0.75 });
 const bristleMat = new THREE.MeshStandardMaterial({ color: '#8a7158', roughness: 0.8 });
 const bristleDeepMat = new THREE.MeshStandardMaterial({ color: '#4e3b2d', roughness: 0.85 });
+const flapMat = new THREE.MeshStandardMaterial({ color: '#86735f', map: HIDE.map, bumpMap: HIDE.bump, bumpScale: 2.2, roughness: 1, side: THREE.DoubleSide });
+const tri = (a) => 1 + 0.07 * Math.cos(3 * a);   // the rim's soft triangle: corners at 0, 120 and 240 degrees
+// One lip: from one corner of the rim to the next. Its shape folded back under
+// the collar (hidden), with a morph target for folded shut over the mouth.
+function flapGeo(i) {
+  const NS = 26, NT = 12, a0 = (i / 3) * Math.PI * 2, span = Math.PI * 2 / 3;
+  const pos = [], up = [], shut = [], uv = [], idx = [];
+  for (let t = 0; t <= NT; t++) {
+    for (let s = 0; s <= NS; s++) {
+      // (each lip a little short of the corners: thin dark slits between them, in a Y)
+      const u = s / NS, v = t / NT, a = a0 + (0.012 + u * 0.976) * span, c = Math.cos(a), sn = Math.sin(a), k = tri(a);
+      // open: lying back along the inside of the collar
+      const ro = (0.99 + 0.08 * v) * k;
+      pos.push(c * ro, sn * ro, 0.03 - v * 0.5);
+      // half way: standing up off the rim, leaning in a little (so they swing up and over, not through the mouth)
+      const ru = 0.97 * k * (1 - v * 0.22);
+      up.push(c * ru, sn * ru, 0.05 + v * 0.62);
+      // shut: from the rim in to the middle, domed, the seams pinched in a little
+      const edge = Math.sqrt(Math.sin(u * Math.PI));   // 0 at the seams, 1 mid-lip
+      const rs = 0.97 * k * (1 - v * 0.96), z = (0.08 + 0.34 * Math.sin(v * Math.PI / 2)) * (0.62 + 0.38 * edge) + 0.09 * Math.sin(v * Math.PI) * edge;
+      shut.push(c * rs, sn * rs, z);
+      uv.push(u * 2.4, v * 1.6);
+    }
+  }
+  for (let t = 0; t < NT; t++) for (let s = 0; s < NS; s++) {
+    const a = t * (NS + 1) + s, b = a + 1, c2 = a + NS + 1, d = c2 + 1;
+    idx.push(a, b, d, a, d, c2);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setIndex(idx);
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.computeVertexNormals();
+  const gs = new THREE.BufferGeometry();
+  gs.setIndex(idx); gs.setAttribute('position', new THREE.Float32BufferAttribute(shut, 3)); gs.computeVertexNormals();
+  const gu = new THREE.BufferGeometry();
+  gu.setIndex(idx); gu.setAttribute('position', new THREE.Float32BufferAttribute(up, 3)); gu.computeVertexNormals();
+  g.morphAttributes.position = [gu.attributes.position, gs.attributes.position];
+  g.morphAttributes.normal = [gu.attributes.normal, gs.attributes.normal];
+  return g;
+}
 let mouthTemplate = null;
 export function makeMouth() {
   if (!mouthTemplate) mouthTemplate = buildMouth();
@@ -262,7 +306,7 @@ function buildMouth() {
   for (let i = 0; i < rp.count; i++) {
     const x = rp.getX(i), y = rp.getY(i), z = rp.getZ(i), a = Math.atan2(y, x), rr = Math.hypot(x, y);
     const k = 1 + lump(a);                                         // how fat the rim is here
-    const nr = 1 + (rr - 1) * k, nz = z * k * 0.8 + 0.02;
+    const nr = (1 + (rr - 1) * k) * tri(a), nz = z * k * 0.8 + 0.02;
     rp.setXYZ(i, Math.cos(a) * nr, Math.sin(a) * nr, nz);
   }
   const ruv = rim.attributes.uv;
@@ -271,7 +315,7 @@ function buildMouth() {
   const collar = new THREE.CylinderGeometry(1.12, 1.0, 0.55, 96, 4, true), cp = collar.attributes.position;
   collar.rotateX(-Math.PI / 2);
   for (let i = 0; i < cp.count; i++) {
-    const x = cp.getX(i), y = cp.getY(i), z = cp.getZ(i), a = Math.atan2(y, x), k = 1 + 0.25 * lump(a + 1.3) * (0.5 - z) * 0.3;
+    const x = cp.getX(i), y = cp.getY(i), z = cp.getZ(i), a = Math.atan2(y, x), k = (1 + 0.25 * lump(a + 1.3) * (0.5 - z) * 0.3) * tri(a);
     cp.setXYZ(i, x * k, y * k, z - 0.25);
   }
   const cuv = collar.attributes.uv;
@@ -297,7 +341,7 @@ function buildMouth() {
   for (let i = 0; i < NT; i++) {
     const a = (i / NT) * Math.PI * 2, c = Math.cos(a), sn = Math.sin(a);
     const sz = 0.8 + 0.3 * ((i * 7) % 5) / 4;
-    const x = c * 0.86, y = sn * 0.86, z = 0.02;
+    const x = c * 0.86 * tri(a), y = sn * 0.86 * tri(a), z = 0.02;
     d.set(-c * 0.35, -sn * 0.35, 0.94).normalize();
     spike(tBase, toothMat, x, y, z, 0.13 * sz);
     const bx = x + d.x * 0.11 * sz, by = y + d.y * 0.11 * sz, bz = z + d.z * 0.11 * sz;
@@ -334,6 +378,11 @@ function buildMouth() {
   }
   b.build(g);
   g.add(new THREE.Mesh(rim, crustMat), new THREE.Mesh(collar, crustMat));
+  for (let i = 0; i < 3; i++) {
+    const f = new THREE.Mesh(flapGeo(i), flapMat);
+    f.userData.flap = true; f.visible = false;   // folded away until a worm closes its mouth
+    g.add(f);
+  }
   return g;
 }
 

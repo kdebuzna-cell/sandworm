@@ -31,6 +31,7 @@ const CHILD_TINT = new THREE.Color(0.96, 0.84, 0.72);   // your young: paler, li
 const FIGHTING = ['fight', 'challenge', 'chase', 'beaten', 'duel', 'brawl', 'defend'];   // its scars come once a fight's over
 const BRAWL_RATIO = 1.3;   // wild worms this close in size (or closer) may fight each other
 import { wormStorm } from './storm.js';
+import { risePath, sinkPath, followPath, addQuick, dropQuick, surfSand, warnNear, eatHumans, SURF_TOP } from './gulp.js';
 import { Worm, GIANT_SIZES } from './worms.js';
 import { geneTint } from './genes.js';
 
@@ -496,7 +497,7 @@ class Rival {
     if (!Number.isFinite(this.worm.head.x) || !Number.isFinite(this.worm.head.z) || !Number.isFinite(this.worm.head.y)) this.recover();
     const mgr = this.mgr, P = mgr.player, pw = P.worm;
     const w = this.worm, L = this.L, R = this.R, max = normalMax(L);
-    this.t += dt; this.hitCD -= dt; this.cooldown -= dt;
+    this.t += dt; this.hitCD -= dt; this.cooldown -= dt; this.surfCD = (this.surfCD ?? rnd(20, 60)) - dt;
     const px = pw.head.x, pz = pw.head.z;
     // Out of its reach: deep under the sand, or still buried on the way up in a launch.
     const hidden = P.deep || (P.air && pw.head.y < groundAt(px, pz) - pw.R);
@@ -506,6 +507,8 @@ class Rival {
     const standoff = P.lurk ? Math.max(3 + (L + pw.L) * 0.45, P.lurk.r * 1.1) : 3 + (L + pw.L) * 0.45;
     let wantYaw = this.yaw, wantSpeed = 0, rear = 0, open = 0;
     this.deep = false;
+    // Coming up under someone on the sand (gulp.js): that runs it until it's done.
+    if (this.surf && this.surfUpdate(dt)) { this.checkStuck(dt); this.draw(dt, px, pz); return; }
 
     switch (this.ridden ? 'ridden' : this.state) {   // ridden by sand folk: they decide (below)
       case 'roam': {
@@ -1024,6 +1027,80 @@ class Rival {
     this.draw(dt, px, pz);
   }
 
+  // Surface gulp (gulp.js): it's felt someone on the sand above. It follows
+  // them from deep below, curls round under them and comes straight up, mouth
+  // first; swallows them; its lips fold shut; then it sinks and swims on.
+  // A worm small enough for it to eat (you, too) can go the same way.
+  surfUpdate(dt) {
+    const S = this.surf, w = this.worm, h = w.head, R = this.R, mgr = this.mgr, P = mgr.player, max = normalMax(this.L);
+    S.t += dt;
+    const stop = () => { dropQuick(this.world, S.q); this.surf = null; w.foldTo = 0; this.surfCD = rnd(40, 90); return false; };
+    if (this.state !== 'roam' || mgr.engaged === this || this.ridden || this.flee || this.removed) return stop();
+    const T = S.tgt, ease = (o) => { this.open += clamp(o - this.open, -3 * dt, 3 * dt); };
+    const g = groundAt(S.x, S.z);
+    const top = () => { const k = Math.min(1, dt * 3); h.x += (S.x - h.x) * k; h.z += (S.z - h.z) * k; h.y += (g + R * SURF_TOP - h.y) * k; w.advance(); };
+    switch (S.phase) {
+      case 'stalk': {
+        // You're the one it's after: you can get away by diving, or by growing too big for it.
+        const pw = P.worm, you = T === P;
+        if (you && (P.stage !== 'worm' || !pw || P.deep || P.air || P.gulped || pw.L > this.L * PREY)) return stop();
+        if (!you && (T.gone || T.dead || T.riding || T.state === 'inside')) return stop();
+        if (S.t > 30) return stop();
+        const tx = you ? pw.head.x : T.x, tz = you ? pw.head.z : T.z, d = Math.hypot(tx - h.x, tz - h.z);
+        const info = surfaceInfo(tx, tz);
+        this.deep = true;
+        if (d < R * (S.t > 8 ? 7 : 3) + 6 && this.isDeep && !info.rock && info.depth > R * 4 + 2) {   // (the curl up takes it the rest of the way)
+          S.phase = 'rise'; S.t = 0; S.x = tx; S.z = tz; S.path = risePath(w, tx, tz, this.yaw); this.speed = 0;
+        } else this.move(dt, bearing(h.x, h.z, tx, tz), Math.min(max * 1.4, d * 0.8 + 1));
+        ease(0);
+        return true;
+      }
+      case 'rise': {
+        const done = followPath(h, S.path, Math.max(max * 1.4, 3) * dt);
+        w.advance();
+        this.isDeep = h.y < g - R;
+        if (!S.q && h.y > g - R * 5 - 3) { S.q = addQuick(this.world, S.x, S.z, R * 1.5 + 1); warnNear(this.world, S.x, S.z, R * 6 + 60, w.len); }
+        if (S.q) surfSand(this.world, S.x, S.z, R, dt, false);
+        ease(1.3);
+        if (done) {
+          S.phase = 'eat'; S.t = 0; this.isDeep = false;
+          surfSand(this.world, S.x, S.z, R, dt, true);
+          const n = eatHumans(this.world, S.x, S.z, R * 1.5, w.len), pw = P.worm;
+          const dYou = pw ? Math.hypot(pw.head.x - S.x, pw.head.z - S.z) : Infinity;
+          if (n && dYou < 700) P.say(n === 1 ? 'A wild worm burst up out of the sand and swallowed someone whole!' : `A wild worm burst up out of the sand and swallowed ${n} people whole!`, 4);
+          // You, caught over its mouth: inside, you have a few seconds to tear free (player.js).
+          if (T === P && pw && P.stage === 'worm' && !P.deep && !P.air && !P.gulped && pw.L <= this.L * PREY && (P.gulpCD || 0) <= 0 && dYou < R * 1.5 + pw.R) {
+            P.startGulp({ D: R * 2, twin: this, word: 'wild worm' });
+          }
+        }
+        return true;
+      }
+      case 'eat': {
+        top(); ease(1.3); surfSand(this.world, S.x, S.z, R, dt, false);
+        if (S.t > 0.6) { S.phase = 'close'; S.t = 0; w.foldTo = 1; dropQuick(this.world, S.q); S.q = null; }
+        return true;
+      }
+      case 'close': {
+        top(); ease(0);
+        if (S.t > rnd(2, 3.5)) { S.phase = 'open'; S.t = 0; w.foldTo = 0; }
+        return true;
+      }
+      case 'open': {
+        top(); ease(0);
+        if (w.fold < 0.1) { S.phase = 'sink'; S.t = 0; S.path = sinkPath(w, S.x, S.z, this.yaw); }
+        return true;
+      }
+      case 'sink': {
+        const done = followPath(h, S.path, Math.max(max * 1.2, 3) * dt);
+        w.advance();
+        this.isDeep = h.y < g - R;
+        ease(0);
+        if (done) { this.surf = null; this.surfCD = rnd(40, 90); return false; }
+        return true;
+      }
+    }
+    return stop();
+  }
   // Sand thrown up as it swims at the surface.
   // Drawn anywhere you could see it through the haze; sand spray only close by.
   draw(dt, px, pz) {
@@ -1663,6 +1740,8 @@ export class Rivals {
       }
     }
     this.findMeal();
+    this.surfT = (this.surfT || 0) - dt;
+    if (this.surfT <= 0 && !guest) { this.surfT = 2; this.surfHunt(); }
     const pits = this.world.pits;
     for (const r of this.list) {
       if (r.removed) continue;
@@ -1737,15 +1816,37 @@ export class Rivals {
     this.list = this.list.filter((r) => !r.removed);
   }
 
+  // Wild worms near you pick someone on the sand to come up under (surfUpdate).
+  surfHunt() {
+    const P = this.player, pw = P.worm, F = this.world.folk, PM = this.world.patrols;
+    if (!pw) return;
+    for (const r of this.list) {
+      if (r.removed || r.remote || r.child || r.giant || r.myMate || r.ridden || r.flee || r.surf || r.state !== 'roam' || this.engaged === r || (r.surfCD ?? 1) > 0) continue;
+      const h = r.head, len = r.worm.len, range = r.R * 8 + 80;
+      if (len < 8 || Math.hypot(h.x - pw.head.x, h.z - pw.head.z) > 1500) continue;
+      const near = (x, z) => Math.hypot(x - h.x, z - h.z) < range;
+      const opts = [];
+      if (F && F.people) for (const p of F.people) if (!p.dead && p.state === 'out' && !p.riding && !p.onRock && near(p.x, p.z)) opts.push(p);
+      if (PM && PM.list) for (const p of PM.list) for (const u of p.units) if (!u.gone && (typeof u.drive !== 'function' || len >= 20) && near(u.x, u.z)) opts.push(u);
+      // You, if you're small enough for it to eat (never your own young or your mate).
+      const youOk = P.stage === 'worm' && !P.deep && !P.air && !P.gulped && !P.lurk && !P.surf && pw.L <= r.L * PREY && near(pw.head.x, pw.head.z);
+      let tgt = null;
+      if (youOk && Math.random() < 0.3) tgt = P;
+      else if (opts.length && Math.random() < 0.6) tgt = opts[Math.floor(Math.random() * opts.length)];
+      r.surfCD = rnd(4, 8);   // looked: wait a bit before looking again
+      if (tgt) r.surf = { phase: 'stalk', t: 0, tgt, x: h.x, z: h.z, q: null };
+    }
+  }
+
   // Your mouth reaches a worm half your size or smaller: start eating it.
   findMeal() {
     const P = this.player, pw = P.worm;
-    if (this.meal || P.deep || !pw) return;
+    if (this.meal || P.deep || !pw || (P.surf && !P.gulpAt)) return;
     const g = groundAt(pw.head.x, pw.head.z);
     if (pw.head.y < g - pw.R * 1.3) return;   // still buried on the way up
     const fx = Math.sin(P.yaw), fz = Math.cos(P.yaw);
     // (Lurking, your mouth is right at the bottom of the pit, facing up.)
-    const fwd = P.lurk ? 0 : pw.R * 0.8;
+    const fwd = P.lurk || P.gulpAt ? 0 : pw.R * 0.8;   // (and come up under it: gulp.js)
     const mx = pw.head.x + fx * fwd, mz = pw.head.z + fz * fwd;
     for (const r of this.list) {
       // Stuck in a pit, a worm as big as you is as easy to eat as a small one.
@@ -1758,7 +1859,7 @@ export class Rivals {
       if (pw.head.y > groundAt(r.head.x, r.head.z) + pw.R * 2 + r.R * 2) continue;   // flying over it
       const hit = r.bodyDist(mx, mz, 0);
       // Lunging out of the sand, a near miss still counts: you come down on it.
-      if (hit.d < pw.R * (P.lurk ? 1.6 : P.air ? 1.4 : 0.7)) { this.startMeal(r); return; }
+      if (hit.d < pw.R * (P.lurk || P.gulpAt ? 1.6 : P.air ? 1.4 : 0.7)) { this.startMeal(r); return; }
     }
   }
 

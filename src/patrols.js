@@ -45,6 +45,7 @@ import { surfaceInfo } from './terrain.js';
 import { groundAt, groundBase } from './ecology.js';
 import { xpNeeded, bodyLength } from './player.js';
 import { EAT_LEN } from './folk.js';
+import { quickAt } from './gulp.js';
 import { makeRocketTruck, poseRocketTruck, makeRocket, TRUCK } from './rocketTruck.js';
 
 // One material for everything (colours painted on per piece), as for the sand folk.
@@ -626,7 +627,13 @@ class Patrol {
       const v = WALK * (lag > 8 ? 0.3 : 1);
       this.x += Math.sin(this.yaw) * v * dt; this.z += Math.cos(this.yaw) * v * dt;
     }
-    for (const u of this.units) { if (u.gone) continue; const p = this.slotOf(u); u.slot.x = p.x; u.slot.z = p.z; u.update(dt, threat); }
+    for (const u of this.units) {
+      if (u.gone) continue;
+      const p = this.slotOf(u); u.slot.x = p.x; u.slot.z = p.z;
+      // Caught in the quicksand over a rising worm's mouth (gulp.js): stuck fast.
+      if (quickAt(this.mgr.world, u.x, u.z)) { u.speed = 0; continue; }
+      u.update(dt, threat);
+    }
     this.units = this.units.filter((u) => !u.gone);
   }
   spotted(threat) {
@@ -961,17 +968,18 @@ export class Patrols {
   // Swallowing them: people on foot from 8 m long, jeeps (with the crew) from 20 m.
   eat(w) {
     const P = this.player;
-    if (P.deep || P.ridden) return;
+    if (P.deep || P.ridden || (P.surf && !P.gulpAt)) return;   // (rising for a gulp: only once the mouth is out)
     const len = bodyLength(w.L), R = w.R;
     if (len < EAT_LEN) return;
-    const fx = Math.sin(P.yaw), fz = Math.cos(P.yaw), mx = w.head.x + fx * R, mz = w.head.z + fz * R;
+    // (Come up under them, mouth up (gulp.js): it's the whole mouth, right above the head.)
+    const G = P.gulpAt, fx = Math.sin(P.yaw), fz = Math.cos(P.yaw), mx = G ? G.x : w.head.x + fx * R, mz = G ? G.z : w.head.z + fz * R;
     const low = (y, hgt) => { const h = w.head.y - y; return P.air ? h < R * 2.5 + hgt && h > -R * 1.3 : h < R * 2 + hgt; };
     for (const p of this.list) {
       for (const u of p.units) {
         if (u.gone) continue;
         const isTruck = u instanceof Truck, isJeep = u instanceof Jeep || isTruck;
         if (isJeep && len < (isTruck ? TRUCK_EAT_LEN : JEEP_EAT_LEN)) continue;
-        const reach = isTruck ? R * 1.3 + 4.5 : isJeep ? R * 1.3 + 2.2 : R * 1.3 + 0.4;
+        const reach = (G ? G.r : R * 1.3) + (isTruck ? 4.5 : isJeep ? 2.2 : 0.4);
         if (Math.hypot(u.x - mx, u.z - mz) > reach || !low(groundAt(u.x, u.z), isTruck ? 3.5 : isJeep ? 2 : 1.8)) continue;
         const n = u.crew, xp = Math.max(1, Math.round(xpNeeded(w.L) / 4)) * n;
         P.xp += xp; this.eaten += n;

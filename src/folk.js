@@ -28,6 +28,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { surfaceInfo, SEED, BASE } from './terrain.js';
 import { groundAt, pocketAt } from './ecology.js';
 import { xpNeeded, cruiseSpeed, foodK } from './player.js';
+import { quickAt } from './gulp.js';
 
 export const EAT_LEN = 8;        // body length (m) from which you can swallow a person
 export const SMALL_LEN = 4;      // under this they'll attack you with spears
@@ -379,6 +380,14 @@ class Person {
       this.sense(F);
     }
     this.moving = 0;
+    // Over a worm's rising mouth the sand turns to quicksand (gulp.js): they sink in and can't get out.
+    if (!this.onRock && quickAt(F.world, this.x, this.z)) {
+      this.sinkT = (this.sinkT || 0) + dt; this.crouch = 1;
+      this.y = this.groundY() - Math.min(0.9, this.sinkT * 0.6);
+      this.pose(dt);
+      return;
+    }
+    this.sinkT = 0;
     if (this.mode === 'flee') this.flee(dt);
     else if (this.mode === 'attack') this.attack(dt, F);
     else this.follow(dt, F);
@@ -900,8 +909,8 @@ export class SandFolk {
   // Your worm: swallowing people caught on the sand; smashing thumpers.
   worm(P) {
     const w = P.worm;
-    if (P.stage !== 'worm' || !w || P.deep) return;
-    const R = w.R, fx = Math.sin(P.yaw), fz = Math.cos(P.yaw), mx = w.head.x + fx * R, mz = w.head.z + fz * R;
+    if (P.stage !== 'worm' || !w || P.deep || (P.surf && !P.gulpAt)) return;   // (rising for a gulp: only once the mouth is out)
+    const G = P.gulpAt, R = w.R, fx = Math.sin(P.yaw), fz = Math.cos(P.yaw), mx = G ? G.x : w.head.x + fx * R, mz = G ? G.z : w.head.z + fz * R;   // (come up under them: gulp.js)
     const low = (y, hgt) => { if (!P.air) return true; const h = w.head.y - y; return h < R * 2.5 + hgt && h > -R * 1.3; };
     for (const t of this.thumpers) {
       if (t.removed || Math.hypot(t.x - mx, t.z - mz) > R * 1.2 + 0.5 || !low(t.y, 1.2)) continue;
@@ -916,7 +925,7 @@ export class SandFolk {
     if (w.len < EAT_LEN || P.ridden || P.unriddenT > 0) return;
     for (const p of this.people) {
       if (p.state === 'inside' || p.dead || p.riding || p.onRock || p.inTunnel()) continue;
-      if (Math.hypot(p.x - mx, p.z - mz) > R * 1.3 + 0.4 || !low(p.y, 1.8)) continue;
+      if (Math.hypot(p.x - mx, p.z - mz) > (G ? G.r : R * 1.3) + 0.4 || !low(p.y, 1.8)) continue;
       // Swallowed.
       p.dead = true; p.state = 'inside'; p.mesh.root.visible = false; p.dispose();
       if (p.outing) p.outing.left(p);
