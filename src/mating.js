@@ -21,6 +21,7 @@ import { groundAt } from './ecology.js';
 import { surfaceInfo } from './terrain.js';
 import { bodyLength, cruiseSpeed, nextL, xpNeeded, foodK, BODY } from './player.js';
 import { food } from './ecology.js';
+import { MUTATIONS } from './genes.js';
 
 const rnd = (a, b) => a + Math.random() * (b - a);
 const SIMILAR = 1.33;          // the bigger may be at most a third longer
@@ -86,6 +87,11 @@ export class Mating {
     if (r && r.contestWon) return Math.min(1, 0.95 + mut);
     return Math.min(0.8, 0.3 + 0.05 * scars) + mut;   // 30% (user, 2026-12-17)
   }
+  // A wild male with a mutation (genes.js): just a line, no odds change.
+  mutNote(r) {
+    const m = r.sex === 'M' && r.genes && r.genes.mut && MUTATIONS[r.genes.mut];
+    return m ? ` He has a ${m.name.toLowerCase()} mutation (${m.text}). He seems more interesting than the others.` : '';
+  }
   mutBonus() { const g = this.player.genes; return g && g.mut ? 0.1 : 0; }
   // Mates pair for life: once the last eggs have hatched (and the 5 minutes
   // after mating are up), your mate is ready to mate with you again.
@@ -140,11 +146,16 @@ export class Mating {
     for (const r of this.rivals.list) r.watchT = 0;
     const other = P.sex === 'F' ? 'male (blue M)' : 'female (pink F)';
     // Dancing back for your mate (pairs are for life), or for your mate who's ready.
-    const sr = this.suitorR, mate = sr && sr.myMate && sr.state === 'suitor' ? sr : (P.mates || []).find((m) => this.mateReady(m) && Math.hypot(m.head.x - P.worm.head.x, m.head.z - P.worm.head.z) < this.courtRange() * 1.5);
+    const sr = this.suitorR, ph = P.worm.head, dTo = (o) => Math.hypot(o.head.x - ph.x, o.head.z - ph.z);
+    // The nearest wild worm of the other sex, grown and close enough to see you: if it's nearer than your mate, it's the one likely to answer.
+    let wild = Infinity;
+    for (const r of this.rivals.list) if (!r.removed && !r.remote && !r.child && !r.giant && !r.myMate && r.sex !== P.sex && adult(r.L) && similar(r.L, P.worm.L) && dTo(r) < this.courtRange()) wild = Math.min(wild, dTo(r));
+    const ready = (P.mates || []).filter((m) => this.mateReady(m) && dTo(m) < this.courtRange() * 1.5).sort((a, b) => dTo(a) - dTo(b))[0];
+    const mate = sr && sr.myMate && sr.state === 'suitor' ? sr : ready && dTo(ready) <= wild ? ready : null;
     if (mate) { const he = mate.sex === 'F' ? 'she' : 'he'; P.say(`You rear up and dance for your mate: ${mate === sr ? `${he} wants another clutch too! Keep dancing while ${he} comes close.` : `if ${he} sees you, ${he}'ll dance back for another clutch.`} K again to stop.`, 6); return; }
     // You have a mate, but they can't answer this dance: say why.
     const m0 = (P.mates || []).filter((m) => m && !m.removed && m.myMate).sort((a, b) => Math.hypot(a.head.x - P.worm.head.x, a.head.z - P.worm.head.z) - Math.hypot(b.head.x - P.worm.head.x, b.head.z - P.worm.head.z))[0];
-    if (m0) {
+    if (m0 && !(wild < dTo(m0))) {
       const he = m0.sex === 'F' ? 'she' : 'he', d = Math.hypot(m0.head.x - P.worm.head.x, m0.head.z - P.worm.head.z), left = Math.ceil(m0.courtCD || 0);
       const why = this.eggsWaiting(m0) ? `your nearest mate won't mate again until ${m0.sex === 'F' ? 'her' : 'his'} eggs with you have hatched`
         : left > 0 ? `your mate isn't ready for another clutch yet (about ${left > 90 ? Math.ceil(left / 60) + ' min' : left + ' s'})`
@@ -172,12 +183,12 @@ export class Mating {
     const d = this.dist(r);
     if (this.suitorR && this.suitorR !== r) {
       this.second = r;
-      P.say(`Another male (M, ${bodyLength(r.L)} m) is coming to court you too! If the two of them meet, they'll fight over you.`, 7);
+      P.say(`Another male (M, ${bodyLength(r.L)} m) is coming to court you too! If the two of them meet, they'll fight over you.${this.mutNote(r)}`, 7);
       return;
     }
     this.suitorR = r;
     this.rivalComing = P.sex === 'F' && Math.random() < 0.35; this.secondT = rnd(20, 45);   // about a third of the time a second male follows, and they fight over you
-    const sc = P.sex === 'F' ? ' Swim a full circle round him to look him over first: a scarred father gives tougher young.' : '';
+    const sc = (P.sex === 'F' ? ' Swim a full circle round him to look him over first: a scarred father gives tougher young.' : '') + this.mutNote(r);
     P.say((wasAngry ? `The male coming for you (M, ${bodyLength(r.L)} m) changes his mind: he's come to court you instead!`
       : `A male worm (M, ${bodyLength(r.L)} m) is coming to court you, ${d > 1000 ? (d / 1000).toFixed(1) + ' km' : Math.round(d) + ' m'} away. Dance back (K) to accept; swim away or attack him to refuse.`) + sc, 9);
   }
@@ -443,13 +454,13 @@ export class Mating {
         for (let j = 0; j < 8 && roomy; j++) { const b = j / 8 * Math.PI * 2; if (surfaceInfo(x + Math.sin(b) * ring, z + Math.cos(b) * ring).rock) roomy = false; }
         if (!info.rock && roomy && info.depth > 2 + r.R * 2 && r.clearFar(a, dd)) { s = { x, z }; break; }
       }
-      r.nest = s; r.father = (P.scars || []).length; r.fatherMut = P.genes ? P.genes.mut : null; r.setState('nest');
+      r.nest = s; r.father = (P.scars || []).length; r.fatherMut = ((m) => m.length ? m[Math.floor(Math.random() * m.length)] : null)([P.genes && P.genes.mut, r.genes && r.genes.mut].filter(Boolean)); r.setState('nest');   // either parent's mutation may pass on
       P.say(again ? `You mated with your mate again (clutch ${r.clutchesWith} together)! She swims off to lay her eggs nearby and guards them for 2 minutes.`
         : 'You mated! She swims off to lay her eggs in the sand nearby and guards them for 2 minutes (the egg mark on your map). After they hatch she stays by the nest, feeding and keeping watch. They\'re your young too. Worms pair for life: once they hatch, dance (K) by her to mate again.', 9);
     } else {
       // He stays with you, and drives off any other worm that comes near.
       r.setState('escort'); r.escortT = 0; r.flee = false;
-      P.gravid = true; P.eggFather = (r.scars || []).length; P.eggFatherMut = null; P.eggFatherName = null; P.eggSire = r;
+      P.gravid = true; P.eggFather = (r.scars || []).length; P.eggFatherMut = r.genes ? r.genes.mut || null : null; P.eggFatherName = null; P.eggSire = r;
       P.say(again ? `You mated with your mate again (clutch ${r.clutchesWith} together)! Dive (Z) and press G to lay your eggs.`
         : 'You mated! He stays close and will drive off other worms. Worms pair for life: once these eggs hatch he\'ll court you again. Now dive (Z) and press G to lay your eggs deep in the sand.', 8);
     }
@@ -534,7 +545,7 @@ export class Mating {
       return;
     }
     // You swim away from him: he gives up.
-    if ((r.seenNear && d > 400 + pw.len * 2) || r.courtT > 150) { giveUp('He gives up and swims off.'); return; }
+    if ((r.seenNear && d > 400 + pw.len * 2) || r.courtT > 300) { giveUp('He gives up and swims off.'); return; }
     // You dance back: yes.
     if (P.dancing && near && r.danceA > 0.5) { r.danceA = 0; this.startPair(r, true); }
   }

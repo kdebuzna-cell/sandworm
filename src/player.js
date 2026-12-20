@@ -667,8 +667,7 @@ export class Player {
     const s = this.findStart();
     this.x = s.x; this.z = s.z; this.yaw = Math.random() * 6.28;
     this.y = groundAt(this.x, this.z);
-    this.placed = true;
-    this.say('You are a worm larva among the sand plankton. Bask in the sun and eat mineral grains to grow.', 8);
+    this.placed = true;   // (a new game says hello in main.js; a loaded save says welcome back in save.js)
   }
 
   focus() {
@@ -1321,8 +1320,8 @@ export class Player {
     // Healing is slow, and only starts once you've gone 8 s without being hurt.
     if (this.hp < (this.lastHp ?? this.hp) - 0.01) this.healWait = 8;
     this.healWait = (this.healWait || 0) - dt;
-    if (pk) { this.hp -= 30 * hpK * dt; if (Math.random() < dt * 20) this.world.sparks.emit(this.x + rnd(-R, R), g + 0.1, this.z + rnd(-R, R), 0, rnd(0.3, 0.8), 0, 0.6, R * 0.6, R * 0.2, 0.6, cWater, 1); }
-    else this.hp = Math.min(this.maxHp, this.hp + (this.inFight || this.healWait > 0 ? 0 : 0.5 * hpK * this.tk('healer')) * dt);   // 0.5% a second (was 4%); none mid-fight
+    if (pk) { this.hp -= 15 * hpK * dt; if (Math.random() < dt * 20) this.world.sparks.emit(this.x + rnd(-R, R), g + 0.1, this.z + rnd(-R, R), 0, rnd(0.3, 0.8), 0, 0.6, R * 0.6, R * 0.2, 0.6, cWater, 1); }
+    else this.hp = Math.min(this.maxHp, this.hp + (this.inFight || this.healWait > 0 ? 0 : 0.7 * hpK * this.tk('healer')) * dt);   // 0.7% a second (was 0.5%); none mid-fight
     this.lastHp = this.hp;
     if (this.scarsPending && this.scarsPending.length && !this.inFight && this.hp >= this.maxHp - 0.01) this.healScars();
     // Scars darken as they age (fully after about 10 minutes).

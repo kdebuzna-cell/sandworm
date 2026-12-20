@@ -33,7 +33,7 @@ const BRAWL_RATIO = 1.3;   // wild worms this close in size (or closer) may figh
 import { wormStorm } from './storm.js';
 import { risePath, sinkPath, followPath, addQuick, dropQuick, surfSand, warnNear, eatHumans, SURF_TOP } from './gulp.js';
 import { Worm, GIANT_SIZES } from './worms.js';
-import { geneTint } from './genes.js';
+import { geneTint, rollGenes } from './genes.js';
 
 const rnd = (a, b) => a + Math.random() * (b - a);
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
@@ -1378,7 +1378,10 @@ export class Rivals {
       const x = pw.head.x + Math.sin(a) * d, z = pw.head.z + Math.cos(a) * d;
       const info = surfaceInfo(x, z);
       if (info.rock || pocketAt(x, z) || (t < 30 && food(x, z, info) < 0.2)) continue;
-      const r = new Rival(this, L, x, z, Math.random() * 6.28);
+      // Same odds of a mutation as your young (genes.js); it shows in its colour.
+      const mut = rollGenes(null).mut, genes = mut ? { tone: [1, 1, 1], mut, traits: [] } : null;
+      const r = new Rival(this, L, x, z, Math.random() * 6.28, genes ? geneTint(genes, RIVAL_TINTS[this.made++ % 2]) : null);
+      r.genes = genes;
       r.cooldown = rnd(5, 30);
       this.list.push(r);
       return r;
@@ -1601,7 +1604,7 @@ export class Rivals {
     return (P.mates || []).filter((m) => !m.removed && m.myMate && !m.remote).map((m) => {
       const c = m.tint && m.tint.mul ? m.tint.mul : m.tint;
       return {
-        L: +m.L.toFixed(3), sex: m.sex, cw: m.clutchesWith || 0, cd: Math.round(Math.max(0, m.courtCD || 0)),
+        L: +m.L.toFixed(3), sex: m.sex, mu: (m.genes && m.genes.mut) || null, cw: m.clutchesWith || 0, cd: Math.round(Math.max(0, m.courtCD || 0)),
         tn: c && Number.isFinite(c.r) ? [+c.r.toFixed(3), +c.g.toFixed(3), +c.b.toFixed(3)] : null,
         tt: m.tint && m.tint.to ? m.tint.to.getHex() : null, tk: m.tint && m.tint.to ? +(m.tint.k || 0).toFixed(3) : 0,
         sc: (m.scars || []).map((q) => [+q.u.toFixed(3), +q.ang.toFixed(3), +q.size.toFixed(3), q.type, Math.round(Math.min(600, q.age || 0)), +(q.seed || 0).toFixed(3)]),
@@ -1619,12 +1622,15 @@ export class Rivals {
       if (!e || !(e.L > 0) || !Number.isFinite(e.L)) continue;
       let tint = Array.isArray(e.tn) && e.tn.every(Number.isFinite) ? new THREE.Color(e.tn[0], e.tn[1], e.tn[2]) : null;
       if (tint && Number.isInteger(e.tt) && Number.isFinite(e.tk)) tint = { mul: tint, to: new THREE.Color(e.tt), k: clamp(e.tk, 0, 1) };
+      const mu = ['black', 'rust', 'albino', 'camo'].includes(e.mu) ? e.mu : null;   // a wild mate's mutation (genes.js)
+      if (mu === 'camo' && tint && tint.mul) tint.camo = true;
       const R = e.L / 18, home = e.home && Number.isFinite(e.home.x) && Number.isFinite(e.home.z) ? e.home : null;
       // (One keeping you company comes back by you: where it was, at most 300 m off.)
       const od = Number.isFinite(e.dx) && Number.isFinite(e.dz) ? Math.hypot(e.dx, e.dz) : 0, k = od > 300 ? 300 / od : 1;
       const near = home || (od > 1 ? { x: P.x + e.dx * k, z: P.z + e.dz * k } : { x: P.x + 80, z: P.z });
       const s = P.safeSpotNear(near.x, near.z, 0, 300 + R * 10, R * 2 + 2);
       const r = new Rival(this, e.L, s.x, s.z, Math.random() * 6.28, tint);
+      if (mu) r.genes = { tone: [1, 1, 1], mut: mu, traits: [] };
       r.sex = e.sex === 'F' ? 'F' : 'M';
       r.scars = Array.isArray(e.sc) ? e.sc.map((a) => ({ u: a[0], ang: a[1], size: a[2], type: a[3], age: a[4], seed: a[5] })) : [];
       r.reskin();
