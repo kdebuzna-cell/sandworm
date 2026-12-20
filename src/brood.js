@@ -44,6 +44,7 @@ const grainGeo = new THREE.SphereGeometry(1, 7, 5).scale(0.42, 0.42, 1);
 const grainMat = new THREE.MeshBasicMaterial({ color: '#ffeccc', transparent: true, opacity: 0.5, depthTest: false, depthWrite: false, blending: THREE.AdditiveBlending, fog: false });
 const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e3 = new THREE.Euler(), p3 = new THREE.Vector3(), s3 = new THREE.Vector3();
 
+const tally = (P, k, n = 1) => { const s = P.stats || (P.stats = {}); s[k] = (s[k] || 0) + n; };   // life record (main.js cards)
 export class Brood {
   constructor(world, player) {
     this.world = world; this.player = player;
@@ -146,6 +147,7 @@ export class Brood {
       this.young.push({ id: this.nextId++, x, z, yaw: a, sex: Math.random() < 0.5 ? 'M' : 'F', stage: 'larva', g: 0, level: 1, xp: 0, moveT: 0, rival: null, tough: f, pmut: c.pmut || null, sib: !!c.sib, co: c.co || null });
     }
     if (mother && !mother.removed && mother.state === 'guard') mother.goHome(c);
+    if (!c.sib) tally(P, 'young', n);
     const d = Math.hypot(P.x - c.x, P.z - c.z);
     const where = d > 1000 ? `${(d / 1000).toFixed(1)} km away` : `${Math.round(d)} m away`;
     P.say((c.sib ? `Your ${c.sib}'s eggs hatched (${where})! Hundreds of tiny larvae wriggle out and scatter. Most won't make it; ${n} of them are marked on your map as your siblings.` : `Your eggs hatched (${where})! Hundreds of tiny larvae wriggle out and scatter. Most won't make it; ${n} of them are marked on your map as your young.`) +
@@ -363,7 +365,7 @@ export class Brood {
 
   // Grown (40 m): it leaves, heading off 1.5–3 km away from you.
   leave(y) {
-    y.grown = true;
+    y.grown = true; tally(this.player, 'grown');
     const P = this.player, base = Math.atan2(y.x - P.x, y.z - P.z);
     for (let k = 0; k < 12; k++) {
       const a = base + rnd(-0.7, 0.7), d = rnd(1500, 3000), x = P.x + Math.sin(a) * d, z = P.z + Math.cos(a) * d;
@@ -525,7 +527,7 @@ export class Brood {
       mgr.list = mgr.list.filter((r) => !r.removed); mgr.engaged = null; mgr.meal = null; mgr.seeded = false; P.inFight = false;
     } else mgr.clear();
     for (const o of this.young) o.rival = null;
-    P.sex = y.sex; P.mates = []; P.gravid = false; P.dancing = false; P.mating = false; P.takeOverT = 0;
+    P.sex = y.sex; P.mates = []; P.gravid = false; P.dancing = false; P.mating = false;
     P.x = y.x; P.z = y.z; P.yaw = y.yaw;
     if (y.stage === 'worm') {
       P.debugStage('worm', y.level); P.xp = y.xp; P.scars = []; P.scarsPending = []; P.applyScars();

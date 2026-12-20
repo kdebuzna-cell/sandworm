@@ -320,6 +320,7 @@ function poseFigure(m, mode, speed, dt, aimPitch = 0) {
 }
 
 // ---------------------------------------------------------------- units
+const tally = (P, k, n = 1) => { const s = P.stats || (P.stats = {}); s[k] = (s[k] || 0) + n; };   // life record (main.js cards)
 class Walker {
   constructor(pat, kit, armed, radio) {
     this.pat = pat; this.armed = armed;
@@ -989,6 +990,7 @@ export class Patrols {
         for (let k = 0; k < (isJeep ? 30 : 12); k++) S.emit(u.x + rnd(-0.5, 0.5), u.y + 0.2, u.z + rnd(-0.5, 0.5), rnd(-1.5, 1.5), rnd(0.5, 2.5), rnd(-1.5, 1.5), rnd(0.5, 1.2), 0.08, isJeep ? 0.8 : 0.3, 0.5, cDust, 2, -4);
         p.alert = true; p.lostT = 0;
         if (this.world.sfx) { this.world.sfx.play('gulp', 0.8); if (isJeep) this.world.sfx.play('crunch', 0.8); }
+        tally(P, isJeep || isTruck ? 'vehicles' : 'people');
         P.say(isTruck ? `You swallowed the rocket truck, launcher, crew and all! +${xp} growth.` : isJeep ? `You swallowed a jeep with ${n === 1 ? 'its driver' : `its ${n} crew`}! +${xp} growth.` : `You swallowed one of the patrol! +${xp} growth (a quarter of a level)${this.eaten > 1 ? `, ${this.eaten} eaten so far` : ''}.`, 3);
       }
     }

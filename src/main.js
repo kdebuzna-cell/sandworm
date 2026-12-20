@@ -35,7 +35,7 @@ const renderer = new THREE.WebGLRenderer({ antialias: true });
 // Sharpness: on a high-resolution screen, drawing every pixel can cost more
 // than the game can afford. The pixel ratio starts at the screen's own (up
 // to 2) and is eased down when frames run slow, back up when there's room.
-const PR_MAX = Math.min(window.devicePixelRatio, 2), PR_MIN = Math.min(PR_MAX, 1);
+let PR_MAX = Math.min(window.devicePixelRatio, 2), PR_MIN = Math.min(PR_MAX, 1);   // (the pause menu's graphics setting can lower these)
 let pixelRatio = PR_MAX;
 renderer.setPixelRatio(pixelRatio);
 renderer.setSize(window.innerWidth, window.innerHeight);
@@ -221,7 +221,6 @@ window.addEventListener('keydown', (e) => {
   if (playing && !e.repeat) {
     if (k === 'k') world.mating.toggleDance();
     if (k === 'g') world.mating.layEggs();
-    if (k === 'j') { if (player.dead) becomeYoung(); else if (player.takeOverT > 0) world.brood.takeOver(); else flash(world.brood.young.length ? 'J works just after you die: carry on as one of your young' : 'You have no young yet'); }
   }
   if (k === 'o' && playing && !e.repeat) { player.passive = !player.passive; flash(player.passive ? 'Passive ON: you won\'t hurt worms that aren\'t attacking you (O)' : 'Passive OFF (O)'); }
   if (k === 'u' && playing && !e.repeat) { player.noDig = !player.noDig; if (player.noDig) player.digS = null; flash(player.noDig ? 'Funnel digging OFF: circling under the sand won\'t dig a pit (U)' : 'Funnel digging ON (U)'); }
@@ -644,8 +643,118 @@ function tuneSharpness(raw) {
   if (next !== pixelRatio) { pixelRatio = next; renderer.setPixelRatio(pixelRatio); renderer.setSize(window.innerWidth, window.innerHeight); }
 }
 
+// ---------- Hints (user, 2026-12-20) ----------
+// Once per save, the first time something becomes possible, a message says how.
+const HINTS = [
+  { id: 'deep', when: (P) => P.stage === 'worm' && P.deep, text: 'You\'re deep under the sand. Here you can circle tightly to dig a funnel pit (U turns that off), press Space to launch up out of the sand, or C to come up under whatever is above you and gulp it.' },
+  { id: 'len8', when: (P, m) => m >= 8, text: 'You\'re 8 m long: big enough to swallow sand folk and soldiers on foot when they\'re out on the sand.' },
+  { id: 'len20', when: (P, m) => m >= 20, text: 'You\'re 20 m long: you can now swallow a whole jeep, crew and all.' },
+  { id: 'len30', when: (P, m) => m >= 30, text: 'You\'re 30 m long: sand folk can ride you now. A thumper beating the sand calls worms: charge it and they may climb on.' },
+  { id: 'len40', when: (P, m) => m >= 40, text: (P) => `You're 40 m long: you can court now. Near a worm of the other gender about your size, press K to dance.${P.sex === 'F' ? ' After mating, dive (Z) and press G to lay your eggs.' : ''}` },
+  { id: 'len50', when: (P, m) => m >= 50, text: 'You\'re 50 m long: you can now swallow a rocket truck.' },
+  { id: 'scar11', when: (P) => (P.scars || []).length >= 11, text: '11 battle scars: you take 5% less damage, and only worms with at least 2 scars dare to challenge you.' },
+  { id: 'scar12', when: (P) => (P.scars || []).length >= 12, text: '12 battle scars: you take 10% less damage, heal 10% faster, and only worms with at least 4 scars dare to challenge you.' },
+];
+let hintT = 3;
+function hintsDue(P) {
+  if (P.stage !== 'worm' || !P.worm || P.dead) return [];
+  const m = bodyLength(P.worm.L), seen = P.hints || (P.hints = []);
+  return HINTS.filter((h) => !seen.includes(h.id) && h.when(P, m));
+}
+function showHint() {
+  const h = hintsDue(player)[0];
+  if (!h) return;
+  player.hints.push(h.id);
+  player.say(typeof h.text === 'function' ? h.text(player) : h.text, 9);
+  hintT = 10;   // one at a time
+}
+// An older save (from before hints): what you can already do isn't news.
+function hintsForOldSave(s) { if (!Array.isArray(s.hints)) { player.hints = []; for (const h of hintsDue(player)) player.hints.push(h.id); } else player.hints = s.hints.slice(); }
+
+// ---------- Esc: pause menu (user, 2026-12-20) ----------
+// Resume, graphics quality, volume, save now, controls, home screen. Alone,
+// the game stands still while it's open; online it can't (the others carry
+// on), so you go to watching, as with P.
+const SETTINGS_KEY = 'sandworm-settings';
+const settings = (() => { try { return Object.assign({ gfx: 'high', vol: 1 }, JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}')); } catch { return { gfx: 'high', vol: 1 }; } })();
+function applySettings() {
+  const cap = settings.gfx === 'low' ? 0.7 : settings.gfx === 'medium' ? 1 : 2;
+  PR_MAX = Math.min(window.devicePixelRatio, 2, cap); PR_MIN = Math.min(PR_MAX, 1);
+  pixelRatio = PR_MAX; sharp.trial = null; sharp.t = 0; sharp.n = 0;
+  renderer.setPixelRatio(pixelRatio); renderer.setSize(window.innerWidth, window.innerHeight);
+  if (world.sfx.setVol) world.sfx.setVol(settings.vol);
+  try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch {}
+}
+applySettings();
+let menu = null, menuFrozen = false, menuWasPlaying = false;
+function openMenu() {
+  if (menu || player.dead) return;
+  if (net.mode && playing && (player.inFight || (world.pvp.fighting ? world.pvp.fighting() : false))) { flash('You can\'t pause in the middle of a fight with friends online'); return; }
+  keys.clear();
+  menuWasPlaying = playing;
+  menuFrozen = !net.online;
+  if (!menuFrozen && playing) setPlaying(false);
+  menu = document.createElement('div');
+  menu.id = 'pause-menu';
+  menu.style.cssText = 'position:fixed;inset:0;z-index:60;display:flex;align-items:center;justify-content:center;background:rgba(20,12,6,0.55);font-family:inherit;color:#f3e6cf';
+  const btn = 'display:block;width:100%;margin:6px 0;padding:10px;font:inherit;font-weight:800;font-size:17px;border:none;border-radius:10px;cursor:pointer;color:#fff;box-shadow:inset 0 -3px 0 rgba(0,0,0,0.25)';
+  const gfx = (v, t) => `<button data-gfx="${v}" style="flex:1;padding:8px 4px;font:inherit;font-weight:700;border-radius:8px;cursor:pointer;border:2px solid ${settings.gfx === v ? '#f3c76a' : 'transparent'};background:${settings.gfx === v ? '#6b4a22' : '#3b2a18'};color:#f3e6cf">${t}</button>`;
+  menu.innerHTML = `<div style="background:#2a1d11;border:2px solid #6b4a22;border-radius:16px;padding:22px 26px;width:300px;box-shadow:0 10px 40px rgba(0,0,0,0.5)">
+    <h2 style="margin:0 0 14px;text-align:center;letter-spacing:3px">PAUSED</h2>
+    <button data-a="resume" style="${btn};background:#5cc53e">Resume <small style="opacity:.7">(Esc)</small></button>
+    <p style="margin:14px 0 4px">Graphics</p>
+    <div style="display:flex;gap:6px">${gfx('low', 'Low')}${gfx('medium', 'Medium')}${gfx('high', 'High')}</div>
+    <p style="margin:6px 0 0;font-size:13px;opacity:.7">Lower it if the game runs slowly.</p>
+    <p style="margin:14px 0 4px">Volume <span data-volt>${Math.round(settings.vol * 100)}%</span></p>
+    <input data-vol type="range" min="0" max="100" value="${Math.round(settings.vol * 100)}" style="width:100%">
+    <button data-a="save" style="${btn};background:#3a8ad6;margin-top:14px">Save now</button>
+    <button data-a="help" style="${btn};background:#7a5a32">Controls (H)</button>
+    <button data-a="home" style="${btn};background:#b8322a">Save and go to the home screen</button>
+    <p data-note style="margin:8px 0 0;font-size:13px;opacity:.8;text-align:center;min-height:1em"></p>
+  </div>`;
+  const note = menu.querySelector('[data-note]');
+  menu.onclick = (e) => {
+    const b = e.target.closest('button');
+    if (!b) { if (e.target === menu) closeMenu(); return; }
+    world.sfx.play('click');
+    if (b.dataset.gfx) {
+      settings.gfx = b.dataset.gfx; applySettings();
+      for (const o of menu.querySelectorAll('[data-gfx]')) { const on = o.dataset.gfx === settings.gfx; o.style.borderColor = on ? '#f3c76a' : 'transparent'; o.style.background = on ? '#6b4a22' : '#3b2a18'; }
+      return;
+    }
+    const a = b.dataset.a;
+    if (a === 'resume') closeMenu();
+    if (a === 'save') { writeSave(player); note.textContent = /[?&]nosave\b/.test(location.search) ? 'Test page: saving is off.' : 'Saved.'; }
+    if (a === 'help') document.getElementById('help').classList.toggle('hidden');
+    if (a === 'home') { writeSave(player); location.reload(); }
+  };
+  const vol = menu.querySelector('[data-vol]');
+  vol.oninput = () => { settings.vol = vol.value / 100; menu.querySelector('[data-volt]').textContent = vol.value + '%'; applySettings(); };
+  document.body.appendChild(menu);
+}
+function closeMenu() {
+  if (!menu) return;
+  menu.remove(); menu = null;
+  if (!menuFrozen && menuWasPlaying && !player.dead) setPlaying(true);
+  menuFrozen = false; last = performance.now();
+  refocus();
+}
+window.addEventListener('keydown', (e) => {
+  if (creator || atHome) return;
+  if (e.key === 'Escape') {
+    if (scalePanel.big) return;   // Esc closes the size panel first
+    e.preventDefault(); e.stopImmediatePropagation();
+    if (menu) closeMenu(); else openMenu();
+    return;
+  }
+  if (!menu) return;
+  if (keyName(e) === 'h') document.getElementById('help').classList.toggle('hidden');
+  e.stopImmediatePropagation();   // no game keys while it's open
+}, true);
+
 let lastDrawn = performance.now();
 function frame(now) {
+  if (menu && menuFrozen) { last = now; lastDrawn = performance.now(); renderer.render(scene, camera); requestAnimationFrame(frame); return; }   // paused: the picture holds
   tuneSharpness(now - last);
   lastDrawn = performance.now();
   const dt = Math.min(0.05, (now - last) / 1000);
@@ -679,6 +788,8 @@ function step(dt, now, live) {
   if (atHome) rig.yaw += dt * 0.04;
   // Autosave.
   if (playing && !atHome && (saveT -= dt) <= 0) { saveT = 10; writeSave(player); }
+  if (playing && !atHome && (hintT -= dt) <= 0) { hintT = 1; showHint(); }
+  if (playing && !atHome && player.stage === 'worm' && player.worm && !player.dead) { const s = player.stats || (player.stats = {}); s.time = (s.time || 0) + dt; s.best = Math.max(s.best || 0, +bodyLength(player.worm.L) || 0); }
 
   const t = now / 1000;
   flashTime -= dt;
@@ -791,6 +902,78 @@ const NSLOTS = 5;
 const slotSaves = () => Array.from({ length: NSLOTS }, (_, i) => readSave(i + 1));
 const sexWord = (s) => `<span class="wc-${s === 'F' ? 'F' : 'M'}">${s === 'F' ? 'Female' : 'Male'}</span>`;
 const mutCls = (g) => (g && g.mut ? 'm-' + g.mut : '');
+// Save files (user, 2026-12-20): download a worm to a file, load one into an
+// empty slot, so worms can move to another browser or the offline game.
+const DOWNLOAD = '<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><path d="M11 3h2v9l3.5-3.5 1.4 1.4L12 15.8 6.1 9.9l1.4-1.4L11 12zM4 18h16v3H4z"/></svg>';
+const SAVE_KEY = 'sandworm-save-v1', slotKey = (n) => (n === 1 ? SAVE_KEY : `${SAVE_KEY}-s${n}`);   // as in save.js
+// Life record and family tree (user, 2026-12-20): only on the card (the book
+// button) and the death screen, never while you play.
+const BOOK = '<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><path d="M4 4h6a3 3 0 0 1 2 1 3 3 0 0 1 2-1h6v15h-6a2 2 0 0 0-2 1 2 2 0 0 0-2-1H4zm2 2v11h4a4 4 0 0 1 1 .2V7a1 1 0 0 0-1-1zm12 0h-4a1 1 0 0 0-1 1v10.2a4 4 0 0 1 1-.2h4z"/></svg>';
+function playTime(sec) { const m = Math.round((sec || 0) / 60); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`; }
+function lifeRows(st) {
+  st = st || {};
+  const n = (k) => st[k] || 0, eaten = [];
+  if (n('worms')) eaten.push(`${n('worms')} worm${n('worms') > 1 ? 's' : ''}`);
+  if (n('people')) eaten.push(`${n('people')} ${n('people') > 1 ? 'people' : 'person'}`);
+  if (n('vehicles')) eaten.push(`${n('vehicles')} vehicle${n('vehicles') > 1 ? 's' : ''}`);
+  return [['Biggest', st.best ? `${st.best} m` : '—'], ['Time as a worm', playTime(st.time)], ['Eaten', eaten.join(', ') || 'nothing big yet'],
+    ['Harvesters wrecked', n('harvesters')], ['Fights won', n('wins')], ['Young hatched', n('young')], ['Young grown up', n('grown')]];
+}
+// One worm of the family line, for the tree.
+function lifeSummary(P, cause) {
+  const st = P.stats || {};
+  return { sex: P.sex, mut: P.genes && P.genes.mut || null, best: st.best || (P.worm ? bodyLength(P.worm.L) : 0), scars: (P.scars || []).length, young: st.young || 0, time: st.time || 0, cause: cause || null };
+}
+function treeHtml(line, me) {
+  const all = [...(line || []), me];
+  const gen = (i) => (i === all.length - 1 ? 'You' : all.length - 1 - i === 1 ? (all[i].sex === 'F' ? 'Mother' : 'Father') : `${'Great-'.repeat(Math.max(0, all.length - 3 - i))}Grand${all[i].sex === 'F' ? 'mother' : 'father'}`);
+  return all.map((a, i) => `<div style="margin:2px 0 2px ${Math.min(i, 6) * 8}px">${i ? '↳ ' : ''}<b class="wc-${a.sex === 'F' ? 'F' : 'M'}">${gen(i)}</b> · ${a.best ? a.best + ' m' : 'small'}${a.mut && MUTATIONS[a.mut] ? ` · ${MUTATIONS[a.mut].name || a.mut}` : ''}${a.scars ? ` · ${a.scars} scar${a.scars > 1 ? 's' : ''}` : ''}${i < all.length - 1 && a.young ? ` · ${a.young} young` : ''}</div>`).join('');
+}
+function lifeHtml(s) {
+  const me = { sex: s.sex, mut: s.genes && s.genes.mut, best: (s.stats || {}).best || 0, scars: (s.scars || []).length };
+  return `<div style="width:100%;height:100%;overflow:auto;padding:8px 10px;font-size:13px;text-align:left;background:rgba(30,18,10,0.82);box-sizing:border-box">
+    <div style="font-weight:800;margin-bottom:4px">Life record</div>
+    ${lifeRows(s.stats).map(([a, b]) => `<div style="display:flex;justify-content:space-between;gap:6px"><span style="opacity:.8">${a}</span><b>${b}</b></div>`).join('')}
+    <div style="font-weight:800;margin:8px 0 2px">Family tree</div>
+    ${(s.line || []).length ? treeHtml(s.line, me) : '<div style="opacity:.7">The first of its line.</div>'}</div>`;
+}
+function flipLife(b, s) {
+  world.sfx.play('click');
+  const pic = b.closest('.wc-card').querySelector('.wc-pic');
+  if (pic.dataset.life) { pic.innerHTML = pic.dataset.was; delete pic.dataset.life; return; }
+  pic.dataset.was = pic.innerHTML; pic.dataset.life = '1';
+  pic.innerHTML = lifeHtml(s);
+}
+function downloadSave(s, slot) {
+  world.sfx.play('click');
+  const who = s.sex === 'F' ? 'female' : 'male', what = s.stage === 'worm' ? `level${s.level || 1}` : s.stage === 'maker' ? 'sandling' : 'larva';
+  const blob = new Blob([JSON.stringify({ game: 'sandworm', v: 1, save: s })], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = `sandworm-slot${slot}-${what}-${who}.json`;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  document.getElementById('save-note').textContent = `Downloaded slot ${slot} as ${a.download}. Keep it as a backup, or load it in another browser.`;
+}
+function uploadSave(slot) {
+  world.sfx.play('click');
+  const inp = document.createElement('input');
+  inp.type = 'file'; inp.accept = '.json,application/json';
+  inp.onchange = () => {
+    const f = inp.files && inp.files[0], note = document.getElementById('save-note');
+    if (!f) return;
+    f.text().then((t) => {
+      let d = null; try { d = JSON.parse(t); } catch {}
+      const s = d && d.game === 'sandworm' ? d.save : d;
+      if (!s || s.v !== 1 || !['worm', 'maker', 'plankton'].includes(s.stage)) { note.textContent = `That file isn't a Sandworm save.`; return; }
+      if (/[?&]nosave\b/.test(location.search)) { note.textContent = 'Test page: saves are switched off.'; return; }
+      try { localStorage.setItem(slotKey(slot), JSON.stringify(s)); } catch { note.textContent = `Couldn't save in this browser.`; return; }
+      note.textContent = `Loaded ${f.name} into slot ${slot}.`;
+      openSlots(slot - 1); showHome();
+      note.textContent = `Loaded ${f.name} into slot ${slot}.`;
+    });
+  };
+  inp.click();
+}
 const TRASH = '<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><path d="M9 3h6l1 2h4v2H4V5h4zM6 9h12l-1 12H7z"/></svg>';
 function showHome() {
   const n = slotSaves().filter(Boolean).length;
@@ -801,7 +984,8 @@ function showHome() {
 const homePanel = (id) => { for (const p of ['home-main', 'home-slots', 'home-sex', 'home-mp']) document.getElementById(p).classList.toggle('hidden', p !== id); };
 let slotCards = null, newSlot = 1;
 function saveCard(s, slot) {
-  if (!s) return { title: `Slot ${slot}`, cls: 'empty', empty: true, ph: 'Empty', rows: [], actions: [{ label: 'New worm', run: () => { newSlot = slot; homePanel('home-sex'); } }] };
+  if (!s) return { title: `Slot ${slot}`, cls: 'empty', empty: true, ph: 'Empty', rows: [], actions: [{ label: 'New worm', run: () => { newSlot = slot; homePanel('home-sex'); } },
+    { label: 'Load file', cls: 'alt', run: () => uploadSave(slot) }] };
   const worm = s.stage === 'worm', L = worm ? levelSize(Math.max(1, s.level || 1)) : 0;
   const ago = s.t ? Math.round((Date.now() - s.t) / 60000) : null;
   const when = ago === null ? '' : ago < 60 ? `${ago} min ago` : ago < 1440 ? `${Math.round(ago / 60)} h ago` : `${Math.round(ago / 1440)} days ago`;
@@ -813,6 +997,8 @@ function saveCard(s, slot) {
     rows: [['Gender', sexWord(s.sex)], ['Size', worm ? `${bodyLength(L)} m · level ${s.level}` : s.stage === 'maker' ? 'Sandling' : 'Larva'],
       ...(worm ? [['Scars', (s.scars || []).length]] : []), ['Young', young], ['', s.dead ? '<span style="color:#ff8a70">Dead</span>' : `<span style="font-weight:400;opacity:.7">played ${when}</span>`]],
     actions: [{ label: s.dead ? 'Open' : 'Play', run: () => startGame(s, slot) },
+      { label: BOOK, cls: 'dl', run: (b) => flipLife(b, s) },
+      { label: DOWNLOAD, cls: 'dl', run: () => downloadSave(s, slot) },
       { label: TRASH, cls: 'del', run: (b) => {
         if (!b.classList.contains('sure')) { b.classList.add('sure'); b.textContent = 'Delete?'; return; }
         clearSave(slot); openSlots(slot - 1); showHome();
@@ -833,6 +1019,7 @@ function startGame(save, slot = 1) {
   player.slot = slot;
   atHome = false; home.classList.add('gone'); document.body.classList.remove('at-home');
   if (save) applySave(player, save);
+  if (save) hintsForOldSave(save); else player.hints = [];
   setPlaying(true);
   if (save && save.dead) { player.dead = true; player.deadCause = save.dead; player.hp = 0; showDeath(save.dead, true); return; }
   writeSave(player);
@@ -886,6 +1073,7 @@ function saveYoungTo(y, slot) {
     level: worm ? y.level : 1, xp: worm ? y.xp : 0, growth: maker || worm ? undefined : Math.max(1, y.g * 100), fed: maker ? Math.max(1, y.g * 45) : undefined,
     genes: worm ? { ...(y.genes || freshGenes()), rolled: true } : { ...freshGenes(), rolled: false }, young: !worm, parentMut: worm ? null : y.pmut || null,
     scars: [], passive: player.passive, noDig: player.noDig,
+    stats: {}, line: [...(player.line || []), lifeSummary(player, player.deadCause)].slice(-8),
   });
 }
 function esc(t) { return String(t).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`); }
@@ -908,6 +1096,11 @@ function showDeath(cause, now = false, refresh = false) {
   document.getElementById('death-cause').textContent = cause;
   document.getElementById('death-who').textContent = P.worm
     ? `You were a level ${P.level} ${P.sex === 'F' ? 'female' : 'male'} sandworm, ${bodyLength(P.worm.L)} m long, with ${(P.scars || []).length === 1 ? '1 scar' : `${(P.scars || []).length} scars`}.` : '';
+  {
+    let el = document.getElementById('death-life');
+    if (!el) { el = document.createElement('div'); el.id = 'death-life'; el.style.cssText = 'font-size:14px;opacity:.85;margin:2px 0 10px'; document.getElementById('death-who').after(el); }
+    el.innerHTML = lifeRows(P.stats).filter(([, v]) => v && v !== '—' && v !== 'nothing big yet').map(([a, v]) => `${a}: <b>${v}</b>`).join(' · ');
+  }
   document.getElementById('death-pick').textContent = young.length ? `Carry on as one of your ${young.length} young:` : 'You have no young to carry on as.';
   if (!document.getElementById('death-keep')) { const k = document.createElement('div'); k.id = 'death-keep'; k.style.cssText = 'opacity:.75;font-size:14px;margin:4px 0 6px'; document.getElementById('death-pick').after(k); }
   keepNote();
@@ -925,6 +1118,7 @@ function showDeath(cause, now = false, refresh = false) {
 function becomeYoung(y = null) {
   if (!player.dead || !world.brood.young.length) return;
   world.sfx.play('click');
+  player.line = [...(player.line || []), lifeSummary(player, player.deadCause)].slice(-8); player.stats = {};
   player.dead = false; player.deadCause = null;
   death.classList.add('gone'); document.body.classList.remove('is-dead');
   if (deathCards) { deathCards.destroy(); deathCards = null; }

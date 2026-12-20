@@ -57,6 +57,14 @@ const turnRate = (L) => clamp(2.6 / Math.sqrt(L / 3), 0.5, 2.6);
 let NID = 0;
 const ATTACKED_CD = 300;   // seconds after your last blow before a worm will court you again   // a number for each wild worm, so other players' games can tell them apart
 
+// Who dares challenge you (user, 2026-12-20): with 11 scars only worms with
+// 2+ scars, with 12 only worms with 4+.
+function dares(P, r) {
+  const n = (P.scars || []).length;
+  return n < 11 || (r.scars || []).length >= (n >= 12 ? 4 : 2);
+}
+
+const tally = (P, k, n = 1) => { const s = P.stats || (P.stats = {}); s[k] = (s[k] || 0) + n; };   // life record (main.js cards)
 class Rival {
   constructor(mgr, L, x, z, yaw, tint = null) {
     this.mgr = mgr; this.world = mgr.world; this.nid = ++NID;
@@ -1253,6 +1261,7 @@ export class Rivals {
   canSense(r, d) {
     const P = this.player;
     if (r.child) return false;   // your own young never pick fights with you
+    if (!dares(P, r)) return false;   // a worm with 11+ scars scares off the less scarred
     if (this.engaged || this.peaceT > 0 || r.cooldown > 0 || r.ridden || r.restT > 0 || P.ridden || P.deep || (P.wormTime || 0) < 40) return false;
     const vis = this.world.weather ? this.world.weather.vis(P.x, P.z) : 1;   // a sandstorm hides you
     if (d > SENSE_R * vis) return false;
@@ -1299,7 +1308,7 @@ export class Rivals {
   hurtPlayer(n, yaw, kick, text) {
     const P = this.player;
     if (this.current && this.current.trapped) return;   // stuck in a pit: it can't strike
-    n *= P.maxHp / 100;   // rival fights stay as hard as before: hits scale with your health
+    n *= P.maxHp / 100 * (P.scarArmor ? P.scarArmor() : 1);   // rival fights stay as hard as before: hits scale with your health
     P.hp -= n;
     this.logHit(this.current || this.engaged, n);
     P.kickX = (P.kickX || 0) + Math.sin(yaw) * kick; P.kickZ = (P.kickZ || 0) + Math.cos(yaw) * kick;
@@ -1332,7 +1341,7 @@ export class Rivals {
 
   won(r) {
     const P = this.player;
-    P.xp += xpForLevels(P.worm.L, RIVAL_LEVELS);
+    P.xp += xpForLevels(P.worm.L, RIVAL_LEVELS); tally(P, 'wins');
     r.hp = 0; r.setState('beaten');
     this.release(r);
     this.peaceT = 180;
@@ -1661,6 +1670,20 @@ export class Rivals {
     if (this.player.worm) this.player.worm.bulge = null;
   }
 
+  // Wild worms grow too, slowly (user, 2026-12-20): about a level every 10
+  // minutes (a tenth of your mate's pace), only while calmly roaming, and
+  // never to giant size.
+  wildGrow(dt) {
+    for (const r of this.list) {
+      if (r.removed || r.remote || r.child || r.myMate || r.giant || r.state !== 'roam' || r.surf || r.ridden || r.trapped || r.worm.pose || (this.meal && this.meal.r === r)) continue;
+      r.wildT = (r.wildT || 0) + dt;
+      if (r.wildT < 600) continue;
+      r.wildT = 0;
+      const L2 = r.L < 3 ? r.L * 1.31 : r.L + 1;   // as nextL in player.js
+      if (bodyLength(L2) < 160) r.grow(L2);
+    }
+  }
+
   update(dt) {
     const P = this.player;
     if (P.dead) {
@@ -1738,7 +1761,7 @@ export class Rivals {
       if (!this.engaged && this.peaceT <= 0 && !P.deep && P.feeding && (P.richTime || 0) > 25 && (P.foodHere || 0) > 0.2 && (P.wormTime || 0) > 40 && Math.random() < 0.5) {
         let best = null, bd = Infinity;
         for (const r of this.list) {
-          if (r.removed || r.remote || r.child || r.myMate || r.state !== 'roam' || r.cooldown > 0 || r.flee || r.L < P.worm.L * 0.9 || r.L > P.worm.L * 1.4) continue;
+          if (r.removed || r.remote || r.child || r.myMate || r.state !== 'roam' || r.cooldown > 0 || r.flee || r.L < P.worm.L * 0.9 || r.L > P.worm.L * 1.4 || !dares(P, r)) continue;
           const d = Math.hypot(r.head.x - P.worm.head.x, r.head.z - P.worm.head.z);
           if (d < bd) { bd = d; best = r; }
         }
@@ -1747,7 +1770,7 @@ export class Rivals {
     }
     this.findMeal();
     this.surfT = (this.surfT || 0) - dt;
-    if (this.surfT <= 0 && !guest) { this.surfT = 2; this.surfHunt(); }
+    if (this.surfT <= 0 && !guest) { this.surfT = 2; this.surfHunt(); this.wildGrow(2); }
     const pits = this.world.pits;
     for (const r of this.list) {
       if (r.removed) continue;
@@ -1881,6 +1904,7 @@ export class Rivals {
     // Caught in a pit it's worth a quarter of its own level; otherwise one level.
     const levels = r.trapped ? Math.max(0.25, Math.round(levelOf(r.L) / 4 * 10) / 10) : MEAL_LEVELS;
     this.meal = { r, t: 0, s: 0, phase: 'strike', from: r.head.clone(), len: r.worm.len, bu: 0, levels };
+    tally(P, 'worms');
     P.say('You strike!', 2);
   }
 

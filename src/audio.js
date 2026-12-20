@@ -6,7 +6,7 @@
 const rnd = (a, b) => a + Math.random() * (b - a);
 
 export class Sound {
-  constructor() { this.ctx = null; this.muted = false; }
+  constructor() { this.ctx = null; this.muted = false; this.vol = 1; }
 
   start() {
     if (this.ctx) { if (this.ctx.state === 'suspended') this.ctx.resume(); return; }
@@ -15,7 +15,7 @@ export class Sound {
     const c = this.ctx = new AC();
     // Everything goes through a gentle top cut (no fizz) and a compressor that
     // rounds off loud peaks when many sounds pile up.
-    this.master = c.createGain(); this.master.gain.value = this.muted ? 0 : 0.8;
+    this.master = c.createGain(); this.master.gain.value = this.muted ? 0 : 0.8 * this.vol;
     const top = c.createBiquadFilter(); top.type = 'lowpass'; top.frequency.value = 6500; top.Q.value = 0.5;
     const comp = c.createDynamicsCompressor();
     comp.threshold.value = -18; comp.knee.value = 12; comp.ratio.value = 4; comp.attack.value = 0.01; comp.release.value = 0.25;
@@ -65,8 +65,13 @@ export class Sound {
 
   toggleMute() {
     this.muted = !this.muted;
-    if (this.master) this.master.gain.setTargetAtTime(this.muted ? 0 : 0.8, this.ctx.currentTime, 0.05);
+    if (this.master) this.master.gain.setTargetAtTime(this.muted ? 0 : 0.8 * this.vol, this.ctx.currentTime, 0.05);
     return this.muted;
+  }
+  // Volume, 0 … 1 (the pause menu's slider).
+  setVol(v) {
+    this.vol = v;
+    if (this.master && !this.muted) this.master.gain.setTargetAtTime(0.8 * v, this.ctx.currentTime, 0.05);
   }
 
   // Steady sounds, 0 … 1 each; called every frame.

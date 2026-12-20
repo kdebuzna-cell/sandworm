@@ -25,6 +25,7 @@ export function writeSave(P) {
     x: Math.round(P.x), z: Math.round(P.z), yaw: P.yaw || 0, deaths: P.deaths || 0,
     growth: P.growth, size0: P.size0, fed: P.fed, water: P.water,
     genes: P.genes || null, young: !!P.young, parentMut: P.parentMut || null,
+    hints: P.hints || [], stats: P.stats || {}, line: P.line || [],
     level: P.level, xp: P.xp, hp: P.hp, gravid: !!P.gravid, eggFather: P.eggFather || 0,
     brood: P.world.brood ? P.world.brood.toJSON() : null,
     mates: P.world.rivals && P.world.rivals.matesJSON ? P.world.rivals.matesJSON() : [],   // pairs are for life: they come back with you
@@ -50,6 +51,7 @@ export function applySave(P, s) {
   P.passive = !!s.passive;
   P.noDig = !!s.noDig;
   P.deaths = s.deaths || 0;
+  P.stats = s.stats && typeof s.stats === 'object' ? s.stats : {}; P.line = Array.isArray(s.line) ? s.line : [];
   P.gravid = !!s.gravid; P.eggFather = s.eggFather || 0;
   if (s.genes && s.genes.tone) P.genes = s.genes;   // older saves keep the shade a new player starts with
   P.young = !!s.young; P.parentMut = s.parentMut || null;

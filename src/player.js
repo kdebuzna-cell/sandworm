@@ -741,8 +741,7 @@ export class Player {
     if (this.ridden) this.ridden.end(false);
     this.exhaustT = 0;
     const brood = this.world.brood, kids = brood ? brood.young.length : 0;
-    this.say(text + (kids ? ` Or press J to carry on as one of your ${kids} young.` : ''), kids ? 12 : 6);
-    this.takeOverT = kids ? 15 : 0;
+    this.say(text, 6);
     this.dancing = false;
     const P = this.world.sand;
     for (let k = 0; k < 20; k++) P.emit(this.x + rnd(-0.3, 0.3), this.y + 0.05, this.z + rnd(-0.3, 0.3), rnd(-0.6, 0.6), rnd(0.3, 1.2), rnd(-0.6, 0.6), rnd(0.8, 1.6), 0.05, 0.3, 0.6, cDust, 2, -2);
@@ -769,7 +768,7 @@ export class Player {
     this.deaths++;
     if (this.surf) this.endSurf();
     if (this.ridden) this.ridden.end(false);
-    this.exhaustT = 0; this.dancing = false; this.takeOverT = 0;
+    this.exhaustT = 0; this.dancing = false;
     const P = this.world.sand;
     for (let k = 0; k < 20; k++) P.emit(this.x + rnd(-0.3, 0.3), this.y + 0.05, this.z + rnd(-0.3, 0.3), rnd(-0.6, 0.6), rnd(0.3, 1.2), rnd(-0.6, 0.6), rnd(0.8, 1.6), 0.05, 0.3, 0.6, cDust, 2, -2);
     if (this.world.onDeath) this.world.onDeath(cause);
@@ -842,7 +841,7 @@ export class Player {
     if (!this.placed) this.place();
     this.msgT -= dt;
     if (this.msgs && this.msgs.length) { for (const m of this.msgs) m.t -= dt; this.msgs = this.msgs.filter((m) => m.t > 0); }
-    this.takeOverT = (this.takeOverT || 0) - dt; this.layingT = (this.layingT || 0) - dt; this.gulpCD = (this.gulpCD || 0) - dt; this.surfCD = (this.surfCD || 0) - dt;
+    this.layingT = (this.layingT || 0) - dt; this.gulpCD = (this.gulpCD || 0) - dt; this.surfCD = (this.surfCD || 0) - dt;
     if (this.gulped) { this.updateGulped(dt, input); return; }
     if (this.stage === 'plankton') this.updatePlankton(dt, input, camYaw);
     else if (this.stage === 'morph') this.updateMorph(dt);
@@ -1320,7 +1319,7 @@ export class Player {
     // Healing is slow, and only starts once you've gone 8 s without being hurt.
     if (this.hp < (this.lastHp ?? this.hp) - 0.01) this.healWait = 8;
     this.healWait = (this.healWait || 0) - dt;
-    if (pk) { this.hp -= 15 * hpK * dt; if (Math.random() < dt * 20) this.world.sparks.emit(this.x + rnd(-R, R), g + 0.1, this.z + rnd(-R, R), 0, rnd(0.3, 0.8), 0, 0.6, R * 0.6, R * 0.2, 0.6, cWater, 1); }
+    if (pk) { this.hp -= 15 * hpK * this.scarArmor() * dt; if (Math.random() < dt * 20) this.world.sparks.emit(this.x + rnd(-R, R), g + 0.1, this.z + rnd(-R, R), 0, rnd(0.3, 0.8), 0, 0.6, R * 0.6, R * 0.2, 0.6, cWater, 1); }
     else this.hp = Math.min(this.maxHp, this.hp + (this.inFight || this.healWait > 0 ? 0 : 0.7 * hpK * this.tk('healer')) * dt);   // 0.7% a second (was 0.5%); none mid-fight
     this.lastHp = this.hp;
     if (this.scarsPending && this.scarsPending.length && !this.inFight && this.hp >= this.maxHp - 0.01) this.healScars();
@@ -1809,6 +1808,7 @@ export class Player {
   wreckedHarvester() {
     if (!this.worm) return;
     this.xp += xpForLevels(this.worm.L, HARVESTER_LEVELS);
+    { const s = this.stats || (this.stats = {}); s.harvesters = (s.harvesters || 0) + 1; }
     this.rewardNote = `You wrecked the harvester! Its spice spills into you: +${HARVESTER_LEVELS} levels.`;
     if (this.world.sfx) this.world.sfx.play('boom');
     this.say(this.rewardNote, 6);
@@ -1818,6 +1818,13 @@ export class Player {
   // more ornithopter fire than a young one.
   get maxHp() { return Math.round((100 + HP_PER_LEVEL * Math.max(0, (this.level || 1) - 1)) * traitK(this.genes, 'hardy')); }
   // A trait's multiplier (genes.js): strong, hardy, swift, glutton, hide, healer, tireless.
-  tk(key) { return traitK(this.genes, key); }
+  tk(key) {
+    let k = traitK(this.genes, key);
+    if (key === 'hide') k *= this.scarArmor();
+    if (key === 'healer' && (this.scars || []).length >= 12) k *= 1.1;   // 12 scars: +10% healing (user)
+    return k;
+  }
+  // 11 scars: 5% less damage; 12 scars: 10% less (user, 2026-12-20).
+  scarArmor() { const n = (this.scars || []).length; return n >= 12 ? 0.9 : n >= 11 ? 0.95 : 1; }
   damage(n) { if (this.dead) return; this.hp -= n * 2 * this.tk('hide'); if (this.hp <= 0) this.perish('Ornithopter fire cut you down.'); }
 }

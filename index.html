@@ -6,6 +6,7 @@
 <title>Sandworm</title>
 <meta name="claude:search" content="A 3D desert survival game where you grow from a tiny larva into a giant sandworm. Swim through the dunes, eat plankton, hunt smaller worms, fight rivals and wreck harvesters and their aircraft. Keyboard controls with a minimap and a sense map. An open-world creature growth game in the style of evolution and survival games.">
 <style>
+.wc-actions button.dl { flex: 0 0 46px; background: #3a8ad6; }
   html, body { margin: 0; height: 100%; overflow: hidden; background: #e0a27c; font-family: system-ui, -apple-system, sans-serif; }
   canvas { display: block; touch-action: none; }
   .panel { position: fixed; color: #fff7ec; background: rgba(48, 26, 12, 0.58); padding: 10px 13px; border-radius: 9px;
@@ -118,13 +119,14 @@
     Scroll — zoom &nbsp; <kbd>Q E</kbd> — rotate &nbsp; <kbd>R F</kbd> — tilt<br>
     The blue arrow senses water (sandling); the green one, the best plankton (worm)<br>
     <kbd>V</kbd> — sense map on the minimap &nbsp; <kbd>X</kbd> — seismic view<br>
-    <kbd>K</kbd> — courtship dance (once you're 40 m long): rear up near a worm of the other gender about your size (within a third of your length); if it answers, you mate. Females then dive (<kbd>Z</kbd>) and press <kbd>G</kbd> to lay eggs. Your young show on the map in blue (M) and pink (F); you can never eat them. After dying, <kbd>J</kbd> carries on as one of them<br>
+    <kbd>K</kbd> — courtship dance (once you're 40 m long): rear up near a worm of the other gender about your size (within a third of your length); if it answers, you mate. Females then dive (<kbd>Z</kbd>) and press <kbd>G</kbd> to lay eggs. Your young show on the map in blue (M) and pink (F); you can never eat them. After dying, the death screen lets you carry on as one of them<br>
     <kbd>O</kbd> — passive on/off (you won't hurt worms that aren't attacking you) &nbsp; <kbd>M</kbd> — sound on/off<br>    Patrols from the stronghold (pale square on the map) cross the sand on foot and in jeeps: their guns hurt a small worm badly, a big one much less. From 8 m long you can eat them on foot (a quarter of a level each), from 20 m a whole jeep with its crew. Dive (Z) to hide from them. The bigger you get, the more they fear you: from 60 m they shoot briefly, then run and radio for ornithopters; from 150 m they panic, and may drop ticking charges in the sand. Some bring a rocket truck: when you feel the rumble of a rocket, dive and get ALL of you under the sand before it lands<br>
     With friends: ram, clash heads with or burst up into another player to fight them (not in passive mode, unless they attacked you first). A male and a female player who both dance (<kbd>K</kbd>) face to face mate; females can circle a male player to look him over<br>
 
     <kbd>U</kbd> — funnel digging on/off (when off, circling under the sand never digs a pit)<br>
     Sandstorms drift across the map (brown on the minimap): inside, nothing sees far — you included<br>
-    <kbd>P</kbd> — leave your creature and watch the desert<br>
+    Battle scars: at 11 you take 5% less damage and only worms with 2+ scars dare challenge you; at 12, 10% less damage, 10% faster healing, and only worms with 4+ scars dare<br>
+    <kbd>P</kbd> — leave your creature and watch the desert &nbsp; <kbd>Esc</kbd> — pause menu (graphics, volume, save)<br>
     <kbd>H</kbd> — hide this
     </div>
     <div class="watch-only">

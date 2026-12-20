@@ -304,6 +304,7 @@ function caveMesh(s) {
 }
 
 // ---------------------------------------------------------------- people
+const tally = (P, k, n = 1) => { const s = P.stats || (P.stats = {}); s[k] = (s[k] || 0) + n; };   // life record (main.js cards)
 class Person {
   constructor(folk, home, lookout) {
     this.folk = folk; this.home = home; this.lookout = lookout;
@@ -937,6 +938,7 @@ export class SandFolk {
       for (let k = 0; k < 12; k++) S.emit(p.x + rnd(-0.3, 0.3), p.y + 0.1, p.z + rnd(-0.3, 0.3), rnd(-0.8, 0.8), rnd(0.4, 1.4), rnd(-0.8, 0.8), rnd(0.5, 1), 0.06, 0.3, 0.5, cDust, 2, -3);
       // Everyone else nearby runs for it.
       for (const q of this.people) if (!q.dead && q.state === 'out' && q.mode !== 'flee' && !q.onRock && Math.hypot(q.x - p.x, q.z - p.z) < 200) q.startFlee(this, { x: w.head.x, z: w.head.z, len: w.len });
+      tally(P, 'people');
       P.say(`You swallowed one of the sand folk! +${xp} growth${this.eaten > 1 ? ` (${this.eaten} so far)` : ''}.`, 3);
       if (this.world.sfx) this.world.sfx.play('gulp', 0.8);
     }
