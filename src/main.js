@@ -98,7 +98,7 @@ world.folk = new SandFolk(world, uCaves);
 world.swarm.pits = world.pits;
 world.threats.push(player);
 let playing = true, lastStage = 'plankton', lastL = null, zoomTo = 0;
-const input = { f: 0, r: 0, sprint: false, action: false, hold: false, dive: false, lurk: false, surf: false };
+const input = { dirYaw: null, f: 0, r: 0, sprint: false, action: false, hold: false, dive: false, lurk: false, surf: false };
 
 // ---------- camera rig ----------
 // The camera orbits a target point on the ground, always looking down at it.
@@ -332,10 +332,14 @@ function updateRig(dt) {
     input.f = mf; input.r = mr; input.sprint = keys.has('shift'); input.hold = keys.has(' ');
     const qe = keys.has('q') || keys.has('e');
     input.look = !!(drag && drag.button === 2) || qe;
+    // Roblox-style (pause menu setting): W/A/S/D are up/left/down/right on the
+    // screen; the worm swims round to that way and the camera stays put.
+    const roblox = settings.controls === 'roblox';
+    input.dirYaw = roblox && (mf || mr) ? Math.atan2(fx * mf + rx * mr, fz * mf + rz * mr) : null;
     // Chase camera: when you steer with the keys, the camera swings round
     // behind you, so forward on screen stays forward for W.
     // (Not while S is held: you're swimming toward the camera, so it stays put.)
-    if (!input.look && (mf > 0 || (mr && mf === 0)) && player.placed) {
+    if (!roblox && !input.look && (mf > 0 || (mr && mf === 0)) && player.placed) {
       const behind = player.yaw - Math.PI;
       let d = behind - rig.yaw; d = Math.atan2(Math.sin(d), Math.cos(d));
       rig.yaw += d * Math.min(1, dt * 2.2);
@@ -676,7 +680,12 @@ function hintsForOldSave(s) { if (!Array.isArray(s.hints)) { player.hints = []; 
 // the game stands still while it's open; online it can't (the others carry
 // on), so you go to watching, as with P.
 const SETTINGS_KEY = 'sandworm-settings';
-const settings = (() => { try { return Object.assign({ gfx: 'high', vol: 1 }, JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}')); } catch { return { gfx: 'high', vol: 1 }; } })();
+const settings = (() => { try { return Object.assign({ gfx: 'high', vol: 1, controls: 'classic' }, JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}')); } catch { return { gfx: 'high', vol: 1, controls: 'classic' }; } })();
+if (settings.controls !== 'roblox') settings.controls = 'classic';
+const CTL_NOTE = {
+  classic: 'A/D steer left and right; the camera swings round behind you.',
+  roblox: 'W/A/S/D swim up, left, down and right on the screen; drag (or Q/E) to turn the camera.',
+};
 function applySettings() {
   const cap = settings.gfx === 'low' ? 0.7 : settings.gfx === 'medium' ? 1 : 2;
   PR_MAX = Math.min(window.devicePixelRatio, 2, cap); PR_MIN = Math.min(PR_MAX, 1);
@@ -698,6 +707,7 @@ function openMenu() {
   menu.id = 'pause-menu';
   menu.style.cssText = 'position:fixed;inset:0;z-index:60;display:flex;align-items:center;justify-content:center;background:rgba(20,12,6,0.55);font-family:inherit;color:#f3e6cf';
   const btn = 'display:block;width:100%;margin:6px 0;padding:10px;font:inherit;font-weight:800;font-size:17px;border:none;border-radius:10px;cursor:pointer;color:#fff;box-shadow:inset 0 -3px 0 rgba(0,0,0,0.25)';
+  const ctl = (v, t) => `<button data-ctl="${v}" style="flex:1;padding:8px 4px;font:inherit;font-weight:700;border-radius:8px;cursor:pointer;border:2px solid ${settings.controls === v ? '#f3c76a' : 'transparent'};background:${settings.controls === v ? '#6b4a22' : '#3b2a18'};color:#f3e6cf">${t}</button>`;
   const gfx = (v, t) => `<button data-gfx="${v}" style="flex:1;padding:8px 4px;font:inherit;font-weight:700;border-radius:8px;cursor:pointer;border:2px solid ${settings.gfx === v ? '#f3c76a' : 'transparent'};background:${settings.gfx === v ? '#6b4a22' : '#3b2a18'};color:#f3e6cf">${t}</button>`;
   menu.innerHTML = `<div style="background:#2a1d11;border:2px solid #6b4a22;border-radius:16px;padding:22px 26px;width:300px;box-shadow:0 10px 40px rgba(0,0,0,0.5)">
     <h2 style="margin:0 0 14px;text-align:center;letter-spacing:3px">PAUSED</h2>
@@ -705,6 +715,9 @@ function openMenu() {
     <p style="margin:14px 0 4px">Graphics</p>
     <div style="display:flex;gap:6px">${gfx('low', 'Low')}${gfx('medium', 'Medium')}${gfx('high', 'High')}</div>
     <p style="margin:6px 0 0;font-size:13px;opacity:.7">Lower it if the game runs slowly.</p>
+    <p style="margin:14px 0 4px">Controls</p>
+    <div style="display:flex;gap:6px">${ctl('classic', 'Classic')}${ctl('roblox', 'Roblox-style')}</div>
+    <p data-ctlnote style="margin:6px 0 0;font-size:13px;opacity:.7">${CTL_NOTE[settings.controls]}</p>
     <p style="margin:14px 0 4px">Volume <span data-volt>${Math.round(settings.vol * 100)}%</span></p>
     <input data-vol type="range" min="0" max="100" value="${Math.round(settings.vol * 100)}" style="width:100%">
     <button data-a="save" style="${btn};background:#3a8ad6;margin-top:14px">Save now</button>
@@ -720,6 +733,12 @@ function openMenu() {
     if (b.dataset.gfx) {
       settings.gfx = b.dataset.gfx; applySettings();
       for (const o of menu.querySelectorAll('[data-gfx]')) { const on = o.dataset.gfx === settings.gfx; o.style.borderColor = on ? '#f3c76a' : 'transparent'; o.style.background = on ? '#6b4a22' : '#3b2a18'; }
+      return;
+    }
+    if (b.dataset.ctl) {
+      settings.controls = b.dataset.ctl; applySettings();
+      for (const o of menu.querySelectorAll('[data-ctl]')) { const on = o.dataset.ctl === settings.controls; o.style.borderColor = on ? '#f3c76a' : 'transparent'; o.style.background = on ? '#6b4a22' : '#3b2a18'; }
+      menu.querySelector('[data-ctlnote]').textContent = CTL_NOTE[settings.controls];
       return;
     }
     const a = b.dataset.a;

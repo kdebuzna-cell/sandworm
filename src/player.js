@@ -701,6 +701,9 @@ export class Player {
   // you round to swim toward the camera. While you drag the camera you face
   // where it looks, so A/D then bear left/right of the camera's forward.
   steer(input, camYaw) {
+    // Roblox-style controls (pause menu): the keys give a direction on screen,
+    // and you swim round to it at your usual turning speed (user, 2026-12-21).
+    if (input.dirYaw != null) return { yaw: input.dirYaw, throttle: 1 };
     if (input.f < 0) return { yaw: camYaw - input.r * 0.6, throttle: -input.f };   // camYaw points from you to the camera
     const base = input.look ? camYaw + Math.PI : this.yaw;   // camera forward, or your own heading
     const yaw = base - input.r * (input.look ? 0.6 : 1.2);   // yaw decreases to the right
