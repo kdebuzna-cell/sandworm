@@ -10,6 +10,7 @@
 // so it bends exactly where the head went, like a train on a track.
 import * as THREE from 'three';
 import { surfaceInfo, toneAt, HALF, WIND, BASE } from './terrain.js';
+import { seisDepth } from './seisdepth.js';
 import { Builder } from './kit.js';
 import { food, graze } from './ecology.js';
 import { wormStorm } from './storm.js';
@@ -449,7 +450,7 @@ class Heave {
         c.lerp(cChurn, clamp(env * across * amount * endFade, 0, 1) * 0.6);
         this.col[k * 3] = c.r; this.col[k * 3 + 1] = c.g; this.col[k * 3 + 2] = c.b;
         this.uv[k * 2] = (x * cw + z * sw) / 7; this.uv[k * 2 + 1] = (-x * sw + z * cw) / 7;
-        this.depth[k] = info.depth; this.rock[k] = 0;
+        this.depth[k] = seisDepth(x, z, info.depth); this.rock[k] = 0;
       }
     }
     this.geo.computeVertexNormals();
@@ -548,7 +549,7 @@ export class SideBerm {
           c.lerp(cChurn, clamp(BERM_UP[w] * this.amount * along, 0, 1) * 0.35);
           this.col[k * 3] = c.r; this.col[k * 3 + 1] = c.g; this.col[k * 3 + 2] = c.b;
           this.uv[k * 2] = (x * cw + z * sw) / 7; this.uv[k * 2 + 1] = (-x * sw + z * cw) / 7;
-          this.depth[k] = info.depth; this.rock[k] = 0;
+          this.depth[k] = seisDepth(x, z, info.depth); this.rock[k] = 0;
         }
       }
     }

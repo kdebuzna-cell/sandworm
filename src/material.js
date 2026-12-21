@@ -166,14 +166,19 @@ export function makeTerrainMaterial(renderer) {
         }
         vec3 seismicColor(float d, float rock) {
           vec3 c;
-          if (d < 10.0)       c = mix(vec3(0.86, 0.13, 0.09), vec3(0.96, 0.55, 0.12), d / 10.0);
-          else if (d < 30.0)  c = mix(vec3(0.96, 0.55, 0.12), vec3(0.96, 0.88, 0.25), (d - 10.0) / 20.0);
-          else if (d < 60.0)  c = mix(vec3(0.96, 0.88, 0.25), vec3(0.32, 0.74, 0.36), (d - 30.0) / 30.0);
-          else if (d < 100.0) c = mix(vec3(0.32, 0.74, 0.36), vec3(0.16, 0.58, 0.70), (d - 60.0) / 40.0);
-          else                c = mix(vec3(0.16, 0.58, 0.70), vec3(0.13, 0.22, 0.58), clamp((d - 100.0) / 80.0, 0.0, 1.0));
-          float f = d / 10.0;
+          // Spread over the whole range of the sand sea (it runs to ~500 m deep),
+          // so deep sand still shades gradually instead of all going one blue.
+          if (d < 15.0)       c = mix(vec3(0.86, 0.13, 0.09), vec3(0.96, 0.55, 0.12), d / 15.0);
+          else if (d < 40.0)  c = mix(vec3(0.96, 0.55, 0.12), vec3(0.96, 0.88, 0.25), (d - 15.0) / 25.0);
+          else if (d < 90.0)  c = mix(vec3(0.96, 0.88, 0.25), vec3(0.32, 0.74, 0.36), (d - 40.0) / 50.0);
+          else if (d < 180.0) c = mix(vec3(0.32, 0.74, 0.36), vec3(0.16, 0.58, 0.70), (d - 90.0) / 90.0);
+          else if (d < 320.0) c = mix(vec3(0.16, 0.58, 0.70), vec3(0.13, 0.22, 0.58), (d - 180.0) / 140.0);
+          else                c = mix(vec3(0.13, 0.22, 0.58), vec3(0.08, 0.12, 0.38), clamp((d - 320.0) / 180.0, 0.0, 1.0));
+          // Lines every 10 m down to 60 m, then every 40 m (not dozens of rings in the deep sand).
+          float f = d < 60.0 ? d / 10.0 : 6.0 + (d - 60.0) / 40.0;
           float line = 1.0 - smoothstep(0.0, fwidth(f) * 1.5, abs(fract(f + 0.5) - 0.5));
-          c = mix(c, c * 0.45, line * 0.8 * (1.0 - rock));
+          float crowd = 1.0 - smoothstep(0.12, 0.3, fwidth(f));   // lines fade where they'd bunch up
+          c = mix(c, c * 0.55, line * 0.6 * crowd * (1.0 - rock));
           c = mix(c, vec3(0.36, 0.34, 0.33), rock);
           return pow(c, vec3(2.2));
         }`)

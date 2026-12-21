@@ -18,7 +18,7 @@
   #help kbd { background: rgba(255,255,255,0.16); border-radius: 4px; padding: 0 5px; font-family: inherit; }
   #legend { left: 12px; bottom: 12px; font-size: 11px; width: 260px; }
   #legend .bar { height: 12px; border-radius: 3px; margin: 6px 0 3px;
-    background: linear-gradient(90deg, #5c5754 0 8%, #db2117 8%, #f58c1f 18%, #f5e040 32%, #52bd5c 52%, #2994b3 76%, #213894 100%); }
+    background: linear-gradient(90deg, #5c5754 0 8%, #db2117 8%, #f58c1f 18%, #f5e040 32%, #52bd5c 52%, #2994b3 70%, #213894 88%, #141f61 100%); }
   #legend .ticks { display: flex; justify-content: space-between; opacity: 0.85; }
   .hidden { display: none; }
   #reticle { position: fixed; left: 50%; top: 50%; width: 14px; height: 14px; margin: -7px 0 0 -7px; pointer-events: none;
@@ -102,8 +102,8 @@
   <div id="legend" class="panel hidden">
     <b>Seismic view: sand depth above bedrock</b>
     <div class="bar"></div>
-    <div class="ticks"><span>rock</span><span>0</span><span>10</span><span>30</span><span>60</span><span>100</span><span>180 m</span></div>
-    Lines every 10 m of depth.
+    <div class="ticks"><span>rock</span><span>0</span><span>15</span><span>40</span><span>90</span><span>180</span><span>320</span><span>500 m</span></div>
+    Lines every 10 m of depth down to 60 m, then every 40 m.
   </div>
   <div id="help" class="panel">
     <div class="play-only">

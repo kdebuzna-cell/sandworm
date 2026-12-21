@@ -1,6 +1,7 @@
 // Builds and streams terrain chunks around the camera.
 import * as THREE from 'three';
 import { sandHeight, bedrockHeight, toneAt, smoothstep, CHUNK, HALF, WIND } from './terrain.js';
+import { seisDepth } from './seisdepth.js';
 
 export const LOD_NEAR = 64;   // 4 m between vertices
 export const LOD_FAR = 16;    // 16 m between vertices
@@ -68,7 +69,7 @@ function buildGeometry(ix, iz, res) {
 
       const d = Math.max(0, sand[k] - bed[k]);
       const r = smoothstep(-1.2, 0.8, bed[k] - sand[k]);
-      depth[v] = d; rock[v] = r;
+      depth[v] = seisDepth(X, Z, d); rock[v] = r;   // (the seismic view's blurred depth)
 
       const slope = 1 - ny;
       const tone = toneAt(X, Z);
