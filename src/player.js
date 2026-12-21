@@ -852,6 +852,13 @@ export class Player {
     if (!this.placed) this.place();
     this.msgT -= dt;
     if (this.msgs && this.msgs.length) { for (const m of this.msgs) m.t -= dt; this.msgs = this.msgs.filter((m) => m.t > 0); }
+    // Diving, but is all of you under yet? Until the tail is in too, what still
+    // shows can be shot, bitten and blown up (user, 2026-12-21).
+    if (this.stage === 'worm' && this.worm && this.deep) {
+      const w = this.worm; let out = false;
+      for (let k = 0; k < w.spine.length; k += 2) { const q = w.spine[k], rr = w.rad ? w.rad[k] : w.R; if (q.y + rr > groundAt(q.x, q.z) + 0.05) { out = true; break; } }
+      this.covered = !out;
+    } else this.covered = false;
     this.layingT = (this.layingT || 0) - dt; this.gulpCD = (this.gulpCD || 0) - dt; this.surfCD = (this.surfCD || 0) - dt;
     if (this.gulped) { this.updateGulped(dt, input); return; }
     if (this.stage === 'plankton') this.updatePlankton(dt, input, camYaw);
@@ -1814,7 +1821,7 @@ export class Player {
   get pos() { return this.worm ? this.worm.head : v1.set(this.x, this.y, this.z); }
   get radius() { return this.worm ? this.worm.R * 2 + 1 : 0; }
   get vel() { return this._vel.set(Math.sin(this.yaw) * this.speed, 0, Math.cos(this.yaw) * this.speed); }
-  get alive() { return !this.dead && this.stage === 'worm' && this.worm && this.worm.L >= 15 && !this.deep; }
+  get alive() { return !this.dead && this.stage === 'worm' && this.worm && this.worm.L >= 15 && !(this.covered ?? this.deep); }
   // You smashed a harvester: the spice it held spills into you.
   wreckedHarvester() {
     if (!this.worm) return;

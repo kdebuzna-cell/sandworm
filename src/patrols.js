@@ -342,6 +342,7 @@ class Walker {
     if (!rock(nx, nz) || rock(this.x, this.z)) { this.x = nx; this.z = nz; }
   }
   update(dt, threat) {
+    if (threat && threat.near) threat = threat.near(this.x, this.z);   // the nearest part of you
     const P = this.pat;
     let mode = 'walk';
     if (threat && P.alert && P.flee) {
@@ -436,6 +437,7 @@ class Jeep {
     if (!rock(nx, nz) || rock(this.x, this.z)) { this.x = nx; this.z = nz; } else this.speed = 0;
   }
   update(dt, threat) {
+    if (threat && threat.near) threat = threat.near(this.x, this.z);   // the nearest part of you
     const P = this.pat;
     if (threat && P.alert) {
       const d = Math.hypot(threat.x - this.x, threat.z - this.z), panic = threat.R * 3 + 20;
@@ -514,6 +516,7 @@ class Truck {
     Jeep.prototype.drive.call(this, tx, tz, v * 0.85, dt);
   }
   update(dt, threat) {
+    if (threat && threat.near) threat = threat.near(this.x, this.z);   // the nearest part of you
     const P = this.pat, mgr = P.mgr;
     let deploy = false, aimYaw = 0;
     const d = threat ? Math.hypot(threat.x - this.x, threat.z - this.z) : Infinity;
@@ -603,7 +606,7 @@ class Patrol {
     // Seen: a worm at the surface (or in the air) within sight of any of them.
     if (threat) {
       let near = Infinity;
-      for (const u of this.units) near = Math.min(near, Math.hypot(u.x - threat.x, u.z - threat.z));
+      for (const u of this.units) { const t = threat.near ? threat.near(u.x, u.z) : threat; near = Math.min(near, Math.hypot(u.x - t.x, u.z - t.z)); }
       // Camouflaged: they only make you out at about a third of the distance.
       threat.seen = !threat.deep && near < (SIGHT + threat.R * 4) * (threat.camo ? 0.35 : 1);
       if (threat.seen) { this.lostT = 0; if (!this.alert) this.spotted(threat); }
@@ -888,7 +891,7 @@ export class Patrols {
     if (P.hp <= 0) { P.hp = 0; this.hurtSum = 0; P.perish('The patrol\'s gunfire killed you.'); }
   }
   updateBullets(dt) {
-    const P = this.player, w = P.stage === 'worm' && P.worm && !P.deep ? P.worm : null;
+    const P = this.player, w = P.stage === 'worm' && P.worm && !(P.covered ?? P.deep) ? P.worm : null;
     const sizeK = w ? clamp(14 / bodyLength(w.L), 0.3, 1.2) : 1;   // the bigger you are, the less each bullet hurts (a 15 m worm takes 9/10, a 30 m one half, from 47 m 0.3)
     for (let i = this.bullets.length - 1; i >= 0; i--) {
       const b = this.bullets[i], p = b.m.position;
@@ -911,6 +914,7 @@ export class Patrols {
         if (w) {
           for (let k = 0; k < w.spine.length; k += 2) {
             const q = w.spine[k], rr = (w.rad ? w.rad[k] : w.R) + 0.4;
+            if (P.deep && !this.exposed(w, k)) continue;   // diving: that part is already under
             if (Math.hypot(q.x - p.x, q.z - p.z) < rr && q.y > groundAt(q.x, q.z) - rr * 1.6) { this.hit(b, q, rr, sizeK); break; }
           }
         }
@@ -952,7 +956,19 @@ export class Patrols {
       if (this.list.length < MAX_PATROLS) this.spawn();
     }
     const len = w ? bodyLength(w.L) : 0;
-    const threat = w ? { x: w.head.x, z: w.head.z, R: w.R, deep: P.deep && !P.air, player: true, len, tier: tierOf(len), camo: !!(P.genes && P.genes.mut === 'camo') } : null;
+    const threat = w ? { x: w.head.x, z: w.head.z, R: w.R, deep: (P.covered ?? P.deep) && !P.air, player: true, len, tier: tierOf(len), camo: !!(P.genes && P.genes.mut === 'camo') } : null;
+    // Each of them sees (aims at, runs from) the nearest part of you, not just
+    // your head; diving, only the part still out (user, 2026-12-21).
+    if (threat) threat.near = (x, z) => {
+      let b = null, bd = Infinity;
+      for (let k = 0; k < w.spine.length; k += 2) {
+        if (P.deep && !this.exposed(w, k)) continue;
+        const q = w.spine[k], d = (q.x - x) ** 2 + (q.z - z) ** 2;
+        if (d < bd) { bd = d; b = q; }
+      }
+      if (!b) return threat;
+      const t = Object.create(threat); t.x = b.x; t.z = b.z; return t;
+    };
     for (const p of this.list) {
       p.update(dt, threat);
       const c = p.centre(), far = Math.hypot(c.x - view.x, c.z - view.z);

@@ -426,8 +426,36 @@ class Person {
     if (Math.hypot(this.x - h.frontX, this.z - h.frontZ) < 120) { this.fleeTo = { x: h.inX, z: h.inZ, cave: true }; return; }
     this.fleeTo = F.nearestRock(this.x, this.z) || { x: h.inX, z: h.inZ, cave: true };
   }
+  // Running for safety, they keep clear of the worm's whole body, not just its
+  // head: heading into it, they turn along it instead (user, 2026-12-21).
+  dodge(tx, tz) {
+    const w = this.fleeFrom && this.fleeFrom.w;
+    if (!w || !w.spine || w.removed) return null;
+    let b = null, bd = Infinity, br = 0, bk = 0;
+    const n = w.spine.length;
+    for (let k = 0; k < n; k += 2) {
+      const q = w.spine[k], d = Math.hypot(q.x - this.x, q.z - this.z);
+      if (d < bd) { bd = d; b = q; br = w.rad ? w.rad[k] : w.R; bk = k; }
+    }
+    if (!b || bd > br * 1.5 + 8) return null;
+    let ax = (this.x - b.x) / Math.max(bd, 1e-3), az = (this.z - b.z) / Math.max(bd, 1e-3);
+    const dl = Math.hypot(tx - this.x, tz - this.z) || 1;
+    let dx = (tx - this.x) / dl, dz = (tz - this.z) / dl;
+    const into = -(dx * ax + dz * az);
+    if (into <= 0) return null;   // already heading away from it
+    // Round the nearer end of the body (head or tail), keeping a little off it.
+    const head = bk < n / 2, e = w.spine[head ? 0 : n - 1], f = w.spine[head ? Math.min(8, n - 1) : Math.max(0, n - 9)];
+    const el = Math.hypot(e.x - f.x, e.z - f.z) || 1;   // along the body, out past that end
+    dx += ax * (into + 0.4) + (e.x - f.x) / el * into; dz += az * (into + 0.4) + (e.z - f.z) / el * into;
+    const l = Math.hypot(dx, dz) || 1;
+    return { x: this.x + dx / l * 10, z: this.z + dz / l * 10 };
+  }
   flee(dt) {
     const t = this.fleeTo;
+    if (t.cave !== 'in' && !this.inTunnel()) {
+      const av = this.dodge(t.cave === true ? this.home.frontX : t.x, t.cave === true ? this.home.frontZ : t.z);
+      if (av) { this.step(av.x, av.z, RUN, dt); return; }
+    }
     // Into the cave: to the mouth first, then inside.
     if (t.cave === true) { if (this.inTunnel() || this.step(this.home.frontX, this.home.frontZ, RUN, dt, 1.5)) t.cave = 'in'; return; }
     if (this.step(t.x, t.z, RUN, dt)) {
@@ -847,7 +875,7 @@ export class SandFolk {
         else {
           // Missed: they scatter.
           o.aborted = true;
-          for (const p of ready) p.startFlee(this, { x: h.x, z: h.z, len: c.w.len });
+          for (const p of ready) p.startFlee(this, { x: h.x, z: h.z, len: c.w.len, w: c.w });
           if (!c.player) this.smash(t);
           if (c.player) P.say('Sand folk were waiting by the thumper! They scatter as you burst through.', 3);
         }
@@ -937,7 +965,7 @@ export class SandFolk {
       const S = this.world.sand;
       for (let k = 0; k < 12; k++) S.emit(p.x + rnd(-0.3, 0.3), p.y + 0.1, p.z + rnd(-0.3, 0.3), rnd(-0.8, 0.8), rnd(0.4, 1.4), rnd(-0.8, 0.8), rnd(0.5, 1), 0.06, 0.3, 0.5, cDust, 2, -3);
       // Everyone else nearby runs for it.
-      for (const q of this.people) if (!q.dead && q.state === 'out' && q.mode !== 'flee' && !q.onRock && Math.hypot(q.x - p.x, q.z - p.z) < 200) q.startFlee(this, { x: w.head.x, z: w.head.z, len: w.len });
+      for (const q of this.people) if (!q.dead && q.state === 'out' && q.mode !== 'flee' && !q.onRock && Math.hypot(q.x - p.x, q.z - p.z) < 200) q.startFlee(this, { x: w.head.x, z: w.head.z, len: w.len, w });
       tally(P, 'people');
       P.say(`You swallowed one of the sand folk! +${xp} growth${this.eaten > 1 ? ` (${this.eaten} so far)` : ''}.`, 3);
       if (this.world.sfx) this.world.sfx.play('gulp', 0.8);
@@ -1092,7 +1120,7 @@ class Ride {
         const old = p.home; if (old && old.people) old.people = old.people.filter((q) => q !== p);
         p.home = there; there.people.push(p);
         p.mode = null; p.plan = []; p.goHome(true);
-      } else p.startFlee(F, { x: w.head.x, z: w.head.z, len: w.len });
+      } else p.startFlee(F, { x: w.head.x, z: w.head.z, len: w.len, w });
     }
     if (this.player) {
       who.ridden = null; who.unriddenT = 4;

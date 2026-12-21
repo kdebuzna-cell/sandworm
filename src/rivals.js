@@ -508,7 +508,7 @@ class Rival {
     this.t += dt; this.hitCD -= dt; this.cooldown -= dt; this.surfCD = (this.surfCD ?? rnd(20, 60)) - dt;
     const px = pw.head.x, pz = pw.head.z;
     // Out of its reach: deep under the sand, or still buried on the way up in a launch.
-    const hidden = P.deep || (P.air && pw.head.y < groundAt(px, pz) - pw.R);
+    const hidden = (P.covered ?? P.deep) || (P.air && pw.head.y < groundAt(px, pz) - pw.R);
     const d = Math.hypot(px - w.head.x, pz - w.head.z);
     const toP = bearing(w.head.x, w.head.z, px, pz);
     // Lurking: it keeps to the rim of your pit.
@@ -1274,7 +1274,11 @@ export class Rivals {
   playerBodyDist(x, z, i0 = 0) {
     const pw = this.player.worm, sp = pw.spine;
     let best = Infinity;
-    for (let i = i0; i < sp.length; i += 2) best = Math.min(best, Math.hypot(sp[i].x - x, sp[i].z - z) - pw.rad[i]);
+    const deep = this.player.deep;   // diving: only the part still above the sand can be hit
+    for (let i = i0; i < sp.length; i += 2) {
+      if (deep && sp[i].y + pw.rad[i] <= groundAt(sp[i].x, sp[i].z) + 0.05) continue;
+      best = Math.min(best, Math.hypot(sp[i].x - x, sp[i].z - z) - pw.rad[i]);
+    }
     return { d: best };
   }
 
