@@ -734,6 +734,14 @@ export class Player {
       const d = Math.hypot(w.head.x - this.x, w.head.z - this.z);
       if (d < bd) { bd = d; best = w; }
     }
+    // A giant living as a wild worm (rivals.js r.giant, while you're a grown
+    // worm) is felt the same way, unless it's deep (user, 2026-12-21).
+    const mgr = this.world.rivals;
+    if (mgr) for (const g of mgr.list) {
+      if (!g.giant || g.removed || g.deep || !g.worm) continue;
+      const d = Math.hypot(g.head.x - this.x, g.head.z - this.z);
+      if (d < bd) { bd = d; best = g; }
+    }
     return best ? { w: best, d: bd } : null;
   }
 
