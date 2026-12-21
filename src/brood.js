@@ -100,9 +100,15 @@ export class Brood {
   // Egg thieves: now and then a hungry worm comes for a clutch nobody is
   // watching (you more than 300 m off; your mate away from her eggs). In view
   // it's a real worm (rivals.js sendRaider); out of view it just takes some.
+  // One of your mates within 300 m of your eggs guards them too (user, 2026-12-21).
+  mateGuard(c) {
+    if (c.guard !== 'player' || !this.rivals) return false;
+    return this.rivals.list.some((r) => r.myMate && !r.removed && !r.remote && Math.hypot(r.head.x - c.x, r.head.z - c.z) < 300);
+  }
   guardedNow(c, d) {
     const P = this.player;
     if (P.stage === 'worm' && d < 300) return true;
+    if (this.mateGuard(c)) return true;
     const m = c.guard && c.guard !== 'player' ? c.guard : null;
     return !!(m && !m.removed && Math.hypot(m.head.x - c.x, m.head.z - c.z) < 250);
   }
@@ -186,7 +192,7 @@ export class Brood {
       if (c.done) continue;
       c.t += dt;
       const d = Math.hypot(P.x - c.x, P.z - c.z);
-      if (c.guard === 'player' && P.stage === 'worm' && d < 300) c.guarded += dt;
+      if (c.guard === 'player' && ((P.stage === 'worm' && d < 300) || this.mateGuard(c))) c.guarded += dt;
       c.mesh.visible = d < 2500;
       if (c.lay) this.laying(c, dt);
       else this.raids(c, dt, d);
@@ -499,7 +505,7 @@ export class Brood {
       if (raid) { const r = raid.raider, at = Math.hypot(r.head.x - raid.x, r.head.z - raid.z) < r.R * 2 + 6, dx = raid.x - this.player.x, dz = raid.z - this.player.z;
         s += `<b style="color:#ff6a50">${at ? 'A worm is eating ' : 'A worm is going for '}${raid.guard === 'player' ? 'your' : "your mate's"} eggs!</b> ${Math.round(Math.hypot(dx, dz))} m away${raid.lost ? ` · ${Math.round(raid.lost * 100)}% gone` : ''}<br>`; }
       const left = Math.max(0, HATCH - c.t), d = Math.hypot(this.player.x - c.x, this.player.z - c.z);
-      s += `<b style="color:#f1e6cf">Eggs</b> hatch in ${Math.floor(left / 60)}:${String(Math.floor(left % 60)).padStart(2, '0')}, ${d > 1000 ? (d / 1000).toFixed(1) + ' km' : Math.round(d) + ' m'} away${c.guard === 'player' ? (d < 300 ? ' · <i>guarding</i>' : ' · <b style="color:#ff8a70">unguarded!</b>') : ''}${c.lost ? ` · <b style="color:#ff8a70">${Math.round(c.lost * 100)}% eaten</b>` : ''}${c.father ? ` · <span style="color:#ffcf8a">father's ${c.father} scar${c.father > 1 ? 's' : ''}: +${Math.min(6, c.father) * 15}% young</span>` : ''}<br>`;
+      s += `<b style="color:#f1e6cf">Eggs</b> hatch in ${Math.floor(left / 60)}:${String(Math.floor(left % 60)).padStart(2, '0')}, ${d > 1000 ? (d / 1000).toFixed(1) + ' km' : Math.round(d) + ' m'} away${c.guard === 'player' ? (d < 300 && this.player.stage === 'worm' ? ' · <i>guarding</i>' : this.mateGuard(c) ? ' · <i>your mate is guarding</i>' : ' · <b style="color:#ff8a70">unguarded!</b>') : ''}${c.lost ? ` · <b style="color:#ff8a70">${Math.round(c.lost * 100)}% eaten</b>` : ''}${c.father ? ` · <span style="color:#ffcf8a">father's ${c.father} scar${c.father > 1 ? 's' : ''}: +${Math.min(6, c.father) * 15}% young</span>` : ''}<br>`;
     }
     return s;
   }
