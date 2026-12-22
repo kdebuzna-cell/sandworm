@@ -563,7 +563,7 @@ function playerHud() {
     } else if (rv) {
       const engaged = world.rivals.engaged === rv.r;
       s += `<b style="color:${rv.r.child ? '#bff0c8' : rv.r.myMate ? '#c89bff' : rv.fighting ? '#ffb347' : '#e8c9a0'}">${engaged ? 'Rival' : rv.r.child ? (rv.r.child.sib ? `Nearest worm (your ${rv.r.sex === 'F' ? 'sister' : 'brother'})` : 'Nearest worm (your young)') : rv.r.myMate ? 'Nearest worm (your mate)' : 'Nearest worm'}</b> ${sexBadge(rv.r.sex)}: ${bodyLength(rv.r.L)} m (${rv.size})${rv.r.child ? '' : p.sex === 'F' && rv.r.sex === 'M' && !rv.r.evaluated && !rv.r.myMate ? ', <span class="dim">scars: ? (circle him to look him over)</span>' : scarText(rv.r)}, ${rv.fighting && rv.d < 150 ? '' : dist(rv.d) + ' ' + compass(rv.r.head.x - p.x, rv.r.head.z - p.z) + ', '}${rv.r.phase === 'windup' && rv.r.state === 'fight' ? '<b style="color:#ff6a50">' + rv.doing + '</b>' : rv.doing}<br>`;
-      if (rv.fighting) s += `Rival health ${bar(Math.max(0, rv.hp), '#ffb347')}<br><span class="dim">Ram with Shift · dive (Z) + launch (Space) into it · dodge with A/D or Z · swim away to flee</span><br>`;
+      if (rv.fighting) s += `Rival health ${bar(Math.max(0, rv.hp), '#ffb347')}<br><span class="dim">Ram with Shift · dive (Z) + launch (Space) into ${rv.r.sex === 'F' ? 'her' : 'him'} · dodge with A/D or Z · swim away to flee</span><br>`;
     }
   }
   // Current speed, counting the climb or fall during a launch.

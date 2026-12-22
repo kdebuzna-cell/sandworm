@@ -28,6 +28,8 @@ import { BODY, SmallWorm, xpNeeded, xpForLevels, xpForLevelsF, levelOf, levelSiz
 const OUT_OF_SENSE = WORM_SENSE_SPAN * 0.5 + 300;
 const COURTING = ['court', 'suitor', 'nest', 'laying', 'guard', 'home', 'duel', 'await', 'escort', 'defend', 'feast'];   // busy with courtship and eggs (mating.js, brood.js)
 const CHILD_TINT = new THREE.Color(0.96, 0.84, 0.72);   // your young: paler, like you
+// Words for a worm in messages: she/her or he/his, never "it" (user, 2026-12-22).
+const pro = (r) => (r.sex === 'F' ? { he: 'she', He: 'She', him: 'her', his: 'her', His: 'Her' } : { he: 'he', He: 'He', him: 'him', his: 'his', His: 'His' });
 const FIGHTING = ['fight', 'challenge', 'chase', 'beaten', 'duel', 'brawl', 'defend'];   // its scars come once a fight's over
 const BRAWL_RATIO = 1.3;   // wild worms this close in size (or closer) may fight each other
 import { wormStorm } from './storm.js';
@@ -186,7 +188,7 @@ class Rival {
     mgr.engage(this);
     this.lurkPit = null; this.flee = false; this.cooldown = 0; this.path = null;
     this.giveUpT = 120;
-    P.say(`You attack the ${bodyLength(this.L)} m rival! It turns to fight you.`, 3);
+    P.say(`You attack the ${bodyLength(this.L)} m rival! ${pro(this).He} turns to fight you.`, 3);
     if (this.world.sfx) this.world.sfx.play('roar', 0.8);
   }
   // Not busy with you, but you can start a fight with it: out on the sand,
@@ -804,7 +806,7 @@ class Rival {
           if (P.sex === 'F' && this.sex === 'M' && M && M.wouldCourt(this) && Math.random() < M.changeMindChance()) { M.suitor(this, true); break; }
           this.setState('challenge');
           if (this.world.sfx) this.world.sfx.play('roar');
-          P.say('It rears up to challenge you! FIGHT: ram its side with a surge (Shift), or dive (Z) and launch up into it (Space); dodge its lunge with A/D or by diving. FLEE: swim away.', 9);
+          P.say(`${pro(this).He} rears up to challenge you! FIGHT: ram ${pro(this).his} side with a surge (Shift), or dive (Z) and launch up into ${pro(this).him} (Space); dodge ${pro(this).his} lunge with A/D or by diving. FLEE: swim away.`, 9);
         }
         if (this.t > this.giveUpT) { P.say('The rival lost interest in you.', 3); mgr.release(this); this.setState('roam'); this.cooldown = 30; }
         break;
@@ -833,12 +835,12 @@ class Rival {
             if (this.pt <= 0) { this.phase = 'windup'; this.pt = 0.9; }
           } else if (this.phase === 'windup') {
             wantYaw = toC; wantSpeed = 0; rear = 1; open = 1; this.pitStrike = true;
-            if (this.pt <= 0) { this.phase = 'lunge'; this.pt = 1.1; this.hitDone = false; P.say('It strikes down into your pit!', 1.5); }
+            if (this.pt <= 0) { this.phase = 'lunge'; this.pt = 1.1; this.hitDone = false; P.say(`${pro(this).He} strikes down into your pit!`, 1.5); }
           } else if (this.phase === 'lunge') {
             wantYaw = toC; wantSpeed = max * 2.6; rear = 0.2; open = 1; this.pitStrike = true;
             if (!this.hitDone && this.hitCD <= 0 && dc < pw.R * 1.6 + R + 1) {
               this.hitDone = true; this.hitCD = 0.8;
-              mgr.hurtPlayer(14 * ratio, this.yaw, 1 + 0.2 * L, 'It bites your head where it sticks out of the pit! You snap back at it');
+              mgr.hurtPlayer(14 * ratio, this.yaw, 1 + 0.2 * L, `${pro(this).He} bites your head where it sticks out of the pit! You snap back at ${pro(this).him}`);
               this.took(9 * clamp(pw.L / L, 0.6, 1.6), pw.head.x, pw.head.z, pw.R);   // your jaws are right there too
               mgr.burst(w.head.x, w.head.z, R, 20);
               this.phase = 'recover'; this.pt = 1.4;
@@ -861,7 +863,7 @@ class Rival {
           rear = 0.25;
           if (Math.random() < dt * 0.15) this.circleDir *= -1;
           if (this.pt <= 0) {
-            if (hidden) { this.pt = 0.8; if (!this.waitSaid) { P.say('You are under it, out of reach. It circles above, waiting.', 3); this.waitSaid = true; } }
+            if (hidden) { this.pt = 0.8; if (!this.waitSaid) { P.say(`You are under ${pro(this).him}, out of reach. ${pro(this).He} circles above, waiting.`, 3); this.waitSaid = true; } }
             else { this.phase = 'windup'; this.pt = 0.8; this.waitSaid = false; }
           }
         } else if (this.phase === 'windup') {
@@ -876,7 +878,7 @@ class Rival {
             if (hit.d < R * 1.1 + 0.2) {
               this.hitDone = true; this.hitCD = 0.6;
               const ratio = clamp(L / pw.L, 0.6, 1.6);
-              mgr.hurtPlayer(22 * ratio, this.yaw, 4 + 0.5 * L, 'Its lunge slams into you!');
+              mgr.hurtPlayer(22 * ratio, this.yaw, 4 + 0.5 * L, `${pro(this).His} lunge slams into you!`);
               this.phase = 'recover'; this.pt = 1.2;
             }
           }
@@ -897,12 +899,12 @@ class Rival {
           const hit = mgr.playerBodyDist(w.head.x, w.head.z, 20);
           if (hit.d < R * 1.4 + 0.5) {
             this.hitCD = 1.1;
-            mgr.hurtPlayer(10 * clamp(L / pw.L, 0.6, 1.6), this.yaw, 2 + 0.3 * L, 'It bites your tail!');
+            mgr.hurtPlayer(10 * clamp(L / pw.L, 0.6, 1.6), this.yaw, 2 + 0.3 * L, `${pro(this).He} bites your tail!`);
           }
         }
         const run = Math.hypot(w.head.x - this.chaseFrom.x, w.head.z - this.chaseFrom.z);
         if (run > Math.max(TERRITORY, standoff * 6) || this.chaseT > 18) {   // big worms range further (about its 9 s surge)
-          P.say('The rival gives up the chase and goes back to its patch.', 4);
+          P.say(`The rival gives up the chase and goes back to ${pro(this).his} patch.`, 4);
           mgr.release(this); this.setState('roam'); this.goal = { x: this.home.x, z: this.home.z, f: 1 }; this.forageT = 20; this.cooldown = 30;
         } else if (d < standoff * 1.2 && this.t > 2 && (P.speed < normalMax(pw.L) * 0.4 || Math.abs(angleTo(P.yaw, toP + Math.PI)) < 1.2)) {
           // You stopped running, or turned to face it: back to the fight.
@@ -937,7 +939,7 @@ class Rival {
             if (this.counter === 'dodge') {
               const s = angleTo(P.yaw, bearing(px, pz, w.head.x, w.head.z)) > 0 ? 1 : -1;
               this.kickX += Math.cos(P.yaw) * s * (5 + 0.5 * L); this.kickZ -= Math.sin(P.yaw) * s * (5 + 0.5 * L);
-              P.say('It twists aside!', 1.2);
+              P.say(`${pro(this).He} twists aside!`, 1.2);
             }
           }
           if (this.counter === 'face') { wantYaw = toP; wantSpeed = max * 0.8; rear = Math.max(rear, 0.5); this.faceBoost = true; }
@@ -970,7 +972,7 @@ class Rival {
         this.took(dmg, pw.head.x, pw.head.z, pw.R);
         this.kickX += Math.sin(P.yaw) * (3 + 0.5 * pw.L) * power; this.kickZ += Math.cos(P.yaw) * (3 + 0.5 * pw.L) * power;
         mgr.burst(w.spine[body.i].x, w.spine[body.i].z, R * 1.5, 30);
-        P.say(power > 1.3 ? 'You ram it hard!' : 'You ram it. (Surge with Shift for harder hits.)', 1.5);
+        P.say(power > 1.3 ? `You ram ${pro(this).him} hard!` : `You ram ${pro(this).him}. (Surge with Shift for harder hits.)`, 1.5);
         if (this.world.sfx) this.world.sfx.play('ram', Math.min(1, power / 1.3));
         P.speed *= 0.4;
         if (mgr.engaged !== this) this.provoke();
@@ -979,7 +981,7 @@ class Rival {
       } else if (body.d < pw.R + 0.25 && P.speed > pMax * 0.15) {
         // Bumping it too slowly to hurt it: say how to ram (now and then).
         const now = performance.now();
-        if (!(now - (mgr.ramHintAt || 0) < 8000)) { mgr.ramHintAt = now; P.say('Too slow to ram: surge (Shift) into it for a hit.', 2.5); }
+        if (!(now - (mgr.ramHintAt || 0) < 8000)) { mgr.ramHintAt = now; P.say(`Too slow to ram: surge (Shift) into ${pro(this).him} for a hit.`, 2.5); }
       }
     }
     // Launching up out of the sand into it, or crashing down onto it: a big hit.
@@ -992,7 +994,7 @@ class Rival {
         this.kickX += Math.sin(P.yaw) * (4 + 0.5 * pw.L); this.kickZ += Math.cos(P.yaw) * (4 + 0.5 * pw.L);
         mgr.burst(px, pz, R * 2, 40);
         if (mgr.engaged !== this) this.provoke();
-        P.say('You burst up into it from below!', 2);
+        P.say(`You burst up into ${pro(this).him} from below!`, 2);
         if (this.phase === 'windup' || this.phase === 'lunge') { this.phase = 'recover'; this.pt = 1.2; }
         if (this.state !== 'fight') { this.setState('fight'); this.pt = 1.2; }
       }
@@ -1291,7 +1293,7 @@ export class Rivals {
     if (!pit) { if (r.trapped) { r.trapped = null; r.worm.thrash = null; } return; }
     if (!r.trapped) {
       r.trapped = pit;
-      if (pit.owner === this.player) this.player.say(`A ${bodyLength(r.L)} m rival slid into your pit! It's stuck: eat it before it climbs out.`, 5);
+      if (pit.owner === this.player) this.player.say(`A ${bodyLength(r.L)} m rival slid into your pit! ${pro(r).He}'s stuck: eat ${pro(r).him} before ${pro(r).he} climbs out.`, 5);
     }
     h.x = bx + (h.x - bx) * 0.2; h.z = bz + (h.z - bz) * 0.2;
     const dx = pit.x - h.x, dz = pit.z - h.z, d = Math.hypot(dx, dz);
@@ -1371,7 +1373,7 @@ export class Rivals {
     if (MC && MC.m === r) MC.lost = true;
     const sc = 0; this.fightLog = null;   // a lost fight leaves no scars (they're for winning)
     if (MC && MC.m === r) { P.say(`The rival male beat you (−${Math.round(loss)} growth), and she leaves with him. Swim away and recover.${sc ? ` Once you've healed, the fight will leave you ${sc === 1 ? 'a scar' : sc + ' scars'}.` : ''}`, 6); return; }
-    P.say(`The rival beat you and drove you off its patch (−${Math.round(loss)} growth). Swim away and recover.${sc ? ` Once you've healed, the fight will leave you ${sc === 1 ? 'a scar' : sc + ' scars'}.` : ''}`, 6);
+    P.say(`The rival beat you and drove you off ${r ? pro(r).his : "its"} patch (−${Math.round(loss)} growth). Swim away and recover.${sc ? ` Once you've healed, the fight will leave you ${sc === 1 ? 'a scar' : sc + ' scars'}.` : ''}`, 6);
   }
 
   // A new wild worm, out where you can't see it, in whichever size range is
@@ -1417,7 +1419,7 @@ export class Rivals {
     if (!r) return null;
     r.raidC = c; c.raider = r; r.biteT = 1; r.circleDir = Math.random() < 0.5 ? 1 : -1; r.setState('raid');
     const whose = c.guard === 'player' ? 'your' : "your mate's", dx = c.x - pw.head.x, dz = c.z - pw.head.z, d = Math.hypot(dx, dz);
-    P.say(`A hungry ${bodyLength(r.L)} m worm has found ${whose} eggs (${d > 1000 ? (d / 1000).toFixed(1) + ' km' : Math.round(d) + ' m'} ${compass(dx, dz)}) and is going for them! Get there (or get your mate there) to drive it off.`, 8);
+    P.say(`A hungry ${bodyLength(r.L)} m worm has found ${whose} eggs (${d > 1000 ? (d / 1000).toFixed(1) + ' km' : Math.round(d) + ' m'} ${compass(dx, dz)}) and is going for them! Get there (or get your mate there) to drive ${pro(r).him} off.`, 8);
     if (this.world.sfx) this.world.sfx.play('roar', 0.4);
     return r;
   }
@@ -1439,7 +1441,7 @@ export class Rivals {
     const P = this.player, pw = P.worm;
     if (c.raider === r) c.raider = null;
     r.raidC = null;
-    const ate = c.lost > 0 ? ` (it got ${Math.round(c.lost * 100)}% of them)` : '';
+    const ate = c.lost > 0 ? ` (${pro(r).he} got ${Math.round(c.lost * 100)}% of them)` : '';
     if (byYou && r.L > pw.L * 1.1 && !P.passive) { r.setState('roam'); r.notice(); P.say(`The egg thief is bigger than you and turns to fight for the eggs${ate}!`, 5); return; }
     r.setState('beaten');
     P.say(byYou ? `You drive the egg thief off your eggs${ate}!` : `Your mate drives the egg thief off her eggs${ate}!`, 5);
@@ -2018,14 +2020,14 @@ export class Rivals {
   }
   // What a wild worm is up to, in words.
   doing(r) {
-    const doing = { roam: 'feeding', approach: 'coming for you', challenge: 'challenging you', fight: r.phase === 'windup' ? 'REARING TO LUNGE!' : r.phase === 'recover' ? 'off balance: ram it now!' : 'fighting you', chase: 'chasing you', beaten: 'fleeing', victor: 'holding its patch', eaten: 'being eaten', dig: 'digging a pit', lurk: 'lurking in its pit', court: 'dancing with you', suitor: 'courting you', inspect: 'circling you, looking you over', nest: 'off to lay her eggs', laying: 'laying her eggs', feast: r.feastPit && r.feastPit.byParent ? `feeding in your ${r.feastPit.byParent}'s funnel` : 'feeding in your funnel', brawl: 'fighting another worm!', guard: 'guarding her eggs', raid: r.raidC && Math.hypot(r.raidC.x - r.head.x, r.raidC.z - r.head.z) < r.R * 2 + 6 ? 'EATING YOUR EGGS!' : 'going for your eggs!', home: 'feeding by her nest, on guard', duel: 'fighting another male', await: 'waiting to see who wins', escort: 'staying near you, on guard', defend: 'driving off a rival!' }[r.state] || (r.flee ? 'fleeing' : 'feeding');
+    const doing = { roam: 'feeding', approach: 'coming for you', challenge: 'challenging you', fight: r.phase === 'windup' ? 'REARING TO LUNGE!' : r.phase === 'recover' ? `off balance: ram ${pro(r).him} now!` : 'fighting you', chase: 'chasing you', beaten: 'fleeing', victor: `holding ${pro(r).his} patch`, eaten: 'being eaten', dig: 'digging a pit', lurk: `lurking in ${pro(r).his} pit`, court: 'dancing with you', suitor: 'courting you', inspect: 'circling you, looking you over', nest: 'off to lay her eggs', laying: 'laying her eggs', feast: r.feastPit && r.feastPit.byParent ? `feeding in your ${r.feastPit.byParent}'s funnel` : 'feeding in your funnel', brawl: 'fighting another worm!', guard: 'guarding her eggs', raid: r.raidC && Math.hypot(r.raidC.x - r.head.x, r.raidC.z - r.head.z) < r.R * 2 + 6 ? 'EATING YOUR EGGS!' : 'going for your eggs!', home: 'feeding by her nest, on guard', duel: 'fighting another male', await: 'waiting to see who wins', escort: 'staying near you, on guard', defend: 'driving off a rival!' }[r.state] || (r.flee ? 'fleeing' : 'feeding');
     if (r.myMate && !r.trapped) {
       // Your mate (pairs are for life): asking for another clutch, or digging one for the family.
       if (r.state === 'suitor') return `dancing for you`;   // (the courting line below says the rest: mating.js status)
       if (r.state === 'court') return `dancing with you for another clutch`;
       if (r.state === 'dig' && r.mateDig) return `digging a funnel for the family`;
     }
-    if (r.trapped && !r.child && !r.myMate && this.player.passive && !this.caughtByYou(r)) return 'stuck in a pit (you\'re passive: O to turn it off and eat it)';
-    return r.trapped ? (r.child || r.myMate ? 'stuck in a pit, climbing out' : 'STUCK in a pit: eat it!') : doing;
+    if (r.trapped && !r.child && !r.myMate && this.player.passive && !this.caughtByYou(r)) return `stuck in a pit (you're passive: O to turn that off and eat ${pro(r).him})`;
+    return r.trapped ? (r.child || r.myMate ? 'stuck in a pit, climbing out' : `STUCK in a pit: eat ${pro(r).him}!`) : doing;
   }
 }
