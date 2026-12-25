@@ -1824,7 +1824,7 @@ export class Player {
   get pos() { return this.worm ? this.worm.head : v1.set(this.x, this.y, this.z); }
   get radius() { return this.worm ? this.worm.R * 2 + 1 : 0; }
   get vel() { return this._vel.set(Math.sin(this.yaw) * this.speed, 0, Math.cos(this.yaw) * this.speed); }
-  get alive() { return !this.dead && this.stage === 'worm' && this.worm && this.worm.L >= 15 && !(this.covered ?? this.deep); }
+  get alive() { return !this.dead && !(this.paused && this.world.net && this.world.net.online) && this.stage === 'worm' && this.worm && this.worm.L >= 15 && !(this.covered ?? this.deep); }
   // You smashed a harvester: the spice it held spills into you.
   wreckedHarvester() {
     if (!this.worm) return;

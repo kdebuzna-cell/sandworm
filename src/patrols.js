@@ -46,6 +46,7 @@ import { groundAt, groundBase } from './ecology.js';
 import { xpNeeded, bodyLength } from './player.js';
 import { EAT_LEN } from './folk.js';
 import { quickAt } from './gulp.js';
+import { glide, heard } from './share.js';
 import { makeRocketTruck, poseRocketTruck, makeRocket, TRUCK } from './rocketTruck.js';
 
 // One material for everything (colours painted on per piece), as for the sand folk.
@@ -68,6 +69,8 @@ const SIGHT = 280;                 // they spot a worm at the surface this close
 const RIFLE_RANGE = 190, GUN_RANGE = 260;
 const RIFLE_DMG = 11.25, GUN_DMG = 18;  // health per bullet that hits (before the size factor); 2.25× the old 5 and 8 (user raised it 50% twice, 2026-12-16)
 const BULLET_SPEED = 420;
+const MODES = ['walk', 'run', 'aim', 'stand'];
+const r2 = (v) => Math.round(v * 100) / 100;
 const WALK = 1.4, RUN = 4.6, DRIVE = 4, FLEE_DRIVE = 15;
 const LOSE_SIGHT = 8;              // seconds without seeing the worm before they give up
 const TRUCK_CHANCE = 0.3;          // patrols that bring a rocket truck
@@ -326,7 +329,7 @@ class Walker {
     this.pat = pat; this.armed = armed;
     this.fig = makeFigure(kit, armed, radio);
     this.x = 0; this.z = 0; this.y = 0; this.yaw = 0; this.speed = 0;
-    this.slot = { x: 0, z: 0 }; this.mode = 'walk';
+    this.slot = { x: 0, z: 0 }; this.mode = 'walk'; this.radio = radio;
     this.shotT = rnd(0.5, 1.5); this.burst = 0; this.flash = 0;
     pat.mgr.group.add(this.fig.root);
   }
@@ -357,7 +360,7 @@ class Walker {
       const d = Math.hypot(threat.x - this.x, threat.z - this.z), panic = Math.max(threat.R * 3 + 14, threat.tier >= 1 ? 90 : 0);
       // A dune in the way? Then move up for a clear shot (checked twice a second).
       this.losT = (this.losT || 0) - dt;
-      if (this.armed && threat.seen && this.losT <= 0) { this.losT = 0.5; this.los = this.pat.mgr.canSee(this.x, this.y + 1.48, this.z); }
+      if (this.armed && threat.seen && this.losT <= 0) { this.losT = 0.5; this.los = this.pat.mgr.canSee(this.x, this.y + 1.48, this.z, threat.w); }
       if (this.armed && d > panic && threat.seen && (d > RIFLE_RANGE || !this.los) && d < SIGHT + threat.R * 4) {
         mode = 'run';
         this.moveTo(threat.x, threat.z, RUN * 0.6, dt);
@@ -383,7 +386,18 @@ class Walker {
     poseFigure(this.fig, mode, this.speed, dt, this.aimPitch);
     this.mode = mode;
   }
+  // Another player's game runs this one (share.js): follow it, and fire when it says so.
+  netFollow(dt, threat) {
+    const n = this.net; glide(this, n, dt);
+    this.yaw += angleTo(this.yaw, n.yaw) * Math.min(1, dt * 8);
+    this.y = groundAt(this.x, this.z);
+    const r = this.fig.root; r.position.set(this.x, this.y, this.z); r.rotation.y = this.yaw;
+    if (n.hot && threat && this.armed) { const t = threat.near(this.x, this.z); this.shoot(dt, t, Math.hypot(t.x - this.x, t.z - this.z)); }
+    this.mode = n.mode; this.speed = n.speed;
+    poseFigure(this.fig, n.mode, n.speed, dt, this.aimPitch || 0);
+  }
   shoot(dt, t, d) {
+    this.hotT = performance.now();
     this.shotT -= dt;
     if (this.shotT > 0) return;
     if (this.burst <= 0) this.burst = Math.floor(rnd(2, 5));
@@ -397,9 +411,9 @@ class Walker {
 }
 
 class Jeep {
-  constructor(pat, kit, gun) {
+  constructor(pat, kit, gun, col) {
     this.pat = pat; this.gun = gun;
-    const root = new THREE.Group(), ci = Math.floor(Math.random() * JEEP_COLS.length);
+    const root = new THREE.Group(), ci = this.col = col ?? Math.floor(Math.random() * JEEP_COLS.length);
     root.add(new THREE.Mesh(jeepFor(ci, gun), folkMat));
     this.wheels = [];
     for (const [x, z] of [[-0.9, 1.35], [0.9, 1.35], [-0.9, -1.35], [0.9, -1.35]]) {
@@ -436,6 +450,13 @@ class Jeep {
     const nx = this.x + Math.sin(this.yaw) * this.speed * dt, nz = this.z + Math.cos(this.yaw) * this.speed * dt;
     if (!rock(nx, nz) || rock(this.x, this.z)) { this.x = nx; this.z = nz; } else this.speed = 0;
   }
+  netFollow(dt, threat) {
+    const n = this.net; glide(this, n, dt);
+    this.yaw += angleTo(this.yaw, n.yaw) * Math.min(1, dt * 6); this.speed = n.speed; this.tYaw += angleTo(this.tYaw, n.t) * Math.min(1, dt * 8);
+    this.sit(dt);
+    if (this.turret) this.turret.rotation.y = this.tYaw;
+    if (n.hot && threat && this.gun) { const t = threat.near(this.x, this.z); this.shoot(dt, t, Math.hypot(t.x - this.x, t.z - this.z)); }
+  }
   update(dt, threat) {
     if (threat && threat.near) threat = threat.near(this.x, this.z);   // the nearest part of you
     const P = this.pat;
@@ -444,7 +465,7 @@ class Jeep {
       const closing = this.lastD === undefined ? 0 : (this.lastD - d) / Math.max(dt, 1e-3);
       this.lastD = d;
       this.losT = (this.losT || 0) - dt;
-      if (this.gun && threat.seen && this.losT <= 0) { this.losT = 0.5; this.los = P.mgr.canSee(this.x, this.y + 2.0, this.z); }
+      if (this.gun && threat.seen && this.losT <= 0) { this.losT = 0.5; this.los = P.mgr.canSee(this.x, this.y + 2.0, this.z, threat.w); }
       const away = Math.atan2(this.x - threat.x, this.z - threat.z);
       if (P.flee || (threat.tier >= 1 && d < 140 + threat.R * 4 && closing > 3)) {
         // Fleeing (or pulling back from a charging worm) at full speed; the
@@ -461,8 +482,16 @@ class Jeep {
         this.drive(this.x + Math.sin(a) * 60, this.z + Math.cos(a) * 60, FLEE_DRIVE, dt);
       } else this.speed = Math.max(0, this.speed - 6 * dt);
     } else this.drive(this.slot.x, this.slot.z, Math.hypot(this.slot.x - this.x, this.slot.z - this.z) > 20 ? DRIVE * 2.5 : DRIVE, dt);
-    // Sit on the ground: pitch and roll from the sand under the wheels.
-    const s = Math.sin(this.yaw), c = Math.cos(this.yaw);
+    this.sit(dt);
+    if (this.turret) {
+      const want = threat && P.alert && threat.seen ? angleTo(this.yaw, Math.atan2(threat.x - this.x, threat.z - this.z)) : 0;
+      this.tYaw += clamp(angleTo(this.tYaw, want), -2.5 * dt, 2.5 * dt);
+      this.turret.rotation.y = this.tYaw;
+    }
+  }
+  // Sit on the ground: pitch and roll from the sand under the wheels.
+  sit(dt) {
+    const P = this.pat, s = Math.sin(this.yaw), c = Math.cos(this.yaw);
     const g0 = groundAt(this.x, this.z);
     const gF = wheelGround(this.x + s * 1.35, this.z + c * 1.35, g0, 1.35), gB = wheelGround(this.x - s * 1.35, this.z - c * 1.35, g0, 1.35);
     const gL = wheelGround(this.x - c * 0.9, this.z + s * 0.9, g0, 0.9), gR = wheelGround(this.x + c * 0.9, this.z - s * 0.9, g0, 0.9);
@@ -471,11 +500,6 @@ class Jeep {
     this.roll += (Math.atan2(gR - gL, 1.8) - this.roll) * Math.min(1, dt * 8);
     const r = this.root; r.position.set(this.x, this.y, this.z); r.rotation.set(this.pitch, this.yaw, this.roll, 'YXZ');
     for (const w of this.wheels) w.rotation.x += this.speed * dt / 0.45;
-    if (this.turret) {
-      const want = threat && P.alert && threat.seen ? angleTo(this.yaw, Math.atan2(threat.x - this.x, threat.z - this.z)) : 0;
-      this.tYaw += clamp(angleTo(this.tYaw, want), -2.5 * dt, 2.5 * dt);
-      this.turret.rotation.y = this.tYaw;
-    }
     // Dust off the wheels.
     if (this.speed > 3 && Math.random() < dt * this.speed * 0.6) {
       const D = P.mgr.world.dust;
@@ -483,6 +507,7 @@ class Jeep {
     }
   }
   shoot(dt, t, d) {
+    this.hotT = performance.now();
     this.shotT -= dt;
     if (this.shotT > 0) return;
     if (this.burst <= 0) this.burst = Math.floor(rnd(6, 12));
@@ -515,6 +540,12 @@ class Truck {
     if (this.jack > 0.02 || this.elev > 0.02) { this.speed = Math.max(0, this.speed - 8 * dt); return; }   // pack up first
     Jeep.prototype.drive.call(this, tx, tz, v * 0.85, dt);
   }
+  netFollow(dt) {
+    const n = this.net, k = Math.min(1, dt * 6); glide(this, n, dt);
+    this.yaw += angleTo(this.yaw, n.yaw) * k; this.speed = n.speed;
+    this.tYaw += angleTo(this.tYaw, n.t) * k; this.elev += (n.elev - this.elev) * k; this.jack += (n.jack - this.jack) * k;
+    this.sit(dt);
+  }
   update(dt, threat) {
     if (threat && threat.near) threat = threat.near(this.x, this.z);   // the nearest part of you
     const P = this.pat, mgr = P.mgr;
@@ -542,12 +573,16 @@ class Truck {
     }
     const ready = this.jack > 0.95 && Math.abs(angleTo(this.tYaw, aimYaw)) < 0.1 && this.elev > 0.72;
     this.cd -= dt;
-    if (deploy && ready && this.cd <= 0 && this.rumbleT <= 0 && threat && threat.seen && threat.player) { this.rumbleT = RUMBLE; mgr.rumble(this, d); }
+    if (deploy && ready && this.cd <= 0 && this.rumbleT <= 0 && threat && threat.seen && threat.player) { this.rumbleT = RUMBLE; this.aimed = threat.net; mgr.rumble(this, d, threat.net); }
     if (this.rumbleT > 0) {
       this.rumbleT -= dt;
       if (this.rumbleT <= 0) { this.fire(); this.cd = ROCKET_CD; this.rounds--; }
     }
-    // Sit on the sand (held level by the jacks once they're down).
+    this.sit(dt);
+  }
+  // Sit on the sand (held level by the jacks once they're down).
+  sit(dt) {
+    const mgr = this.pat.mgr;
     if (this.jack < 0.5) {
       const s = Math.sin(this.yaw), c = Math.cos(this.yaw);
       const g0 = groundAt(this.x, this.z);
@@ -571,7 +606,7 @@ class Truck {
     const t = TRUCK.tubes[this.tube++ % TRUCK.tubes.length];
     const pod = this.m.pod, mz = pod.localToWorld(new THREE.Vector3(t.x, t.y, t.z)), ahead = pod.localToWorld(new THREE.Vector3(t.x, t.y, t.z + 1));
     const back = pod.localToWorld(new THREE.Vector3(t.x, t.y, -0.5));
-    this.pat.mgr.launchRocket(mz, ahead.sub(mz).normalize(), groundAt(this.x, this.z), back);
+    this.pat.mgr.launchRocket(mz, ahead.sub(mz).normalize(), groundAt(this.x, this.z), back, this.aimed);
   }
 }
 
@@ -580,7 +615,7 @@ class Patrol {
   constructor(mgr, x, z, heading) {
     this.mgr = mgr; this.x = x; this.z = z; this.yaw = heading;
     this.alert = false; this.lostT = 0; this.told = false;
-    const kit = Math.floor(Math.random() * KITS.length);
+    const kit = this.kit = Math.floor(Math.random() * KITS.length);
     const nJ = 1 + Math.floor(Math.random() * 4), nW = 2 + Math.floor(Math.random() * 5);
     this.units = [];
     // Jeeps in a column down the middle, people walking either side.
@@ -597,12 +632,52 @@ class Patrol {
     // (A place in the column that falls on rock or a cliff: start in the middle instead.)
     for (const u of this.units) { const p = this.slotOf(u), bad = rock(p.x, p.z); u.x = bad ? this.x + rnd(-2, 2) : p.x; u.z = bad ? this.z + rnd(-2, 2) : p.z; u.yaw = heading; }
   }
+  // Another player's patrol, as they send it (netHear): it follows their game.
+  static puppet(mgr, e) {
+    const p = Object.create(Patrol.prototype);
+    Object.assign(p, { mgr, net: true, uid: e.u, x: 0, z: 0, yaw: 0, alert: false, flee: false, lostT: 0, told: true, called: true, units: [], aim: null });
+    return p;
+  }
+  netState(uid) {
+    const now = performance.now();
+    return { u: uid(this), k: this.kit, al: this.alert ? 1 : 0, fl: this.flee ? 1 : 0, tg: this.alert ? this.aim : null, l: this.live.map((u) => {
+      const jeep = u instanceof Jeep, truck = u instanceof Truck, hot = now - (u.hotT || -1e9) < 350 ? 1 : 0;
+      const a = [uid(u), truck ? 2 : jeep ? 1 : 0, r2(u.x), r2(u.z), r2(u.yaw), r2(u.speed), hot];
+      return truck ? [...a, r2(u.tYaw), r2(u.elev), r2(u.jack)] : jeep ? [...a, u.gun ? 1 : 0, u.col, r2(u.tYaw)] : [...a, u.armed ? 1 : 0, u.radio ? 1 : 0, MODES.indexOf(u.mode)];
+    }) };
+  }
+  netHear(e) {
+    const S = this.mgr.world.share, seen = new Set();
+    this.alert = !!e.al; this.flee = !!e.fl; this.aim = typeof e.tg === 'string' ? e.tg : null;
+    const kit = clamp(Math.floor(+e.k) || 0, 0, KITS.length - 1);
+    for (const a of e.l.slice(0, 16)) {
+      if (!Array.isArray(a) || a.length < 10 || !a.slice(1).every(Number.isFinite)) continue;
+      seen.add(a[0]);
+      if (S.gone.has(a[0])) continue;   // you've just eaten it
+      let u = this.units.find((q) => q.uid === a[0] && !q.gone);
+      if (!u) {
+        u = a[1] === 2 ? new Truck(this, kit) : a[1] === 1 ? new Jeep(this, kit, !!a[7], clamp(Math.floor(a[8]), 0, JEEP_COLS.length - 1)) : new Walker(this, kit, !!a[7], !!a[8]);
+        u.uid = a[0]; u.x = a[2]; u.z = a[3]; u.yaw = a[4]; this.units.push(u);
+        if (a[1] === 2) this.truck = u;
+      }
+      const n = u.net = heard(u.net, a[2], 0, a[3]); n.yaw = a[4]; n.speed = clamp(a[5], 0, 30); n.hot = !!a[6];
+      if (a[1] === 2) { n.t = a[7]; n.elev = clamp(a[8], 0, 1); n.jack = clamp(a[9], 0, 1); } else if (a[1] === 1) n.t = a[9]; else n.mode = MODES[a[9]] || 'walk';
+    }
+    for (const u of this.units) if (!u.gone && !seen.has(u.uid)) u.dispose();
+  }
+  netFollow(dt) {
+    const S = this.mgr.world.share, who = this.aim && S ? S.target(this.aim) : null;
+    const threat = who ? this.mgr.threatOf(who) : null;
+    for (const u of this.units) if (!u.gone) u.netFollow(dt, threat);
+    this.units = this.units.filter((u) => !u.gone);
+  }
   slotOf(u) {
     const s = Math.sin(this.yaw), c = Math.cos(this.yaw);
     return { x: this.x + c * u.off.x + s * u.off.z, z: this.z - s * u.off.x + c * u.off.z };
   }
   get live() { return this.units.filter((u) => !u.gone); }
   update(dt, threat) {
+    if (threat) this.aim = threat.net || 'host';   // (which player: share.js)
     // Seen: a worm at the surface (or in the air) within sight of any of them.
     if (threat) {
       let near = Infinity;
@@ -642,26 +717,26 @@ class Patrol {
   }
   spotted(threat) {
     this.alert = true;
-    const P = this.mgr.player, guns = this.units.filter((u) => u.armed).length;
-    if (threat.player && !this.told) {
-      this.told = true;
-      P.say(`A patrol has spotted you! ${guns} of them ${guns === 1 ? 'has a gun' : 'have guns'}${this.truck ? ', and they have a rocket truck' : ''}. Dive (Z) to hide, or eat them: a quarter of a level each.`, 6);
+    const guns = this.units.filter((u) => u.armed).length, told = this.toldWho || (this.toldWho = new Set());
+    if (threat.player && !told.has(threat.net)) {
+      told.add(threat.net); this.told = true;
+      this.mgr.say(threat, `A patrol has spotted you! ${guns} of them ${guns === 1 ? 'has a gun' : 'have guns'}${this.truck ? ', and they have a rocket truck' : ''}. Dive (Z) to hide, or eat them: a quarter of a level each.`, 6);
     }
   }
   // Running for it, and calling for help (once per patrol).
   startFlee(threat) {
     this.flee = true;
-    const P = this.mgr.player, walkers = this.units.filter((u) => u instanceof Walker);
+    const walkers = this.units.filter((u) => u instanceof Walker);
     if (this.called) return;
     this.called = true;
     const callers = threat.tier >= 3 ? 1 + (Math.random() < 0.5 ? 1 : 0) : 1;
-    const n = this.mgr.radio(callers);
+    const n = this.mgr.radio(callers, threat.net);
     if (threat.tier >= 3) {
       // Some drop charges in the sand behind them as they run (at least one, if any are on foot).
       for (const w of walkers) if (Math.random() < 0.4) { w.planter = true; w.plantT = rnd(2, 5); }
       if (walkers.length && !walkers.some((w) => w.planter)) { walkers[0].planter = true; walkers[0].plantT = rnd(2, 4); }
-      if (threat.player) P.say(`The patrol panics and scatters! ${callers === 1 ? 'One of them radios' : 'Two of them radio'} for help: ${n} ornithopters on the way.${walkers.some((w) => w.planter) ? ' Some are dropping explosive charges as they run: feel for the ticking.' : ''}`, 6);
-    } else if (threat.player) P.say(`Your size scares them: the patrol stops shooting and runs, radioing for help. ${n} ornithopters will be here in about 30 seconds.`, 6);
+      if (threat.player) this.mgr.say(threat, `The patrol panics and scatters! ${callers === 1 ? 'One of them radios' : 'Two of them radio'} for help: ${n} ornithopters on the way.${walkers.some((w) => w.planter) ? ' Some are dropping explosive charges as they run: feel for the ticking.' : ''}`, 6);
+    } else if (threat.player) this.mgr.say(threat, `Your size scares them: the patrol stops shooting and runs, radioing for help. ${n} ornithopters will be here in about 30 seconds.`, 6);
   }
   calm() {
     this.alert = false; this.lostT = 0; this.flee = false; this.shootT = undefined;
@@ -690,21 +765,49 @@ export class Patrols {
   }
 
   // ---- radio, rockets, charges, blasts
-  radio(callers) {
+  // Tell the player it's about (net: another player's id, or null for you).
+  say(threat, text, t) { if (threat.net) this.world.share.tell(threat.net, text, t); else this.player.say(text, t); }
+  // A worm as the patrols see it: yours, or another player's (share.js foe).
+  threatOf(who) {
+    const w = who && who.stage === 'worm' && who.worm && !who.gulped && !(who === this.player && who.paused && this.world.net && this.world.net.online) ? who.worm : null;
+    if (!w || !w.spine) return null;
+    const len = bodyLength(w.L), foe = who.netId, st = foe ? this.world.net.avatars.get(foe).s : null;
+    const threat = { x: w.head.x, z: w.head.z, R: w.R, w, who, net: foe || null, deep: foe ? !!(st.cv ?? st.dp) && !who.air : (who.covered ?? who.deep) && !who.air, player: true, len, tier: tierOf(len),
+      camo: foe ? !!(st.gn && st.gn.m === 'camo') : !!(who.genes && who.genes.mut === 'camo') };
+    // Each of them sees (aims at, runs from) the nearest part of you, not just
+    // your head; diving, only the part still out (user, 2026-12-21).
+    threat.near = (x, z) => {
+      let b = null, bd = Infinity;
+      for (let k = 0; k < w.spine.length; k += 2) {
+        if (who.deep && !this.exposed(w, k)) continue;
+        const q = w.spine[k], d = (q.x - x) ** 2 + (q.z - z) ** 2;
+        if (d < bd) { bd = d; b = q; }
+      }
+      if (!b) return threat;
+      const t = Object.create(threat); t.x = b.x; t.z = b.z; return t;
+    };
+    return threat;
+  }
+  radio(callers, net) {
     const n = 2 * callers, C = this.world.convoys;
+    if (net) { this.world.share.send(net, { a: 'backup', n }); return n; }   // (they fly in that player's game)
     if (C && C.callBackup) C.callBackup(n);
     return n;
   }
-  rumble(truck, d) {
+  rumble(truck, d, net) {
+    if (net) { this.world.share.send(net, { a: 'rumble', d: Math.round(d) }); return; }
     const P = this.player;
     P.say('You feel the rumbling of a rocket! Dive (Z) and get ALL of you under the sand before it comes down.', 4);
     P.shake = Math.max(P.shake || 0, 0.25);
     if (this.world.sfx) this.world.sfx.play('rumble', clamp(1 - d / 900, 0.3, 1));
   }
-  launchRocket(pos, dir, g0, back) {
+  // to: the other player it's after (null: you). Every game flies its own copy; it can only hurt you in yours.
+  launchRocket(pos, dir, g0, back, to = null) {
+    const S = this.world.share;
+    if (S && S.hosting) S.all({ a: 'rocket', p: pos.toArray().map(r2), d: dir.toArray(), b: back.toArray().map(r2), g: r2(g0), to: to || 'host' });
     const m = makeRocket(); this.group.add(m.root);
     m.root.position.copy(pos);
-    this.rockets.push({ m, pos: pos.clone(), vel: dir.clone().multiplyScalar(25), phase: 'climb', g0, t: 0, aim: null, peak: pos.y - g0 });
+    this.rockets.push({ m, pos: pos.clone(), vel: dir.clone().multiplyScalar(25), phase: 'climb', g0, t: 0, aim: null, peak: pos.y - g0, to });
     const W = this.world;
     for (let i = 0; i < 30; i++) W.dust.emit(back.x + rnd(-1, 1), back.y + rnd(-0.5, 0.5), back.z + rnd(-1, 1), -dir.x * rnd(8, 20) + rnd(-3, 3), rnd(0, 4), -dir.z * rnd(8, 20) + rnd(-3, 3), rnd(2, 4), 2, 9, 0.5, cTrail, 0.9, 0.5);
     for (let i = 0; i < 20; i++) W.sparks.emit(pos.x, pos.y, pos.z, dir.x * 20 + rnd(-6, 6), dir.y * 20 + rnd(-6, 6), dir.z * 20 + rnd(-6, 6), rnd(0.2, 0.5), 2, 1, 1, cHot, 1, -4);
@@ -714,9 +817,10 @@ export class Patrols {
   // Parts of your worm showing above the sand (what a rocket can lock on to).
   exposed(w, k) { const q = w.spine[k], rr = w.rad ? w.rad[k] : w.R; return q.y + rr > groundAt(q.x, q.z) + 0.05; }
   updateRockets(dt) {
-    const P = this.player, w = P.stage === 'worm' && P.worm && !P.gulped ? P.worm : null;
+    const me = this.player, mine = me.stage === 'worm' && me.worm && !me.gulped && !me.paused ? me.worm : null, S = this.world.share;
     for (let i = this.rockets.length - 1; i >= 0; i--) {
       const r = this.rockets[i], p = r.pos, v = r.vel;
+      const P = r.to ? (S && S.target(r.to)) || {} : me, w = r.to ? P.worm || null : mine;   // who it's after
       r.t += dt;
       let sp = v.length();
       if (r.phase === 'climb') {
@@ -757,17 +861,17 @@ export class Patrols {
           const q = w.spine[k], rr = (w.rad ? w.rad[k] : w.R) + 1.2;
           const u = l2 > 0 ? clamp(((q.x - x0) * sx + (q.y - y0) * sy + (q.z - z0) * sz) / l2, 0, 1) : 0;
           const cx = x0 + sx * u - q.x, cy = y0 + sy * u - q.y, cz = z0 + sz * u - q.z;
-          if (cx * cx + cy * cy + cz * cz < rr * rr) { const l = Math.hypot(v.x, v.z) || 1; P.hitFrom = { x: p.x - v.x / l * 300, z: p.z - v.z / l * 300, t: 1.5 }; this.rocketHit(w, k); done = true; }
+          if (cx * cx + cy * cy + cz * cz < rr * rr) { const l = Math.hypot(v.x, v.z) || 1; if (r.to) this.blast(q.x, q.y, q.z, 1.3); else { P.hitFrom = { x: p.x - v.x / l * 300, z: p.z - v.z / l * 300, t: 1.5 }; this.rocketHit(w, k); } done = true; }
         }
       }
       const g = groundAt(p.x, p.z);
       if (!done && (p.y < g || r.t > 16)) {
         // Into the sand: a big blast, but sand all round you takes it.
         this.blast(p.x, Math.max(p.y, g), p.z, 1.2);
-        if (w) {
-          const dd = Math.hypot(p.x - w.head.x, p.z - w.head.z);
-          if (dd < 250) P.shake = Math.max(P.shake || 0, 0.7 * (1 - dd / 250));
-          if (dd < w.len + 60) P.say('The rocket slams into the sand over you. The sand takes the blast!', 3);
+        if (mine) {
+          const dd = Math.hypot(p.x - mine.head.x, p.z - mine.head.z);
+          if (dd < 250) me.shake = Math.max(me.shake || 0, 0.7 * (1 - dd / 250));
+          if (!r.to && dd < mine.len + 60) me.say('The rocket slams into the sand over you. The sand takes the blast!', 3);
         }
         done = true;
       }
@@ -793,21 +897,25 @@ export class Patrols {
     if (P.hp <= 0) { P.hp = 0; P.perish('A rocket killed you.'); return; }
     P.say(`The rocket slams into your ${u > 0.6 ? 'tail' : u < 0.2 ? 'head' : 'body'} where it showed above the sand! (−${Math.round(n)} health)`, 4);
   }
-  plantCharge(x, z) {
+  plantCharge(x, z, uid) {
     if (rock(x, z)) return;
+    const S = this.world.share;
+    if (!uid && S && S.hosting) { uid = S.uid({}); S.all({ a: 'charge', x: r2(x), z: r2(z), u: uid }); }
     const m = new THREE.Mesh(this.chargeGeo, folkMat), light = new THREE.Mesh(this.lightGeo, this.lightMat);
     const g = groundAt(x, z);
     m.position.set(x, g - 0.12, z); m.rotation.y = Math.random() * 6.28; light.position.set(x + 0.1, g + 0.22, z);
     this.group.add(m, light);
-    this.charges.push({ x, z, m, light, fuse: CHARGE_FUSE, tickT: 0, blink: 0, touched: false, trig: 0, arm: 1.5 });
+    this.charges.push({ x, z, m, light, fuse: CHARGE_FUSE, tickT: 0, blink: 0, touched: false, trig: 0, arm: 1.5, uid });
   }
+  // Another player set this one off.
+  netBoom(uid) { const c = this.charges.find((q) => q.uid && q.uid === uid); if (c) { c.fuse = 0; c.told = true; } }
   nearestCharge(x, z) {
     let best = null;
     for (const c of this.charges) { const d = Math.hypot(c.x - x, c.z - z); if (d < 600 && (!best || d < best.d)) best = { d, x: c.x, z: c.z, what: 'charge' }; }
     return best;
   }
   updateCharges(dt) {
-    const P = this.player, w = P.stage === 'worm' && P.worm && !P.gulped ? P.worm : null;
+    const P = this.player, w = P.stage === 'worm' && P.worm && !P.gulped && !P.paused ? P.worm : null;
     for (let i = this.charges.length - 1; i >= 0; i--) {
       const c = this.charges[i];
       c.fuse -= dt; c.arm -= dt; c.blink -= dt;
@@ -826,6 +934,7 @@ export class Patrols {
       if (c.fuse > 0 && !(c.touched && c.trig <= 0)) continue;
       // Boom.
       const g = groundAt(c.x, c.z);
+      if (c.touched && c.uid && !c.told && this.world.share) this.world.share.all({ a: 'boom', u: c.uid });
       this.blast(c.x, g, c.z, 1.1);
       this.group.remove(c.m, c.light); this.charges.splice(i, 1);
       if (!w) continue;
@@ -850,8 +959,8 @@ export class Patrols {
   }
 
   // Can a gun at (x, y, z) see the worm's back over the sand in between?
-  canSee(x, y, z) {
-    const w = this.player.worm; if (!w) return false;
+  canSee(x, y, z, w = this.player.worm) {
+    if (!w) return false;
     const sp = w.spine, n = Math.min(sp.length, Math.max(3, Math.floor(sp.length * 0.4)));
     for (let i = 0; i < n; i += Math.max(1, Math.floor(n / 4))) {
       const q = sp[i], ty = Math.max(q.y, groundAt(q.x, q.z) + w.R * 0.25);
@@ -867,9 +976,9 @@ export class Patrols {
   }
   // Where to aim: a point on the worm's body near its head, led a little for its speed.
   aimAt(t, mx, my, mz) {
-    const w = this.player.worm, sp = w.spine, i = Math.floor(Math.random() * Math.min(sp.length, Math.max(3, sp.length * 0.4)));
+    const w = t.w || this.player.worm, sp = w.spine, i = Math.floor(Math.random() * Math.min(sp.length, Math.max(3, sp.length * 0.4)));
     const p = sp[i], d = Math.hypot(p.x - mx, p.z - mz), lead = d / BULLET_SPEED;
-    const P = this.player, vx = Math.sin(P.yaw) * P.speed, vz = Math.cos(P.yaw) * P.speed;
+    const P = t.who || this.player, vx = P.netId ? P.vel.x : Math.sin(P.yaw) * P.speed, vz = P.netId ? P.vel.z : Math.cos(P.yaw) * P.speed;
     return { x: p.x + vx * lead, y: Math.max(p.y, groundAt(p.x, p.z) + w.R * 0.25), z: p.z + vz * lead };
   }
   fire(mx, my, mz, aim, spread, dmg, d) {
@@ -892,7 +1001,7 @@ export class Patrols {
     if (P.hp <= 0) { P.hp = 0; this.hurtSum = 0; P.perish('The patrol\'s gunfire killed you.'); }
   }
   updateBullets(dt) {
-    const P = this.player, w = P.stage === 'worm' && P.worm && !(P.covered ?? P.deep) ? P.worm : null;
+    const P = this.player, w = P.stage === 'worm' && P.worm && !P.paused && !(P.covered ?? P.deep) ? P.worm : null;
     const sizeK = w ? clamp(14 / bodyLength(w.L), 0.3, 1.2) : 1;   // the bigger you are, the less each bullet hurts (a 15 m worm takes 9/10, a 30 m one half, from 47 m 0.3)
     for (let i = this.bullets.length - 1; i >= 0; i--) {
       const b = this.bullets[i], p = b.m.position;
@@ -933,8 +1042,8 @@ export class Patrols {
     }
   }
 
-  spawn() {
-    const P = this.player, c = P.worm && P.stage === 'worm' ? P.worm.head : P;
+  spawn(at) {   // (at: the player to spawn it round; you, if not given)
+    const P = this.player, c = at || (P.worm && P.stage === 'worm' ? P.worm.head : P);
     for (let k = 0; k < 12; k++) {
       const a = Math.random() * Math.PI * 2, d = rnd(SPAWN_MIN, SPAWN_MAX);
       const x = c.x + Math.sin(a) * d, z = c.z + Math.cos(a) * d;
@@ -950,31 +1059,27 @@ export class Patrols {
   }
 
   update(dt, view) {
-    const P = this.player, w = P.stage === 'worm' && P.worm && !P.gulped ? P.worm : null;
-    this.spawnT -= dt;
+    const P = this.player, S = this.world.share, w = P.stage === 'worm' && P.worm && !P.gulped && !P.paused ? P.worm : null;
+    // Hosting, there are patrols round every player; a guest's game draws the host's.
+    const me = P.worm && P.stage === 'worm' ? P.worm.head : P, spots = [me, ...(S && S.hosting ? S.points() : [])];
+    if (!(S && S.guest)) this.spawnT -= dt;
     if (this.spawnT <= 0) {
-      this.spawnT = rnd(70, 160);
-      if (this.list.length < MAX_PATROLS) this.spawn();
+      this.spawnT = rnd(70, 160) / spots.length;
+      const at = spots[Math.floor(Math.random() * spots.length)], near = (p) => { const c = p.centre(); return Math.hypot(c.x - at.x, c.z - at.z) < GONE; };
+      if (spots.length === 1 ? this.list.length < MAX_PATROLS : this.list.filter(near).length < MAX_PATROLS) this.spawn(at);
     }
-    const len = w ? bodyLength(w.L) : 0;
-    const threat = w ? { x: w.head.x, z: w.head.z, R: w.R, deep: (P.covered ?? P.deep) && !P.air, player: true, len, tier: tierOf(len), camo: !!(P.genes && P.genes.mut === 'camo') } : null;
-    // Each of them sees (aims at, runs from) the nearest part of you, not just
-    // your head; diving, only the part still out (user, 2026-12-21).
-    if (threat) threat.near = (x, z) => {
-      let b = null, bd = Infinity;
-      for (let k = 0; k < w.spine.length; k += 2) {
-        if (P.deep && !this.exposed(w, k)) continue;
-        const q = w.spine[k], d = (q.x - x) ** 2 + (q.z - z) ** 2;
-        if (d < bd) { bd = d; b = q; }
-      }
-      if (!b) return threat;
-      const t = Object.create(threat); t.x = b.x; t.z = b.z; return t;
-    };
+    const worms = [this.threatOf(P), ...(S && S.hosting ? S.worms().map((o) => this.threatOf(S.foe(o.id))) : [])].filter(Boolean);
     for (const p of this.list) {
-      p.update(dt, threat);
       const c = p.centre(), far = Math.hypot(c.x - view.x, c.z - view.z);
+      if (p.net) p.netFollow(dt);
+      else {
+        // (The nearest player worm; one at the surface before one that's under.)
+        let threat = worms[0] || null, bd = Infinity;
+        if (worms.length > 1) for (const t of worms) { const d = Math.hypot(t.x - c.x, t.z - c.z) + (t.deep ? 2000 : 0); if (d < bd) { bd = d; threat = t; } }
+        p.update(dt, threat);
+      }
       for (const u of p.units) (u.root || u.fig.root).visible = far < 1300;
-      if (!p.units.length || far > GONE) p.dispose();
+      if (!p.units.length || (!p.net && far > GONE && spots.every((q, i) => i === 0 || Math.hypot(c.x - q.x, c.z - q.z) > GONE))) p.dispose();
     }
     this.list = this.list.filter((p) => p.units.length);
     this.updateBullets(dt);
@@ -1002,6 +1107,7 @@ export class Patrols {
         const n = u.crew, xp = Math.max(1, Math.round(xpNeeded(w.L) / 4)) * n;
         P.xp += xp; this.eaten += n;
         u.dispose();
+        if (u.net) this.world.share.ate(u);   // (the host's: tell it)
         P.snack = { t: 0, u: 0.04, amt: clamp((isJeep ? 1.2 : 0.3) / (w.D * 2.5), 0.12, 0.4) };
         const S = this.world.sand;
         for (let k = 0; k < (isJeep ? 30 : 12); k++) S.emit(u.x + rnd(-0.5, 0.5), u.y + 0.2, u.z + rnd(-0.5, 0.5), rnd(-1.5, 1.5), rnd(0.5, 2.5), rnd(-1.5, 1.5), rnd(0.5, 1.2), 0.08, isJeep ? 0.8 : 0.3, 0.5, cDust, 2, -4);
@@ -1019,13 +1125,37 @@ export class Patrols {
     if (this.rockets.length) s += '<b style="color:#ff5a40">ROCKET INCOMING</b>: dive (Z) and get all of you under the sand<br>';
     const eta = this.world.convoys && this.world.convoys.backupETA ? this.world.convoys.backupETA() : null;
     if (eta !== null) s += `<b style="color:#ff8a70">Ornithopters coming</b> in about ${Math.max(1, Math.round(eta))} s<br>`;
-    const p = this.list.find((q) => q.alert && q.units.length);
+    const S = this.world.share, me = S && S.online ? S.me : 'host';
+    const p = this.list.find((q) => q.alert && q.units.length && (!S || !S.online || q.aim === me));
     if (!p) return s;
     const guns = p.units.filter((u) => u.armed).length, w = this.player.worm, c = p.centre();
     const d = w ? Math.round(Math.hypot(c.x - w.head.x, c.z - w.head.z)) : 0;
     if (p.flee) return s + `<b style="color:#ff8a70">The patrol is running from you</b>, ${d} m off${p.truck && !p.truck.gone ? ' · its rocket truck is still firing' : ''}<br>`;
     return s + `<b style="color:#ff8a70">A patrol is after you</b>, ${d} m off: ${p.units.length} left, ${guns} with guns. Dive (Z) to hide · eat them for a quarter of a level each<br>`;
   }
+  // ---- multiplayer (share.js)
+  netList(x, z, range) {
+    const S = this.world.share;
+    return this.list.filter((p) => { const c = p.centre(); return !p.net && p.units.length && Math.hypot(c.x - x, c.z - z) < range; }).map((p) => p.netState((o) => S.uid(o)));
+  }
+  netSee(list) {
+    const seen = new Set();
+    for (const e of list.slice(0, 24)) {
+      if (!e || typeof e.u !== 'string' || !Array.isArray(e.l)) continue;
+      seen.add(e.u);
+      let p = this.list.find((q) => q.uid === e.u);
+      if (!p) { p = Patrol.puppet(this, e); this.list.push(p); }
+      p.netHear(e);
+    }
+    for (const p of this.list) if (p.net && !seen.has(p.uid)) p.dispose();
+    this.list = this.list.filter((p) => p.units.length);
+  }
+  // A friend swallowed one of yours.
+  netAte(uid) {
+    for (const p of this.list) for (const u of p.units) if (!u.net && !u.gone && u.uid === uid) { u.dispose(); p.alert = true; p.lostT = 0; return true; }
+    return false;
+  }
+  netReset() { for (const p of this.list) p.dispose(); this.list = []; this.spawnT = 25; }
   // For the map: one mark per patrol.
   mapDots() { return this.list.map((p) => p.centre()); }
 }

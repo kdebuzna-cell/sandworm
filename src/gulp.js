@@ -69,9 +69,9 @@ export function dropQuick(world, q) {
   if (q && world.quick) world.quick = world.quick.filter((o) => o !== q);
 }
 export function quickAt(world, x, z) {
-  const Q = world.quick;
-  if (!Q || !Q.length) return false;
-  for (const q of Q) if ((x - q.x) ** 2 + (z - q.z) ** 2 < q.r * q.r) return true;
+  for (const Q of [world.quick, world.quickNet]) {   // (quickNet: over other players' worms, share.js)
+    if (Q) for (const q of Q) if ((x - q.x) ** 2 + (z - q.z) ** 2 < q.r * q.r) return true;
+  }
   return false;
 }
 
@@ -89,6 +89,7 @@ export function surfSand(world, x, z, R, dt, burst) {
 
 // People nearby feel the sand start to shake and run (or the patrol takes notice).
 export function warnNear(world, x, z, r, len) {
+  if (world.share) world.share.warn(x, z, r, len);   // (a guest: the host's people feel it)
   const F = world.folk;
   if (F && F.people) for (const p of F.people) {
     if (p.dead || p.state !== 'out' || p.riding || p.onRock || p.mode === 'flee') continue;
@@ -114,6 +115,7 @@ export function eatHumans(world, x, z, r, len) {
       p.dead = true; p.state = 'inside'; p.mesh.root.visible = false; p.dispose();
       if (p.outing) p.outing.left(p);
       if (p.home && p.home.people) p.home.people = p.home.people.filter((q) => q !== p);
+      if (p.net) world.share.ate(p);
       n++;
     }
     if (n) F.people = F.people.filter((p) => !p.dead);
@@ -127,6 +129,7 @@ export function eatHumans(world, x, z, r, len) {
         if (jeep && len < (truck ? 50 : 20)) continue;
         if (Math.hypot(u.x - x, u.z - z) > r + (truck ? 4.5 : jeep ? 2.2 : 0.4)) continue;
         n += u.crew || 1; u.dispose();
+        if (u.net) world.share.ate(u);
         p.alert = true; p.lostT = 0;
       }
     }

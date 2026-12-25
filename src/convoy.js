@@ -8,6 +8,7 @@ import * as THREE from 'three';
 import { surfaceInfo } from './terrain.js';
 import { makeHarvester, makeCarrier, makeOrnithopter, HARVESTER_TOP, CARRIER_FRAME, WING_AMPLITUDE } from './models.js';
 import { CARRIER_PADS, THOPTER_PADS } from './base.js';
+import { glide, heard } from './share.js';
 
 const CRUISE_Y = 440;         // flight altitude: clears the tallest rock even with a harvester slung below
 const CARRY_SPEED = 75;
@@ -87,7 +88,10 @@ class Ornithopter {
     const threat = c.threat;
     let target = null, speed = THOPTER_SPEED, face = null;
 
-    if (this.mode === 'parked') {
+    if (this.net) {
+      // Flown by another player's game (share.js): follow what it says.
+      glide(this.pos, this.net, dt); this.vel.set(this.net.vx, this.net.vy, this.net.vz);
+    } else if (this.mode === 'parked') {
       if (c.carrierState !== 'spawn' && !c.finished && (this.takeoffDelay -= dt) <= 0) this.mode = 'fly';
     } else if (this.mode === 'landing') {
       target = v3.set(this.pad.x, this.pad.y + 4.6, this.pad.z);
@@ -129,7 +133,8 @@ class Ornithopter {
     // Attitude: face the target or the direction of travel, bank into turns.
     const hs = Math.hypot(this.vel.x, this.vel.z);
     const prevYaw = this.yaw;
-    if (face) this.yaw = angleLerp(this.yaw, Math.atan2(face.x - this.pos.x, face.z - this.pos.z), Math.min(1, dt * 3));
+    if (this.net) this.yaw = angleLerp(this.yaw, this.net.yaw, Math.min(1, dt * 5));
+    else if (face) this.yaw = angleLerp(this.yaw, Math.atan2(face.x - this.pos.x, face.z - this.pos.z), Math.min(1, dt * 3));
     else if (hs > 4) this.yaw = angleLerp(this.yaw, Math.atan2(this.vel.x, this.vel.z), Math.min(1, dt * 2.5));
     const yawRate = Math.atan2(Math.sin(this.yaw - prevYaw), Math.cos(this.yaw - prevYaw)) / Math.max(dt, 1e-3);
     this.bank += (THREE.MathUtils.clamp(-yawRate * 0.5, -0.6, 0.6) - this.bank) * Math.min(1, dt * 4);
@@ -178,6 +183,16 @@ class Ornithopter {
     }
   }
 
+  // For another player's game: where it is.
+  netState() { return [r2(this.pos.x), r2(this.pos.y), r2(this.pos.z), r2(this.yaw), this.mode]; }
+  netHear(e) {
+    if (!Array.isArray(e) || !e.slice(0, 4).every(Number.isFinite)) return;
+    const first = !this.net;
+    this.net = heard(this.net, e[0], e[1], e[2]); this.net.yaw = e[3];
+    if (['parked', 'fly', 'landing', 'landed'].includes(e[4])) this.mode = e[4];
+    if (first) { this.pos.set(e[0], e[1], e[2]); this.yaw = e[3]; if (this.mode === 'fly') { this.gear = 0; this.m.setGear(0); this.flapRate = 1; } }
+  }
+
   fire(threat, dist) {
     const muzzle = this.obj.localToWorld(v1.copy(this.m.muzzle));
     const tFlight = dist / 850;
@@ -191,6 +206,7 @@ class Ornithopter {
   }
 }
 
+const r2 = (v) => Math.round(v * 100) / 100, within = (v, a, b) => Math.min(b, Math.max(a, v));
 // ---------------------------------------------------------------- convoy
 class Convoy {
   constructor(world, pad, field, thopters) {
@@ -245,6 +261,54 @@ class Convoy {
     this.hv.group.visible = false;
     this.dest = 'home';
     if (this.carrierState !== 'ascend' && this.carrierState !== 'transit') this.setState('ascend');
+    if (this.world.share) this.world.share.convoyLost(this, worm, opts);   // (multiplayer: the others see it go too)
+  }
+
+  // ---- multiplayer (share.js): what the host sends, and following it
+  netState() {
+    const t = this.threat;
+    return {
+      i: this.id, p: CARRIER_PADS.indexOf(this.pad), f: this.field.id, am: r2(this.field.amount), s: this.carrierState, d: this.dest,
+      c: [r2(this.carPos.x), r2(this.carPos.y), r2(this.carPos.z), r2(this.carrierYaw), r2(this.cable), r2(this.armsOpen)],
+      h: [r2(this.hvPos.x), r2(this.hvPos.y), r2(this.hvPos.z), r2(this.hvYaw)], m: this.harvesterMode, at: this.attached ? 1 : 0, lo: this.lost ? 1 : 0,
+      hp: Math.round(this.hvHp), sk: r2(this.sink || 0), o: this.thopters.map((o) => o.netState()),
+      // Who the guns are on: a player, or a place (a wild giant).
+      t: !t || !t.alive ? null : t.netId || (t === this.world.player ? 'host' : [r2(t.pos.x), r2(t.pos.y), r2(t.pos.z), r2(t.radius)]),
+    };
+  }
+  netHear(e) {
+    const first = !this.net, C = e.c;
+    this.net = heard(this.net, C[0], C[1], C[2]); this.net.yaw = C[3]; this.net.cable = within(C[4], 0, 2000); this.net.arms = within(C[5], 0, 1);
+    this.hvNet = heard(this.hvNet, e.h[0], e.h[1], e.h[2]); this.hvNet.yaw = e.h[3];
+    this.carrierState = String(e.s); this.dest = e.d === 'home' ? 'home' : 'field';
+    if (Number.isFinite(e.am)) this.field.amount = within(e.am, 0, 1);
+    this.field.harvesting = e.m === 'harvest' && !this.lost;
+    if (!this.lost) {
+      this.attached = !!e.at; this.harvesterMode = String(e.m); this.sink = within(+e.sk || 0, 0, 1);
+      if (Number.isFinite(e.hp)) this.hvHp = e.hp;
+      if (e.lo && first) { this.lost = true; this.attached = false; this.harvesterMode = 'lost'; this.hv.group.visible = false; this.field.claimed = null; }   // it was gone before you came
+    }
+    if (first) {
+      this.carPos.set(C[0], C[1], C[2]); this.carrierYaw = C[3]; this.cable = this.net.cable; this.armsOpen = this.net.arms;
+      this.hvPos.set(e.h[0], e.h[1], e.h[2]); this.hvYaw = e.h[3];
+    }
+    if (Array.isArray(e.o)) this.thopters.forEach((o, i) => o.netHear(e.o[i]));
+    const T = e.t, S = this.world.share;
+    this.threat = typeof T === 'string' ? S && S.target(T) : null;
+    if (this.threat && !this.threat.alive) this.threat = null;
+    if (Array.isArray(T) && T.length === 4 && T.every(Number.isFinite)) this.threat = { pos: new THREE.Vector3(T[0], T[1], T[2]), vel: new THREE.Vector3(), radius: T[3], alive: true, damage() {} };
+  }
+  netFollow(dt) {
+    const k = Math.min(1, dt * 5), n = this.net;
+    glide(this.carPos, n, dt); this.carVel.set(n.vx, n.vy, n.vz);
+    this.carrierYaw = angleLerp(this.carrierYaw, n.yaw, k);
+    this.cable += (n.cable - this.cable) * k; this.armsOpen += (n.arms - this.armsOpen) * k;
+    if (!this.attached && !this.lost) {
+      const e = Math.min(1, dt * 2);
+      this.hvPos.x += (this.hvNet.x - this.hvPos.x) * e; this.hvPos.z += (this.hvNet.z - this.hvPos.z) * e;
+      this.hvYaw = angleLerp(this.hvYaw, this.hvNet.yaw, e);
+    }
+    if (this.threat && !this.threat.alive) this.threat = null;
   }
 
   dispose() {
@@ -257,6 +321,16 @@ class Convoy {
     this.field.harvesting = false;
   }
 
+  // Sparks, a fireball and black smoke as it blows apart.
+  explode() {
+    const W = this.world;
+    const cx = this.hvPos.x, cy = this.hvPos.y + 20, cz = this.hvPos.z;
+    for (let i = 0; i < 160; i++) W.sparks.emit(cx + rnd(-25, 25), cy + rnd(-5, 20), cz + rnd(-45, 45), rnd(-60, 60), rnd(15, 70), rnd(-60, 60), rnd(0.5, 1.4), 4, 1.5, 1, Math.random() < 0.5 ? fire : sparkHot, 0.8, -9.8);
+    // A fireball, then a column of black smoke.
+    for (let i = 0; i < 30; i++) W.dust.emit(cx + rnd(-25, 25), cy + rnd(-5, 15), cz + rnd(-45, 45), rnd(-15, 15), rnd(8, 25), rnd(-15, 15), rnd(1.2, 2.2), 30, 70, 0.85, fire, 1.2, 4);
+    for (let i = 0; i < 60; i++) W.dust.emit(cx + rnd(-30, 30), cy + rnd(0, 30), cz + rnd(-50, 50), rnd(-6, 6), rnd(6, 22), rnd(-6, 6), rnd(10, 20), 25, 110, 0.7, smoke, 0.5, 3);
+  }
+
   // You, as a worm, can wreck a harvester sitting on the sand: ram it while
   // swimming fast, or launch (Space) up out of the sand right beneath it. A
   // launch hits three times as hard as a ram, and bigger worms hit harder:
@@ -264,6 +338,7 @@ class Convoy {
   playerHits(P, dt) {
     this.hitCD = (this.hitCD || 0) - dt;
     if (this.lost || this.attached || this.removed || P.stage !== 'worm' || !P.worm || P.deep || this.hitCD > 0) return;
+    if (P.dead || (P.paused && this.world.net && this.world.net.online)) return;   // (a shared game goes on while you're dead or paused)
     const w = P.worm, R = w.R, h = w.head;
     const dx = h.x - this.hvPos.x, dz = h.z - this.hvPos.z, s = Math.sin(this.hvYaw), c = Math.cos(this.hvYaw);
     const lx = dx * c - dz * s, lz = dx * s + dz * c;   // where your head is, in the harvester's own frame
@@ -282,6 +357,7 @@ class Convoy {
     }
     this.hitCD = 0.8;
     this.hvHp -= dmg;
+    if (this.net && this.world.share) this.world.share.toHost({ a: 'hvHit', id: this.id, d: dmg, l: launch ? 1 : 0 });   // the host's harvester: it's wrecked once the host says so
     this.jolt = Math.min(3, this.jolt + 1 + dmg / 25);
     P.shake = Math.max(P.shake || 0, launch ? 1 : 0.7);
     // Sparks, torn sand and a puff of smoke where you struck it.
@@ -289,15 +365,11 @@ class Convoy {
     for (let i = 0; i < 30 + dmg; i++) W.sparks.emit(h.x + rnd(-6, 6), y0 + rnd(0, 20), h.z + rnd(-6, 6), rnd(-30, 30), rnd(8, 40), rnd(-30, 30), rnd(0.3, 0.8), 2.5, 1, 1, sparkHot, 1, -9.8);
     for (let i = 0; i < 25; i++) { const a = Math.random() * 6.28, sp = rnd(4, 18); W.sand.emit(h.x + Math.cos(a) * R, ground(h.x, h.z) + 0.5, h.z + Math.sin(a) * R, Math.cos(a) * sp, rnd(4, 16), Math.sin(a) * sp, rnd(1.5, 3), Math.max(2, R), Math.max(8, R * 4), 0.5, dust, 0.8, -6); }
     for (let i = 0; i < 6; i++) W.dust.emit(h.x + rnd(-8, 8), y0 + rnd(5, 20), h.z + rnd(-8, 8), rnd(-2, 2), rnd(4, 9), rnd(-2, 2), rnd(4, 7), 8, 30, 0.5, smoke, 0.6, 2);
-    if (this.hvHp <= 0) {
+    if (this.hvHp <= 0 && !this.net) {
       // Wrecked: it blows apart. A launch from below takes a bite out of it.
       const who = { head: w.head, R, get vel() { return P.vel; } };
       this.lose(who, { blast: launch ? 1.6 : 1.1, reach: launch ? R * 1.6 + 3 : 0 });
-      const cx = this.hvPos.x, cy = this.hvPos.y + 20, cz = this.hvPos.z;
-      for (let i = 0; i < 160; i++) W.sparks.emit(cx + rnd(-25, 25), cy + rnd(-5, 20), cz + rnd(-45, 45), rnd(-60, 60), rnd(15, 70), rnd(-60, 60), rnd(0.5, 1.4), 4, 1.5, 1, Math.random() < 0.5 ? fire : sparkHot, 0.8, -9.8);
-      // A fireball, then a column of black smoke.
-      for (let i = 0; i < 30; i++) W.dust.emit(cx + rnd(-25, 25), cy + rnd(-5, 15), cz + rnd(-45, 45), rnd(-15, 15), rnd(8, 25), rnd(-15, 15), rnd(1.2, 2.2), 30, 70, 0.85, fire, 1.2, 4);
-      for (let i = 0; i < 60; i++) W.dust.emit(cx + rnd(-30, 30), cy + rnd(0, 30), cz + rnd(-50, 50), rnd(-6, 6), rnd(6, 22), rnd(-6, 6), rnd(10, 20), 25, 110, 0.7, smoke, 0.5, 3);
+      this.explode();
       P.shake = Math.max(P.shake || 0, 1.3);
       if (P.wreckedHarvester) P.wreckedHarvester();
     } else {
@@ -328,12 +400,13 @@ class Convoy {
 
   update(dt, t) {
     this.stateTime += dt;
-    const threatNear = this.findThreat();
+    if (this.net) this.netFollow(dt);
+    const threatNear = !this.net && this.findThreat();
     const k = this.urgent ? 1.8 : 1;
     const nearPad = Math.hypot(this.hvPos.x - this.pad.x, this.hvPos.z - this.pad.z) < 120;
     const g = nearPad ? this.pad.y : footprintGround(this.hvPos.x, this.hvPos.z, this.hvYaw);
 
-    switch (this.carrierState) {
+    if (!this.net) switch (this.carrierState) {
       case 'spawn':
         if (this.stateTime > 3) this.setState('ascend');
         break;
@@ -622,6 +695,7 @@ export class ConvoyManager {
     this.max = maxConvoys;
     this.list = [];
     this.flights = [];
+    this.netAir = new Map(); this.flightN = 0;   // other players' backup flights (share.js)
     this.timer = 1;
     world.convoyCounter = 0;
     world.thopterPadCursor = 0;
@@ -638,6 +712,55 @@ export class ConvoyManager {
     return c;
   }
 
+  // ---- multiplayer (share.js)
+  // The convoys within range of (x, z), for a friend's game.
+  netList(x, z, range) {
+    const near = (p) => Math.hypot(p.x - x, p.z - z) < range;
+    return this.list.filter((c) => !c.net && (range === Infinity || near(c.carPos) || near(c.hvPos))).map((c) => c.netState());
+  }
+  // The host's convoys: drawn here. ids: all it has.
+  netSee(list, ids) {
+    for (const e of list.slice(0, 40)) {
+      if (!e || !Array.isArray(e.c) || !Array.isArray(e.h) || e.c.length < 6 || e.h.length < 4 || ![...e.c, ...e.h].every(Number.isFinite)) continue;
+      let c = this.list.find((q) => q.net && q.id === e.i);
+      if (!c) {
+        const pad = CARRIER_PADS[e.p], field = this.world.fields.list.find((f) => f.id === e.f);
+        if (!pad || !field || !ids.includes(e.i)) continue;
+        c = new Convoy(this.world, pad, field, Array.isArray(e.o) ? Math.min(8, e.o.length) : 0);
+        c.id = e.i; this.list.push(c);
+      }
+      c.netHear(e);
+    }
+    for (let i = this.list.length - 1; i >= 0; i--) if (this.list[i].net && !ids.includes(this.list[i].id)) { this.list[i].dispose(); this.list.splice(i, 1); }
+  }
+  // Backup flights: each is flown by the game of the player they came for.
+  netFlightList(x, z, range) {
+    const out = [];
+    for (const f of this.flights) f.thopters.forEach((o, i) => { if (Math.hypot(o.pos.x - x, o.pos.z - z) < range) out.push([(f.uid || (f.uid = ++this.flightN)) * 10 + i, f.threat ? 1 : 0, o.netState()]); });
+    return out;
+  }
+  netFlights(id, list) {
+    let F = this.netAir.get(id);
+    if (!F) { if (!list.length) return; F = new Map(); this.netAir.set(id, F); }
+    const seen = new Set();
+    for (const e of list.slice(0, 24)) {
+      if (!Array.isArray(e) || !Array.isArray(e[2]) || !e[2].slice(0, 4).every(Number.isFinite)) continue;
+      seen.add(e[0]);
+      let o = F.get(e[0]);
+      if (!o) {
+        o = new Ornithopter(this.world, { threat: null, harvesterMode: 'none', finished: false, carrierState: 'backup', car: { group: { position: new THREE.Vector3() } } }, 0, 1);
+        F.set(e[0], o);
+      }
+      o.netHear(e[2]);
+      const T = e[1] && this.world.share ? this.world.share.target(id) : null;
+      o.convoy.threat = T && T.alive ? T : null;
+    }
+    for (const [k, o] of F) if (!seen.has(k)) { o.dispose(); F.delete(k); }
+    if (!F.size) this.netAir.delete(id);
+  }
+  // Start afresh: the host's desert takes over from yours, or yours comes back.
+  netReset() { for (const c of this.list) c.dispose(); this.list = []; this.timer = 1; }
+
   // A patrol radioed for help: n ornithopters, about 30 s away.
   callBackup(n) { this.flights.push(new Flight(this.world, n)); }
   // Seconds until the next called-in flight arrives (null if none is coming).
@@ -646,8 +769,10 @@ export class ConvoyManager {
   update(dt, t) {
     for (const f of this.flights) f.update(dt, t);
     for (let i = this.flights.length - 1; i >= 0; i--) if (this.flights[i].done) { this.flights[i].dispose(); this.flights.splice(i, 1); }
-    this.timer -= dt;
-    if (this.timer <= 0) {
+    for (const F of this.netAir.values()) for (const o of F.values()) o.update(dt, t);
+    const guest = !!(this.world.share && this.world.share.guest);   // (the host sends the convoys out)
+    if (!guest) this.timer -= dt;
+    if (!guest && this.timer <= 0) {
       this.timer = this.list.length < 3 ? 25 : 40;
       if (this.list.length < this.max) this.spawn();
     }

@@ -26,6 +26,7 @@ const FILL_RATIO = 2.5;              // a worm this many times the digger's size
 const SINK_TIME = 16;                // seconds for a deep pit to swallow a harvester
 const TRAP = 0.3;                    // a pit this far dug (and not filled back) traps things
 
+const r2 = (v) => Math.round(v * 100) / 100;
 const rnd = (a, b) => a + Math.random() * (b - a);
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const smooth = THREE.MathUtils.smoothstep;
@@ -61,6 +62,13 @@ class Pit {
   get danger() { return this.dig * this.fill * (1 - this.collapse); }
   get maxDepth() { return this.r * 0.5; }
   get food() { return this.stir + this.trapped; }
+  // For other players' games (share.js). Last: dug by the player, not by a wild worm.
+  netState(uid) { return [uid(this), r2(this.x), r2(this.z), r2(this.r), r2(this.L), r2(this.dig), r2(this.age), this.digging ? 1 : 0, r2(this.stir), r2(this.trapped), this.owner === this.mgr.world.player ? 1 : 0]; }
+  netHear(e) {
+    if (Math.abs(e[1] - this.x) + Math.abs(e[2] - this.z) + Math.abs(e[3] - this.r) > 0.02) { this.x = e[1]; this.z = e[2]; this.r = e[3]; this.built = -1; }
+    this.L = e[4]; this.dig = clamp(e[5], 0, 1); this.age = Math.max(0, e[6]); this.digging = !!e[7]; this.idle = 0;
+    this.stir = clamp(e[8], 0, 3); this.trapped = clamp(e[9], 0, 3); this.own = !!e[10]; this.missed = 0;
+  }
 
   makeMesh() {
     const n = (RS + 2) * AS;   // the last ring is a skirt hanging under the outer edge
@@ -198,8 +206,9 @@ export class Pits {
       const d = Math.hypot(x - p.x, z - p.z);
       if (d > p.r + r) continue;
       const share = Math.min(1, amount * (2 * r + 6) / (2 * p.r + 6));
-      p.stir *= 1 - share;
-      if (d < p.r * 0.5 + r) p.trapped *= 1 - Math.min(1, share * 1.5);
+      const heap = d < p.r * 0.5 + r ? 1 - Math.min(1, share * 1.5) : 1;
+      p.stir *= 1 - share; p.trapped *= heap;
+      if (p.net) { p.ateS = (p.ateS ?? 1) * (1 - share); p.ateT = (p.ateT ?? 1) * heap; }   // (its own game is told)
     }
   }
   // Drift for something small lying on the sand (a sandling, plankton): down
@@ -290,12 +299,13 @@ export class Pits {
   }
 
   add(owner, x, z, r, L) {
-    if (this.list.length >= MAX_PITS) {
+    const own = this.list.filter((p) => !p.net);
+    if (own.length >= MAX_PITS) {
       // Make room: the most filled-in pit that nobody's digging goes.
       // (Wild worms' pits go before yours and your family's; one being dug only if every pit is.)
       const P = this.world.player, score = (p) => (p.owner === owner ? 1e6 : 0) + (p.digging ? 1e3 : 0) + (this.family(p, P) ? 10 : 0) + p.fill;
       let worst = null;
-      for (const p of this.list) if (p.owner !== owner || !p.digging) if (!worst || score(p) < score(worst)) worst = p;
+      for (const p of own) if (p.owner !== owner || !p.digging) if (!worst || score(p) < score(worst)) worst = p;
       if (!worst) return null;
       this.remove(worst);
     }
@@ -310,6 +320,7 @@ export class Pits {
   fillIn(p) {
     if (p.collapsing) return;
     p.collapsing = true;
+    if (p.net && this.world.share) this.world.share.send(p.from, { a: 'fill', u: p.uid });   // (another player's: their game is told)
     // Whoever was lurking in it ends up buried under the sand.
     if (p.lurker) { const l = p.lurker; if (l.lurk === p) { l.lurk = null; l.deep = true; } if (l.lurkPit === p) { l.lurkPit = null; l.buriedT = 6; } }
     const S = this.world.sand, n = Math.min(80, 20 + p.r * 4);
@@ -319,13 +330,46 @@ export class Pits {
     }
   }
 
+  // ---------------------------------------------------------------- multiplayer (share.js)
+  // Pits dug here are sent to the others; theirs are copies here (net set), dug and kept by their game.
+  netList(x, z, range) {
+    const S = this.world.share;
+    return this.list.filter((p) => !p.net && !p.collapsing && Math.hypot(p.x - x, p.z - z) < range + p.r).map((p) => p.netState((o) => S.uid(o)));
+  }
+  netSee(from, list) {
+    const seen = new Set();
+    for (const e of list.slice(0, MAX_PITS)) {
+      if (!Array.isArray(e) || typeof e[0] !== 'string' || e.length < 11 || !e.slice(1, 11).every(Number.isFinite) || !(e[3] > 0 && e[3] < 2000)) continue;
+      seen.add(e[0]);
+      let p = this.list.find((q) => q.net && q.uid === e[0]);
+      if (p && p.collapsing) continue;
+      if (!p) { p = new Pit(this, { netId: from }, e[1], e[2], e[3], e[4]); p.net = true; p.uid = e[0]; p.from = from; this.list.push(p); }
+      p.netHear(e);
+    }
+    for (const p of [...this.list]) if (p.net && p.from === from && !p.collapsing && !seen.has(p.uid) && (p.missed = (p.missed || 0) + 1) >= 2) this.remove(p);
+  }
+  netDrop(from) { for (const p of [...this.list]) if (p.net && p.from === from) this.remove(p); }
+  netGrazed(send) {
+    for (const p of this.list) if (p.net && ((p.ateS ?? 1) < 0.999 || (p.ateT ?? 1) < 0.999)) { send(p.from, { a: 'graze', u: p.uid, s: p.ateS, t: p.ateT }); p.ateS = p.ateT = 1; }
+  }
+  netGraze(uid, s, t) {
+    const p = this.list.find((q) => !q.net && q.uid === uid);
+    if (p && s >= 0 && s <= 1 && t >= 0 && t <= 1) { p.stir *= s; p.trapped *= t; }
+  }
+  netFill(uid) {
+    const p = this.list.find((q) => !q.net && q.uid === uid);
+    if (!p || p.collapsing) return;
+    this.fillIn(p);
+    if (p.owner === this.world.player) this.world.player.say('A worm far bigger than you crossed your pit and filled it in!', 4);
+  }
+
   // ---------------------------------------------------------------- per frame
   update(dt, player, camX, camZ) {
     const W = this.world;
     // Big worms crossing a small worm's pit fill it in.
     const movers = [];
     if (player.stage === 'worm' && player.worm) movers.push({ who: player, L: player.worm.L, x: player.worm.head.x, z: player.worm.head.z });
-    if (W.rivals) for (const r of W.rivals.list) if (!r.removed && r.state !== 'eaten') movers.push({ who: r, L: r.L, x: r.worm.head.x, z: r.worm.head.z });
+    if (W.rivals) for (const r of W.rivals.list) if (!r.removed && !r.remote && r.state !== 'eaten') movers.push({ who: r, L: r.L, x: r.worm.head.x, z: r.worm.head.z });
     if (W.worms) for (const g of W.worms.list) if (g.head && g.state !== 'deep') movers.push({ who: g, L: (g.len || g.L || 0) * 0.6, x: g.head.x, z: g.head.z });
     for (const p of this.list) {
       if (p.collapsing) continue;
@@ -363,9 +407,15 @@ export class Pits {
     }
 
     // The terrain shader cuts the ground out inside each pit.
+    // (More than it can take, with other players' pits: the nearest are shown.)
     const u = this.uPits.value;
+    let show = this.list;
+    if (show.length > u.length) {
+      show = [...show].sort((a, b) => Math.hypot(a.x - camX, a.z - camZ) - a.r - (Math.hypot(b.x - camX, b.z - camZ) - b.r));
+      for (const p of show.slice(u.length)) p.mesh.visible = false;
+    }
     for (let i = 0; i < u.length; i++) {
-      const p = this.list[i];
+      const p = show[i];
       if (p && p.mesh.visible) u[i].set(p.x, p.z, p.r * CUT, 0); else u[i].set(0, 0, 0, 0);
     }
 
@@ -408,6 +458,12 @@ export class Pits {
     if (!C) return;
     for (const c of C.list) {
       if (c.lost || c.removed) continue;
+      if (c.net) {
+        // The host's: it says how far it has sunk.
+        c.sinkPit = c.sink > 0 ? this.at(c.hvPos.x, c.hvPos.z) : null;
+        if (!c.sinkAlarm && c.sink > 0.04 && player.worm && Math.hypot(player.worm.head.x - c.hvPos.x, player.worm.head.z - c.hvPos.z) < 1500) { c.sinkAlarm = true; player.say('The harvester is sinking into the pit! Its carrier is coming to lift it out.', 4); }
+        continue;
+      }
       if (c.attached) { c.sink = Math.max(0, (c.sink || 0) - dt * 0.3); continue; }
       let pit = null;
       for (const p of this.list) if (p.r >= HARVESTER_PIT_R && p.danger > TRAP && Math.hypot(c.hvPos.x - p.x, c.hvPos.z - p.z) < p.r * 0.85) pit = p;
@@ -424,6 +480,7 @@ export class Pits {
       if (c.sink >= 1) {
         const g = groundAt(pit.x, pit.z);
         c.lose({ head: new THREE.Vector3(pit.x, g, pit.z), R: pit.r * 0.3, vel: new THREE.Vector3() }, { blast: 0.4, reach: pit.r * 0.4 });
+        if (pit.net && pit.own) this.world.share.send(pit.from, { a: 'pitWin' });
         if (pit.owner === player) {
           player.wreckedHarvester();
           player.rewardNote = 'Your sinkhole swallowed the harvester! Its spice spills down to you: +8 levels.';

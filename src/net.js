@@ -11,8 +11,9 @@
 // just as when playing alone, and sends the others the ones near them five
 // times a second to draw. A worm nearer another player, or one another
 // player goes for, is handed to their game (rivals.js netStep). So everyone
-// can do everything, whoever hosts. (Harvesters, folk and pits aren't
-// shared: each player has their own.)
+// can do everything, whoever hosts. The host's game runs the harvesters,
+// patrols and sand folk for everyone, and pits are copied to every game
+// (share.js).
 // Two players of opposite sexes can court each other: both dance (K) close
 // together and they mate, as with a wild worm (see Mating.playerPair).
 import * as THREE from 'three';
@@ -232,6 +233,7 @@ export class Net {
     this.avatars.clear(); this.players.clear();
     const R = this.world.rivals;
     if (R && R.netLeft) R.netLeft();
+    if (this.world.share) this.world.share.left();
     this.changed('');
   }
 
@@ -298,7 +300,8 @@ export class Net {
   fromPlayer(from, m) {
     if (!this.avatars.has(from)) return;   // only players you can see
     const R = this.world.rivals;
-    if (m.k === 'wild') { if (R && Array.isArray(m.list)) R.remoteSee(m.list, from); }   // the wild worms their game runs, near you
+    if (m.k === 'sh') { if (this.world.share) this.world.share.from(from, m); }   // harvesters, people and pits (share.js)
+    else if (m.k === 'wild') { if (R && Array.isArray(m.list)) R.remoteSee(m.list, from); }   // the wild worms their game runs, near you
     else if (m.k === 'give') { if (R) R.receive(from, m); }
     else if (m.k === 'want') { if (R) R.wanted(this, from, m.u); }
     else if (['femWatch'].includes(m.k)) { if (this.world.mating) this.world.mating.toldWatching(from); }
@@ -326,7 +329,7 @@ export class Net {
     const P = this.player, w = P.worm, isWorm = P.stage === 'worm' && w && !P.gulped && !P.dead;
     const s = { st: P.dead ? 'dead' : isWorm ? 'worm' : P.stage, sex: P.sex, lv: P.level || 0, x: r2(P.x), y: r2(P.y || 0), z: r2(P.z), yaw: r2(P.yaw || 0) };
     if (isWorm) {
-      s.L = w.L; s.h = [r2(w.head.x), r2(w.head.y), r2(w.head.z)]; s.dp = P.deep ? 1 : 0;
+      s.L = w.L; s.h = [r2(w.head.x), r2(w.head.y), r2(w.head.z)]; s.dp = P.deep ? 1 : 0; s.cv = (P.covered ?? P.deep) ? 1 : 0; s.ar = P.air ? 1 : 0;
       s.o = r2(P.netOpen || 0); s.rr = r2(P.netRear || 0);
       const flat = (o) => { const r = {}; for (const k in o) if (typeof o[k] === 'number' || typeof o[k] === 'string') r[k] = o[k]; return r; };
       if (w.pose && w.pose.amt > 0.001) s.ps = flat(w.pose);
@@ -360,6 +363,7 @@ export class Net {
     }
     // The wild worms: yours near them, theirs near you.
     if (this.world.rivals) this.world.rivals.netStep(dt, this);
+    if (this.world.share) this.world.share.step(dt);
     for (const a of this.avatars.values()) a.update(dt, now);
   }
 

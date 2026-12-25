@@ -23,6 +23,7 @@ import { Weather, STORM_FOG } from './weather.js';
 import { Mating } from './mating.js';
 import { Brood } from './brood.js';
 import { Net } from './net.js';
+import { Share } from './share.js';
 import { PvP } from './pvp.js';
 import { Lands } from './lands.js';
 import { DesertEvents } from './events.js';
@@ -99,6 +100,7 @@ world.rivals = new Rivals(world, player);
 world.pits = new Pits(world, material, uPits);
 world.folk = new SandFolk(world, uCaves);
 world.swarm.pits = world.pits;
+world.share = new Share(world, player, net);   // the same harvesters, people and pits for everyone (share.js)
 world.lands = new Lands(world, player);           // lands to win and hold (lands.js)
 world.events = new DesertEvents(world, player);   // spice blooms and falling stars (events.js)
 const fightUI = new FightUI(world, player);       // arrows toward your attacker (fightui.js)
@@ -842,6 +844,7 @@ function step(dt, now, live) {
   else if (player.dead && net.mode === 'host') { world.rivals.viewR = farR; world.rivals.update(dt); }
   // Hosting and paused: the wild worms round your friends carry on (yours wait for you).
   else if (net.mode === 'host' && world.rivals.whilePaused) { world.rivals.viewR = farR; world.rivals.whilePaused(dt); }
+  if (!playing && net.online) world.patrols.update(dt, rig);   // paused or dead in a shared game: the patrols carry on
   input.action = false; input.dive = false; input.lurk = false; input.surf = false;
   const cx = playing ? player.x : rig.x, cz = playing ? player.z : rig.z;
   world.swarm.setCentre(cx, cz, playing ? player.swarmRadius() : 30);

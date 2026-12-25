@@ -29,6 +29,7 @@ import { surfaceInfo, SEED, BASE } from './terrain.js';
 import { groundAt, pocketAt } from './ecology.js';
 import { xpNeeded, cruiseSpeed, foodK } from './player.js';
 import { quickAt } from './gulp.js';
+import { glide, heard } from './share.js';
 
 export const EAT_LEN = 8;        // body length (m) from which you can swallow a person
 export const SMALL_LEN = 4;      // under this they'll attack you with spears
@@ -48,6 +49,7 @@ const rnd = (a, b) => a + Math.random() * (b - a);
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const angleTo = (a, b) => { let d = b - a; while (d > Math.PI) d -= Math.PI * 2; while (d < -Math.PI) d += Math.PI * 2; return d; };
 const cDust = new THREE.Color('#c99a6c');
+const r2 = (v) => Math.round(v * 100) / 100;
 
 function mulberry(seed) {
   let a = seed >>> 0;
@@ -309,7 +311,7 @@ class Person {
   constructor(folk, home, lookout) {
     this.folk = folk; this.home = home; this.lookout = lookout;
     this.spear = lookout || Math.random() < 0.6;
-    this.x = home.inX; this.z = home.inZ; this.y = home.y; this.yaw = home.yaw;
+    if (home) { this.x = home.inX; this.z = home.inZ; this.y = home.y; this.yaw = home.yaw; } else this.x = this.z = this.y = this.yaw = 0;   // (no home: another game's, netHear)
     this.state = 'inside';     // inside (hidden in the cave) | out
     this.mode = null;          // null (following its plan) | flee | attack
     this.plan = []; this.onRock = true; this.senseT = Math.random() * 0.3;
@@ -342,8 +344,54 @@ class Person {
   }
 
   dispose() { this.folk.group.remove(this.mesh.root); }
+  setSpear(on) {
+    if (on === !!this.mesh.spear) { this.spear = on; return; }
+    this.spear = on;
+    if (on) { const g = this.mesh.spear = new THREE.Group(); g.position.set(0, -0.3, 0.01); g.add(new THREE.Mesh(this.folk.parts.spear, folkMat)); this.mesh.arms[1].el.add(g); }
+    else { this.mesh.arms[1].el.remove(this.mesh.spear); this.mesh.spear = null; }
+  }
+
+  // ---- multiplayer (share.js): someone another player's game runs
+  // [uid, x, y, z, yaw, flags, crouch, home key, worm ridden]
+  // flags: 1 spear, 2 lookout, 4 out of a worm's reach, 8 attacking, 16 a jab, 32 riding, 64 …with the hooks
+  netState(uid) {
+    const jab = this.jab > 0.5 && !this.riding ? 16 : 0, R = this.riding;
+    const f = (this.spear ? 1 : 0) | (this.lookout ? 2 : 0) | (this.onRock || this.inTunnel() ? 4 : 0) | (this.mode === 'attack' ? 8 : 0) | jab | (R ? 32 : 0) | (R && this.rideRole === 'hook' ? 64 : 0);
+    return [uid(this), r2(this.x), r2(this.y), r2(this.z), r2(this.yaw), f, r2(this.crouch), this.home ? this.home.key : '', R ? (R.player ? 'me' : uid(R.who)) : 0];
+  }
+  netHear(e, from) {
+    const first = !this.net, f = e[5];
+    this.from = from; this.net = heard(this.net, e[1], e[2], e[3]); this.net.yaw = e[4]; this.net.crouch = clamp(e[6], 0, 1);
+    this.state = 'out'; this.onRock = !!(f & 4); this.mode = f & 8 ? 'attack' : null; if (f & 16 && this.jab <= 0) this.jab = 1;
+    this.home = this.folk.homes.get(e[7]) || null;
+    this.riding = f & 32 ? { net: true, on: e[8] === 'me' ? { player: from } : { uid: e[8] } } : null; this.rideRole = f & 64 ? 'hook' : 'tail';
+    if (first) { this.x = e[1]; this.y = e[2]; this.z = e[3]; this.yaw = e[4]; }
+  }
+  netFollow(dt, F) {
+    const n = this.net, R = this.riding;
+    this.jab = Math.max(0, this.jab - dt * 3); this.lean = 0;
+    // On a worm's back: just where the riders sit on it, here.
+    let w = null;
+    if (R) {
+      if (R.on.player) { const T = F.world.share && F.world.share.target(R.on.player); w = T && T.worm; }
+      else { const r = F.world.rivals && F.world.rivals.list.find((q) => q.uid === R.on.uid && !q.removed); w = r && r.worm; }
+    }
+    if (w && w.spine && w.rad) {
+      const sp = w.spine, i = Math.round((this.rideRole === 'hook' ? 0.1 : 0.78) * (sp.length - 1)), a = sp[Math.max(0, i - 1)], b = sp[Math.min(sp.length - 1, i + 1)];
+      this.x = sp[i].x; this.z = sp[i].z; this.y = sp[i].y + w.rad[i] * 0.95; this.yaw = Math.atan2(a.x - b.x, a.z - b.z);
+      this.moving = 0; this.crouch = 0.3; this.lean = this.rideRole === 'hook' ? -0.4 : 0.15;
+      if (this.rideRole === 'tail' && this.jab <= 0 && Math.random() < dt) this.jab = 1;
+    } else {
+      glide(this, n, dt);
+      this.yaw += angleTo(this.yaw, n.yaw) * Math.min(1, dt * 8);
+      this.crouch += (n.crouch - this.crouch) * Math.min(1, dt * 6);
+      const v = Math.hypot(n.vx, n.vz); this.moving = v < 0.3 ? 0 : v > 2.6 ? RUN : WALK;
+    }
+    this.pose(dt);
+  }
 
   inTunnel() {
+    if (this.net) return false;   // (onRock says it)
     const h = this.home, dx = this.x - h.x, dz = this.z - h.z;
     const along = dx * Math.sin(h.yaw) + dz * Math.cos(h.yaw), lat = dx * Math.cos(h.yaw) - dz * Math.sin(h.yaw);
     return along < 0.4 && along > -CAVE_LEN && Math.abs(lat) < CAVE_W;
@@ -370,6 +418,7 @@ class Person {
   }
 
   update(dt, F) {
+    if (this.net) { this.netFollow(dt, F); return; }
     if (this.riding) { this.jab = Math.max(0, this.jab - dt * 3); this.pose(dt); return; }   // on a worm's back: the ride places them
     if (this.state === 'inside') { if (this.plan.length) this.follow(dt, F); return; }   // waiting to come out
     // Their party broke up (someone ran from a worm): everyone hurries home.
@@ -416,10 +465,11 @@ class Person {
       }
     }
     if (flee) this.startFlee(F, flee);
-    else if (attack && this.mode !== 'attack') { this.resume = this.plan; this.mode = 'attack'; }
+    else if (attack && this.mode !== 'attack') { this.prey = attack.who; this.resume = this.plan; this.mode = 'attack'; }
   }
 
   startFlee(F, th) {
+    if (this.net) return;   // (their own game decides)
     this.mode = 'flee'; this.fleeFrom = th; this.crouch = 0;
     const h = this.home;
     if (this.outing) this.outing.aborted = true;
@@ -471,7 +521,7 @@ class Person {
 
   // Small worm at the surface: run at it and jab with the spear.
   attack(dt, F) {
-    const P = F.player, w = P.worm;
+    const P = this.prey && (this.prey.netId ? this.prey.worm : true) ? this.prey : F.player, w = P.worm;   // you, or another player
     const stop = () => { this.mode = null; this.plan = this.resume && this.resume.length ? this.resume : [{ k: 'home' }]; this.resume = null; };
     if (P.stage !== 'worm' || !w || P.deep || P.air || w.len >= SMALL_LEN) { stop(); return; }
     const d = Math.hypot(w.head.x - this.x, w.head.z - this.z);
@@ -579,6 +629,7 @@ class Thumper {
   }
   dispose() { this.folk.group.remove(this.mesh); this.removed = true; }
   update(dt, view) {
+    if (this.net) this.t = 0;   // (its own game says when it runs down)
     this.y = groundAt(this.x, this.z); this.mesh.position.y = this.y - 0.1;
     this.mesh.visible = Math.hypot(this.x - view.x, this.z - view.z) < 900 && view.dist < 1500;
     if (!this.on) { this.spentT += dt; this.striker.position.y = 0.26; return; }
@@ -641,6 +692,7 @@ export class SandFolk {
       inside: 0, people: [], outing: null, outT: rnd(10, 60),
     };
     h.mesh = caveMesh(h); this.group.add(h.mesh);
+    if (this.world.share && this.world.share.guest) return h;   // the host's game has the people
     for (let i = 0; i < site.pop; i++) { const p = new Person(this, h, false); h.people.push(p); this.people.push(p); h.inside++; }
     // A couple wander out in front of the cave.
     for (const p of h.people.slice(0, 1 + Math.floor(Math.random() * 2))) {
@@ -767,6 +819,7 @@ export class SandFolk {
   }
 
   spearHit(p) {
+    if (p && p.prey && p.prey.netId) { this.world.share.send(p.prey.netId, { a: 'spear' }); return; }
     const P = this.player, w = P.worm;
     if (P.dead) return;
     P.hp -= P.maxHp * 0.045 * P.tk('hide');
@@ -779,21 +832,26 @@ export class SandFolk {
   update(dt, player, view) {
     this.player = player; this.view = view;
     this.spearMsgT -= dt;
+    // Hosting, the people live round every player (share.js); otherwise just round you.
+    const S = this.world.share, others = S && S.hosting ? S.points() : [], spots = [view, ...others];
+    const away = (x, z) => { let d = Infinity; for (const q of spots) d = Math.min(d, Math.hypot(q.x - x, q.z - z)); return d; };
     // Settlements near you come and go.
     this.checkT -= dt;
     if (this.checkT <= 0) {
       this.checkT = 1;
-      const c0x = Math.floor((view.x - NEAR) / CELL), c1x = Math.floor((view.x + NEAR) / CELL);
-      const c0z = Math.floor((view.z - NEAR) / CELL), c1z = Math.floor((view.z + NEAR) / CELL);
+      for (const at of spots) {
+      const c0x = Math.floor((at.x - NEAR) / CELL), c1x = Math.floor((at.x + NEAR) / CELL);
+      const c0z = Math.floor((at.z - NEAR) / CELL), c1z = Math.floor((at.z + NEAR) / CELL);
       for (let cx = c0x; cx <= c1x; cx++) for (let cz = c0z; cz <= c1z; cz++) {
         const key = cx + ',' + cz;
         if (!this.sites.has(key) && !this.queue.includes(key)) this.queue.push(key);
         else if (this.sites.get(key) && !this.homes.has(key)) {
           const s = this.sites.get(key);
-          if (Math.hypot(s.x - view.x, s.z - view.z) < NEAR && this.homes.size < MAX_CAVES) this.homes.set(key, this.makeHome(key, s));
+          if (Math.hypot(s.x - at.x, s.z - at.z) < NEAR && this.homes.size < MAX_CAVES * spots.length) this.homes.set(key, this.makeHome(key, s));
         }
       }
-      for (const [key, h] of this.homes) if (Math.hypot(h.x - view.x, h.z - view.z) > FAR) { this.dropHome(h); this.homes.delete(key); }
+      }
+      for (const [key, h] of this.homes) if (away(h.x, h.z) > FAR) { this.dropHome(h); this.homes.delete(key); }
     }
     if (this.queue.length) {
       // Work out one cell per frame (searching the rock is slow-ish).
@@ -802,15 +860,21 @@ export class SandFolk {
     }
     // The tunnels cut through the ground (material.js).
     const u = this.uCaves.value; let n = 0;
-    for (const h of this.homes.values()) { if (n < u.length) u[n++].set(h.x, h.z, h.yaw, h.y); }
+    const caves = [...this.homes.values()];
+    if (caves.length > u.length) caves.sort((a, b) => Math.hypot(a.x - view.x, a.z - view.z) - Math.hypot(b.x - view.x, b.z - view.z));   // the nearest
+    for (const h of caves) { if (n < u.length) u[n++].set(h.x, h.z, h.yaw, h.y); }
     for (; n < u.length; n++) u[n].set(0, 0, 0, -1e5);
 
     // What they can feel coming: you, wild worms, giants.
     const T = this.threats; T.length = 0;
     const P = player, w = P.worm;
-    if (P.stage === 'worm' && w) T.push({ x: w.head.x, z: w.head.z, len: w.len, deep: P.deep, air: P.air, player: true });
+    if (P.stage === 'worm' && w && !(P.paused && S && S.online)) T.push({ x: w.head.x, z: w.head.z, len: w.len, deep: P.deep, air: P.air, player: true, w, who: P });
+    if (S && S.hosting) {
+      for (const o of S.worms()) { const f = S.foe(o.id); T.push({ x: o.head.x, z: o.head.z, len: o.a.worm.len, deep: f.deep, air: f.air, player: true, w: o.a.worm, who: f }); }
+      for (const l of S.wild.values()) for (const [x, z, len, deep] of l) T.push({ x, z, len, deep: !!deep });   // the wild worms their games run
+    }
     const RV = this.world.rivals;
-    if (RV) for (const r of RV.list) if (!r.removed && r.state !== 'eaten' && Math.hypot(r.head.x - view.x, r.head.z - view.z) < NEAR) T.push({ x: r.head.x, z: r.head.z, len: r.worm.len, deep: r.isDeep });
+    if (RV) for (const r of RV.list) if (!r.removed && r.state !== 'eaten' && away(r.head.x, r.head.z) < NEAR) T.push({ x: r.head.x, z: r.head.z, len: r.worm.len, deep: r.isDeep, w: r.worm });
     for (const g of this.world.worms.list) if (g.state !== 'deep' && Math.hypot(g.head.x - view.x, g.head.z - view.z) < NEAR + 500) T.push({ x: g.head.x, z: g.head.z, len: g.L, deep: false });
 
     for (const h of this.homes.values()) {
@@ -829,7 +893,7 @@ export class SandFolk {
     }
     const showPeople = view.dist < 1500;
     // Riders whose settlement was left behind: once they're off the worm and out of sight, they're gone.
-    for (const p of this.people) if (!p.riding && !p.dead && ![...this.homes.values()].includes(p.home) && Math.hypot(p.x - view.x, p.z - view.z) > 900) { p.dead = true; p.dispose(); }
+    for (const p of this.people) if (!p.net && !p.riding && !p.dead && ![...this.homes.values()].includes(p.home) && away(p.x, p.z) > 900) { p.dead = true; p.dispose(); }
     for (const p of this.people) {
       p.update(dt, this);
       if (p.state !== 'inside') p.mesh.root.visible = showPeople && Math.hypot(p.x - view.x, p.z - view.z) < 800;
@@ -839,10 +903,125 @@ export class SandFolk {
       if (!t.on && t.spentT > 60 && !t.removed) t.dispose();   // left behind: buried by the sand
     }
     this.thumpers = this.thumpers.filter((t) => !t.removed);
+    this.people = this.people.filter((p) => !p.dead);
     this.checkMounts(player);
     for (const r of this.rides) r.update(dt);
     this.rides = this.rides.filter((r) => !r.done);
-    this.worm(player);
+    if (!(player.paused && S && S.online)) this.worm(player);
+  }
+
+  // ---------------------------------------------------------------- multiplayer (share.js)
+  // Those out on the sand near a friend, from this game (a guest's: only riders on its worms).
+  netPeople(x, z, range) {
+    const S = this.world.share;
+    return this.people.filter((p) => !p.net && !p.dead && p.state === 'out' && (range === Infinity || Math.hypot(p.x - x, p.z - z) < range)).slice(0, 90).map((p) => p.netState((o) => S.uid(o)));
+  }
+  netThumpers(x, z, range) {
+    const S = this.world.share;
+    return this.thumpers.filter((t) => !t.net && !t.removed && Math.hypot(t.x - x, t.z - z) < range)
+      .map((t) => [S.uid(t), r2(t.x), r2(t.z), t.on ? 1 : 0, t.rolled ? [] : this.party(t).map((p) => S.uid(p))]);
+  }
+  // Those waiting by a thumper, ready to leap onto a worm.
+  party(t) {
+    if (t.net) return this.people.filter((p) => p.net && !p.dead && !p.riding && p.home && t.waiting.includes(p.uid));
+    const o = t.outing;
+    return o && !o.aborted ? o.members.filter((p) => p.state === 'out' && !p.dead && !p.mode && !p.riding) : [];
+  }
+  netSeePeople(list, from) {
+    const S = this.world.share, now = performance.now(), seen = new Set(), have = new Map();
+    for (const p of this.people) if (p.uid) have.set(p.uid, p);
+    for (const e of list.slice(0, 100)) {
+      if (!Array.isArray(e) || typeof e[0] !== 'string' || !e.slice(1, 7).every(Number.isFinite) || S.gone.has(e[0])) continue;
+      seen.add(e[0]);
+      let p = have.get(e[0]);
+      if (p && !p.net) continue;   // one of yours (it's riding your worm)
+      if (!p) { p = new Person(this, null, !!(e[5] & 2)); this.people.push(p); p.uid = e[0]; p.setSpear(!!(e[5] & 1)); p.mesh.root.visible = true; }
+      p.keepT = 0; p.netHear(e, from);
+    }
+    for (const p of this.people) if (p.net && p.from === from && !seen.has(p.uid) && !(p.keepT > now)) { p.dead = true; p.dispose(); }
+    this.people = this.people.filter((p) => !p.dead);
+  }
+  netSeeThumpers(list) {
+    const S = this.world.share, seen = new Set();
+    for (const e of list.slice(0, 40)) {
+      if (!Array.isArray(e) || typeof e[0] !== 'string' || !Number.isFinite(e[1]) || !Number.isFinite(e[2]) || S.gone.has(e[0])) continue;
+      seen.add(e[0]);
+      let t = this.thumpers.find((q) => q.uid === e[0] && !q.removed);
+      if (!t) { t = new Thumper(this, e[1], e[2], null); t.net = true; t.uid = e[0]; this.thumpers.push(t); }
+      t.on = !!e[3]; t.waiting = Array.isArray(e[4]) ? e[4] : [];
+    }
+    for (const t of this.thumpers) if (t.net && !seen.has(t.uid) && !t.removed) t.dispose();
+    this.thumpers = this.thumpers.filter((t) => !t.removed);
+  }
+  // Someone's gone for good: out of every list.
+  lost(p) {
+    p.dead = true; p.state = 'inside'; p.mesh.root.visible = false; p.dispose();
+    if (p.outing) { p.outing.left(p); p.outing = null; }
+    if (p.home && p.home.people) p.home.people = p.home.people.filter((q) => q !== p);
+  }
+  // A friend's worm swallowed one of them (or smashed a thumper). True if it was here.
+  netAte(uid, foe) {
+    const t = this.thumpers.find((q) => !q.net && !q.removed && q.uid === uid);
+    if (t) { this.smash(t); return true; }
+    const p = this.people.find((q) => !q.net && !q.dead && q.uid === uid);
+    if (!p) return false;
+    this.lost(p); this.people = this.people.filter((q) => q !== p);
+    const w = foe && foe.worm;
+    if (w) for (const q of this.people) if (!q.dead && q.state === 'out' && q.mode !== 'flee' && !q.onRock && !q.riding && Math.hypot(q.x - p.x, q.z - p.z) < 200) q.startFlee(this, { x: w.head.x, z: w.head.z, len: w.len, w });
+    return true;
+  }
+  // Two of them have leapt onto a worm in a friend's game: that game has them now.
+  netMounted(tu, h, g) {
+    const t = this.thumpers.find((q) => !q.net && !q.removed && q.uid === tu), o = t && t.outing;
+    const two = this.people.filter((p) => !p.net && (p.uid === h || p.uid === g));
+    for (const p of two) this.lost(p);
+    this.people = this.people.filter((p) => !p.dead);
+    if (o) { o.aborted = true; for (const p of o.members) if (!p.dead && p.state === 'out') p.goHome(); }
+    if (t) this.smash(t);
+  }
+  // …or missed, and they scatter.
+  netScatter(tu, foe) {
+    const t = this.thumpers.find((q) => !q.net && !q.removed && q.uid === tu), w = foe && foe.worm;
+    if (!t || t.rolled) return;
+    const ready = this.party(t); t.rolled = true;
+    if (t.outing) t.outing.aborted = true;
+    if (w) for (const p of ready) p.startFlee(this, { x: w.head.x, z: w.head.z, len: w.len, w });
+  }
+  // A guest: riders who've got off go back to the host's game.
+  netGiveBack(send) {
+    for (const p of this.people) {
+      if (p.net || p.riding || p.dead) continue;
+      if (p.home && p.home.people) p.home.people = p.home.people.filter((q) => q !== p);
+      if (p.state === 'inside') { p.dead = true; p.dispose(); continue; }
+      send({ a: 'back', p: [p.uid, r2(p.x), r2(p.z), p.spear ? 1 : 0, p.home ? p.home.key : ''], fl: p.mode === 'flee' ? 1 : 0 });
+      p.net = heard(null, p.x, p.y, p.z); p.net.yaw = p.yaw; p.net.crouch = 0; p.from = 'host'; p.keepT = performance.now() + 2000;
+    }
+    this.people = this.people.filter((p) => !p.dead);
+  }
+  netBack(e, fl, foe) {
+    const h = this.homes.get(e[4]) || [...this.homes.values()].sort((a, b) => Math.hypot(a.x - e[1], a.z - e[2]) - Math.hypot(b.x - e[1], b.z - e[2]))[0];
+    if (!h || typeof e[0] !== 'string' || !Number.isFinite(e[1]) || !Number.isFinite(e[2])) return;
+    for (const q of this.people) if (q.uid === e[0]) { if (!q.net) return; q.dead = true; q.dispose(); }   // (how they were drawn while riding)
+    this.people = this.people.filter((q) => !q.dead);
+    const p = new Person(this, h, false); p.setSpear(!!e[3]); p.uid = e[0];
+    p.x = e[1]; p.z = e[2]; p.y = groundAt(p.x, p.z); p.state = 'out'; p.wentOut = true; p.onRock = surfaceInfo(p.x, p.z).rock; p.mesh.root.visible = true;
+    h.people.push(p); this.people.push(p);
+    const w = foe && foe.worm;
+    if (fl && w) p.startFlee(this, { x: w.head.x, z: w.head.z, len: w.len, w }); else p.goHome(true);
+  }
+  netDropPuppets() {
+    for (const p of this.people) if (p.net) { p.dead = true; p.dispose(); }
+    this.people = this.people.filter((p) => !p.dead);
+  }
+  // Start afresh: the host's people take over from yours, or yours come back.
+  netReset() {
+    for (const r of this.rides) if (!r.done) r.end(false);
+    this.rides = [];
+    for (const p of this.people) p.dispose();
+    for (const t of this.thumpers) if (!t.removed) t.dispose();
+    this.people = []; this.thumpers = [];
+    for (const h of this.homes.values()) this.dropHome(h);
+    this.homes.clear(); this.checkT = 0;
   }
 
   // ---------------------------------------------------------------- riding
@@ -853,7 +1032,7 @@ export class SandFolk {
       cands.push({ who: P, player: true, w: P.worm, speed: P.speed, L: P.worm.L });
     const RV = this.world.rivals;
     if (RV) for (const r of RV.list) {
-      if (r.removed || r.ridden || r.isDeep || r.worm.len < RIDE_LEN || ['eaten', 'beaten'].includes(r.state) || r.restT > 0) continue;
+      if (r.removed || r.remote || r.ridden || r.isDeep || r.worm.len < RIDE_LEN || ['eaten', 'beaten'].includes(r.state) || r.restT > 0) continue;
       cands.push({ who: r, player: false, w: r.worm, speed: r.speed, L: r.L });
     }
     if (!cands.length) return;
@@ -863,7 +1042,7 @@ export class SandFolk {
       for (const c of cands) {
         const h = c.w.head;
         if (Math.hypot(h.x - t.x, h.z - t.z) > c.w.R * 1.5 + 8) continue;
-        const ready = o && !o.aborted ? o.members.filter((p) => p.state === 'out' && !p.dead && !p.mode && !p.riding) : [];
+        const ready = this.party(t);
         if (t.rolled || ready.length < 2 || c.speed < cruiseSpeed(c.L) * 0.5) {
           // Nobody to ride it: a wild worm that reaches the thumper just smashes it
           // (yours is smashed when your mouth reaches it, in worm()).
@@ -874,7 +1053,7 @@ export class SandFolk {
         if (Math.random() < RIDE_CHANCE) this.mount(c, t, o, ready);
         else {
           // Missed: they scatter.
-          o.aborted = true;
+          if (t.net) this.world.share.toHost({ a: 'scatter', t: t.uid }); else o.aborted = true;
           for (const p of ready) p.startFlee(this, { x: h.x, z: h.z, len: c.w.len, w: c.w });
           if (!c.player) this.smash(t);
           if (c.player) P.say('Sand folk were waiting by the thumper! They scatter as you burst through.', 3);
@@ -887,6 +1066,13 @@ export class SandFolk {
   mount(c, t, o, ready) {
     // The tail rider carries the goad (a spear-carrier if there is one).
     const tail = ready.find((p) => p.spear) || ready[1], hook = ready.find((p) => p !== tail);
+    if (t.net) {
+      // They're the host's: this game takes over the two on the worm's back.
+      this.world.share.toHost({ a: 'mount', t: t.uid, h: hook.uid, g: tail.uid });
+      this.world.share.gone.set(t.uid, performance.now());
+      for (const p of [hook, tail]) p.net = null;
+      t.net = false; o = { aborted: true, members: [], left() {} };
+    }
     o.aborted = true;
     for (const p of [hook, tail]) { o.left(p); p.outing = null; p.mode = null; p.plan = []; p.crouch = 0; }
     for (const p of o.members) if (!p.dead && p.state === 'out') p.goHome();
@@ -911,6 +1097,7 @@ export class SandFolk {
 
   smash(t) {
     t.dispose();
+    if (t.net) this.world.share.ate(t);
     const S = this.world.sand;
     for (let k = 0; k < 18; k++) S.emit(t.x + rnd(-0.3, 0.3), t.y + 0.3, t.z + rnd(-0.3, 0.3), rnd(-2, 2), rnd(1, 3), rnd(-2, 2), rnd(0.6, 1.2), 0.06, 0.3, 0.6, cDust, 1.5, -6);
   }
@@ -945,6 +1132,7 @@ export class SandFolk {
       if (t.removed || Math.hypot(t.x - mx, t.z - mz) > R * 1.2 + 0.5 || !low(t.y, 1.2)) continue;
       const xp = Math.round(xpNeeded(w.L) / 10);
       P.xp += xp; t.dispose();
+      if (t.net) this.world.share.ate(t);
       const S = this.world.sand;
       for (let k = 0; k < 18; k++) S.emit(t.x + rnd(-0.3, 0.3), t.y + 0.3, t.z + rnd(-0.3, 0.3), rnd(-2, 2), rnd(1, 3), rnd(-2, 2), rnd(0.6, 1.2), 0.06, 0.3, 0.6, cDust, 1.5, -6);
       this.world.sparks.emit(t.x, t.y + 0.5, t.z, 0, 1, 0, 0.3, 0.3, 0.05, 0.8, new THREE.Color('#ffd08f'), 1);
@@ -958,7 +1146,8 @@ export class SandFolk {
       // Swallowed.
       p.dead = true; p.state = 'inside'; p.mesh.root.visible = false; p.dispose();
       if (p.outing) p.outing.left(p);
-      p.home.people = p.home.people.filter((q) => q !== p);
+      if (p.home) p.home.people = p.home.people.filter((q) => q !== p);
+      if (p.net) this.world.share.ate(p);   // (the host's: tell it)
       const xp = Math.max(1, Math.round(xpNeeded(w.L) / 6 * foodK(w)));
       P.xp += xp; this.eaten++;
       P.snack = { t: 0, u: 0.04, amt: clamp(0.3 / (w.D * 2.5), 0.12, 0.4) };
