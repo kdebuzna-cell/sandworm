@@ -143,7 +143,8 @@ export class PvP {
       const P2 = this.player;
       if (P2.stage === 'worm' && P2.worm) P2.xp += xpForLevels(P2.worm.L, RIVAL_LEVELS);
       const sc = this.settle(f, true, true);
-      P2.rewardNote = `You beat ${name}! +${RIVAL_LEVELS} levels. You can't hurt each other for a minute now.${sc ? ` Once you've healed, the fight will leave you ${sc === 1 ? 'a scar' : sc + ' scars'}.` : ''}`;
+      const Ln = this.world.lands, land = Ln && Ln.takeFrom && m.land !== undefined ? Ln.takeFrom(m.land) : '';   // their land, now yours
+      P2.rewardNote = `You beat ${name}! +${RIVAL_LEVELS} levels.${land} You can't hurt each other for a minute now.${sc ? ` Once you've healed, the fight will leave you ${sc === 1 ? 'a scar' : sc + ' scars'}.` : ''}`;
       P2.say(P2.rewardNote, 6);
     }
   }
@@ -156,9 +157,10 @@ export class PvP {
     const o = this.net && this.net.wormPlayers().find((q) => q.id === id);
     if (o) { const a = bearing(o.head.x, o.head.z, P.worm.head.x, P.worm.head.z); P.kickX = Math.sin(a) * (6 + P.worm.L); P.kickZ = Math.cos(a) * (6 + P.worm.L); }
     f.truce = TRUCE;
-    if (this.net) this.net.sendTo(id, { k: 'beat' });
+    const Ln = this.world.lands, w = o ? o.head : P.worm.head, lost = Ln && Ln.loseTo ? Ln.loseTo(id, w.x, w.z) : null;   // one of your lands goes with it
+    if (this.net) this.net.sendTo(id, lost === null ? { k: 'beat' } : { k: 'beat', land: lost });
     const sc = this.settle(f, true);
-    P.say(`${name} beat you (−${Math.round(loss)} growth). Swim away and recover: you can't hurt each other for a minute.${sc ? ` Once you've healed, the fight will leave you ${sc === 1 ? 'a scar' : sc + ' scars'}.` : ''}`, 6);
+    P.say(`${name} beat you (−${Math.round(loss)} growth)${lost === null ? '' : ` and took ${Ln.name(lost)} from you`}. Swim away and recover: you can't hurt each other for a minute.${sc ? ` Once you've healed, the fight will leave you ${sc === 1 ? 'a scar' : sc + ' scars'}.` : ''}`, 6);
   }
 
   // The fight's over: its blows leave scars (how many, see addScars). Returns how many.
