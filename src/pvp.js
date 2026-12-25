@@ -157,7 +157,7 @@ export class PvP {
     const o = this.net && this.net.wormPlayers().find((q) => q.id === id);
     if (o) { const a = bearing(o.head.x, o.head.z, P.worm.head.x, P.worm.head.z); P.kickX = Math.sin(a) * (6 + P.worm.L); P.kickZ = Math.cos(a) * (6 + P.worm.L); }
     f.truce = TRUCE;
-    const Ln = this.world.lands, w = o ? o.head : P.worm.head, lost = Ln && Ln.loseTo ? Ln.loseTo(id, w.x, w.z) : null;   // one of your lands goes with it
+    const Ln = this.world.lands, lost = o && Ln && Ln.loseTo ? Ln.loseTo(id, o.head.x, o.head.z) : null;   // the land they're in, if it was yours
     if (this.net) this.net.sendTo(id, lost === null ? { k: 'beat' } : { k: 'beat', land: lost });
     const sc = this.settle(f, true);
     P.say(`${name} beat you (−${Math.round(loss)} growth)${lost === null ? '' : ` and took ${Ln.name(lost)} from you`}. Swim away and recover: you can't hurt each other for a minute.${sc ? ` Once you've healed, the fight will leave you ${sc === 1 ? 'a scar' : sc + ' scars'}.` : ''}`, 6);

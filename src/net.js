@@ -304,7 +304,7 @@ export class Net {
     if (!this.avatars.has(from)) return;   // only players you can see
     if (m.k === 'mate') { if (this.world.mating) this.world.mating.fromPlayer(from, m); }
     else if (['kids', 'claim', 'kidOK', 'kidNo'].includes(m.k)) { if (this.world.brood && this.world.brood.fromPlayer) this.world.brood.fromPlayer(from, m, this.avatars.get(from).name); }   // young shared by two player parents
-    else if (m.k === 'lands') { if (this.world.lands && this.world.lands.fromPlayer) this.world.lands.fromPlayer(from, m); }   // the lands they hold (lands.js)
+    else if (['lands', 'siege', 'siegeEnd', 'siegeDone', 'landYours'].includes(m.k)) { if (this.world.lands && this.world.lands.fromPlayer) this.world.lands.fromPlayer(from, m); }   // the lands they hold (lands.js)
     else if (this.world.pvp) this.world.pvp.fromPlayer(from, m);
   }
   // Another player's worm, if they're a worm: { id, name, a, s, head, R, L, sex }.
