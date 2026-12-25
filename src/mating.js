@@ -144,7 +144,9 @@ export class Mating {
     if (!adult(P.worm.L)) { P.say(`You're too young to mate: grow to ${MATE_MIN_M} m long first (you're ${bodyLength(P.worm.L)} m).`, 4); return; }
     P.dancing = true; this.hintT = 6;
     for (const r of this.rivals.list) r.watchT = 0;
-    const other = P.sex === 'F' ? 'male (blue M)' : 'female (pink F)';
+    // (a guest's wild worms live in the host's game, so only players and mates can answer)
+    const net = this.world.net, guest = net && net.online && net.mode === 'guest';
+    const other = guest ? `${P.sex === 'F' ? 'male' : 'female'} player` : P.sex === 'F' ? 'male (blue M)' : 'female (pink F)';
     // Dancing back for your mate (pairs are for life), or for your mate who's ready.
     const sr = this.suitorR, ph = P.worm.head, dTo = (o) => Math.hypot(o.head.x - ph.x, o.head.z - ph.z);
     // The nearest wild worm of the other sex, grown and close enough to see you: if it's nearer than your mate, it's the one likely to answer.
@@ -164,7 +166,7 @@ export class Mating {
       P.say(`You rear up and dance, but ${why}. Another ${other} about your size, close enough to see you, may answer instead. K again to stop.`, 6);
       return;
     }
-    P.say(`You rear up and dance! A ${other} about your size, close enough to see you, may answer. K again to stop.`, 5);
+    P.say(`You rear up and dance! A ${other} about your size, close enough to see you, may answer.${guest ? ' (Wild worms only answer the host.)' : ''} K again to stop.`, 5);
   }
 
   // A male sets out to court you.
@@ -236,6 +238,7 @@ export class Mating {
     this.updateDuel(dt);
     this.updateMate(dt);
     this.updateContest(dt);
+    this.updateWatching();
   }
 
   face(a, b) { const dx = b.x - a.x, dz = b.z - a.z, l = Math.hypot(dx, dz) || 1; return { x: dx / l, z: dz / l }; }
@@ -779,6 +782,46 @@ export class Mating {
     P.say(`Before she can answer, a rival male (M, ${bodyLength(m.L)} m) charges in to fight you for her! Beat him and she'll almost surely (95%) dance with you.`, 7);
     return true;
   }
+  // Fighting another male player with a wild female near: she stops to watch,
+  // and the winner has won her, as with a wild rival (user, 2026-12-26). Only
+  // in the host's game: a guest's wild worms live there, not here.
+  updateWatching() {
+    const P = this.player, net = this.world.net, pv = this.world.pvp, W = this.watching;
+    if (!W && (!net || !net.online || net.mode === 'guest')) return;
+    if (W) {
+      const f = W.f, foe = pv.foes.get(W.id);
+      if (f.removed || f.state !== 'await') { this.watching = null; return; }
+      if (P.stage === 'worm' && !P.dead && foe && pv.t - Math.max(foe.lastHit, foe.attackedT) < 20) return;
+      this.watching = null;   // nobody won
+      f.setState('roam'); f.cooldown = 60;
+      P.say('The fight stopped with no winner, so the female watching swims off.', 4);
+      return;
+    }
+    if (P.sex !== 'M' || P.stage !== 'worm' || !P.worm || P.dead || !adult(P.worm.L) || this.contest || this.pair || this.ppair || !pv.fighting()) return;
+    const o = net.wormPlayers().find((q) => { const e = pv.foes.get(q.id); return q.sex === 'M' && e && e.truce <= 0 && pv.t - Math.max(e.lastHit, e.attackedT) < 10; });
+    if (!o) return;
+    let f = null, bd = this.courtRange();
+    for (const r of this.rivals.list) {
+      if (r.removed || r.remote || r.child || r.giant || r.myMate || r.sex !== 'F' || r.state !== 'roam' || r.flee || r.ridden || r.trapped || r.courtCD > 0 || !adult(r.L) || !similar(r.L, P.worm.L)) continue;
+      const d = this.dist(r);
+      if (d < bd) { bd = d; f = r; }
+    }
+    if (!f) return;
+    f.setState('await'); f.contestWon = false;
+    this.watching = { f, id: o.id };
+    P.say(`A female stops to watch you fight ${o.name}. Beat him and she'll almost surely (95%) dance with you.`, 5);
+  }
+  // The fight with player `id` is decided. Returns a line for the message ('' if no female was watching).
+  playerFight(id, won) {
+    const W = this.watching;
+    if (!W || W.id !== id) return '';
+    this.watching = null;
+    const f = W.f;
+    if (f.removed || f.state !== 'await') return '';
+    if (won) { f.contestWon = true; f.t = 0; return ' She saw it all: dance for her now (K), 95% chance she says yes.'; }
+    f.setState('roam'); f.courtCD = 300; f.cooldown = 60;
+    return ' The female who was watching swims off.';
+  }
   updateContest(dt) {
     const C = this.contest, P = this.player, mgr = this.rivals;
     if (!C) return;
@@ -929,7 +972,8 @@ export class Mating {
     }
     if (P.dancing) {
       const t = this.target;
-      const n = (P.scars || []).length;
+      const n = (P.scars || []).length, net = this.world.net;
+      if (!t && net && net.online && net.mode === 'guest') return `<b style="color:#ffb3d9">Dancing</b> (K to stop)<br><span class="dim">Another player can dance back. Wild worms only answer the host</span><br>`;
       return `<b style="color:#ffb3d9">Dancing</b> (K to stop)${t ? (t.state === 'inspect' ? `: she's circling you, looking you over: ${Math.round(Math.min(1, Math.abs(t.insSwept || 0) / (Math.PI * 2 * 0.9)) * 100)}%` : `: a ${t.sex === 'F' ? 'female' : 'male'} is watching${t.watchT > 0 ? '…' : ''}`) : ''}<br>` +
         (this.territorial(t) ? `<span class="dim">Chance of a yes: ${Math.round(this.chance(t) * 100)}% (${t.sex === 'F' ? 'she' : 'he'}'s fighting you: ${P.sex === 'F' ? 15 : 5}%${n ? ` + ${n * 5}% for your ${n} scar${n > 1 ? 's' : ''}` : ', +5% for each scar'}${this.mutBonus() ? ', +10% for your mutation' : ''})</span><br>`
         : P.sex === 'F' ? '<span class="dim">Chance of a yes: 100% (a male never turns down a female who dances for him)</span><br>'

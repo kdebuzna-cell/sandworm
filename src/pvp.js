@@ -137,6 +137,13 @@ export class PvP {
       if (m.kind === 'clash') f.hitCD = Math.max(f.hitCD, 0.8);   // (so you don't count the same clash twice)
       const text = m.kind === 'clash' ? `Heads clash with ${name}!` : m.kind === 'burst' ? `${name} bursts up into you from below!` : `${name} rams you!`;
       this.take(id, clamp(m.n, 0, 60), m.yaw, clamp(m.kick, 0, 400), m.hx, m.hz, text);
+    } else if (m.k === 'fightSeen') {
+      // Two male players fought, and this one lost to `win`: you (a female) saw it, if you were near.
+      const w = this.net.avatars.get(m.win), l = this.net.avatars.get(id), M = this.world.mating;
+      if (!w || !l || P.sex !== 'F' || P.stage !== 'worm' || !P.worm || P.dead || !M) return;
+      const h = P.worm.head, d = Math.hypot(w.pos.x - h.x, w.pos.z - h.z);
+      if (d > M.courtRange()) return;
+      P.say(`${w.name} beat ${l.name} in a fight ${Math.round(d)} m from you! If you like the winner, dance (K) close to him.`, 7);
     } else if (m.k === 'beat') {
       // You won.
       f.truce = TRUCE;
@@ -144,7 +151,8 @@ export class PvP {
       if (P2.stage === 'worm' && P2.worm) P2.xp += xpForLevels(P2.worm.L, RIVAL_LEVELS);
       const sc = this.settle(f, true, true);
       const Ln = this.world.lands, land = Ln && Ln.takeFrom && m.land !== undefined ? Ln.takeFrom(m.land) : '';   // their land, now yours
-      P2.rewardNote = `You beat ${name}! +${RIVAL_LEVELS} levels.${land} You can't hurt each other for a minute now.${sc ? ` Once you've healed, the fight will leave you ${sc === 1 ? 'a scar' : sc + ' scars'}.` : ''}`;
+      const M = this.world.mating, her = M && M.playerFight ? M.playerFight(id, true) : '';   // a female who watched
+      P2.rewardNote = `You beat ${name}! +${RIVAL_LEVELS} levels.${land}${her} You can't hurt each other for a minute now.${sc ? ` Once you've healed, the fight will leave you ${sc === 1 ? 'a scar' : sc + ' scars'}.` : ''}`;
       P2.say(P2.rewardNote, 6);
     }
   }
@@ -160,7 +168,10 @@ export class PvP {
     const Ln = this.world.lands, lost = o && Ln && Ln.loseTo ? Ln.loseTo(id, o.head.x, o.head.z) : null;   // the land they're in, if it was yours
     if (this.net) this.net.sendTo(id, lost === null ? { k: 'beat' } : { k: 'beat', land: lost });
     const sc = this.settle(f, true);
-    P.say(`${name} beat you (−${Math.round(loss)} growth)${lost === null ? '' : ` and took ${Ln.name(lost)} from you`}. Swim away and recover: you can't hurt each other for a minute.${sc ? ` Once you've healed, the fight will leave you ${sc === 1 ? 'a scar' : sc + ' scars'}.` : ''}`, 6);
+    const M = this.world.mating, her = M && M.playerFight ? M.playerFight(id, false) : '';   // a female who watched
+    // Two males: any female player near enough hears who won.
+    if (o && P.sex === 'M' && o.sex === 'M') for (const q of this.net.wormPlayers()) if (q.sex === 'F') this.net.sendTo(q.id, { k: 'fightSeen', win: id });
+    P.say(`${name} beat you (−${Math.round(loss)} growth)${lost === null ? '' : ` and took ${Ln.name(lost)} from you`}.${her} Swim away and recover: you can't hurt each other for a minute.${sc ? ` Once you've healed, the fight will leave you ${sc === 1 ? 'a scar' : sc + ' scars'}.` : ''}`, 6);
   }
 
   // The fight's over: its blows leave scars (how many, see addScars). Returns how many.
