@@ -627,10 +627,10 @@ export class ConvoyManager {
     world.thopterPadCursor = 0;
   }
 
-  spawn() {
+  spawn(to = null) {   // (to: a field to go for, such as a spice bloom)
     const pad = CARRIER_PADS.find((p) => !p.busy);
     if (!pad) return null;
-    const field = this.world.fields.nearestFree(pad.x, pad.z);
+    const field = to || this.world.fields.nearestFree(pad.x, pad.z);
     if (!field) return null;
     const n = 2 + Math.floor(Math.random() * 7);   // 2–8 escorts
     const c = new Convoy(this.world, pad, field, n);

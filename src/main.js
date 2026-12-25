@@ -24,6 +24,9 @@ import { Mating } from './mating.js';
 import { Brood } from './brood.js';
 import { Net } from './net.js';
 import { PvP } from './pvp.js';
+import { Lands } from './lands.js';
+import { DesertEvents } from './events.js';
+import { FightUI } from './fightui.js';
 import { Patrols } from './patrols.js';
 import { Sound } from './audio.js';
 import { readSave, writeSave, clearSave, applySave, describe as describeSave, canSave } from './save.js';
@@ -96,6 +99,9 @@ world.rivals = new Rivals(world, player);
 world.pits = new Pits(world, material, uPits);
 world.folk = new SandFolk(world, uCaves);
 world.swarm.pits = world.pits;
+world.lands = new Lands(world, player);           // lands to win and hold (lands.js)
+world.events = new DesertEvents(world, player);   // spice blooms and falling stars (events.js)
+const fightUI = new FightUI(world, player);       // arrows toward your attacker (fightui.js)
 world.threats.push(player);
 let playing = true, lastStage = 'plankton', lastL = null, zoomTo = 0;
 const input = { dirYaw: null, f: 0, r: 0, sprint: false, action: false, hold: false, dive: false, lurk: false, surf: false };
@@ -402,7 +408,7 @@ function updateRig(dt) {
   camera.position.y += rig.lift;
   if (camera.position.y < below) camera.position.y = below;
   // A short jolt when your worm bursts out of the sand or slams back in.
-  const sh = playing && !follow && player.stage === 'worm' ? Math.min(1, player.shake || 0) : 0;
+  const sh = playing && (!follow || follow === player) && player.stage === 'worm' ? Math.min(1.5, player.shake || 0) : 0;
   if (sh > 0.01) {
     const t = performance.now() / 1000, amp = sh * sh * rig.dist * 0.012;
     camera.position.x += Math.sin(t * 37) * amp; camera.position.y += Math.sin(t * 43 + 1) * amp; camera.position.z += Math.sin(t * 31 + 2) * amp;
@@ -574,7 +580,7 @@ function playerHud() {
     const md = Math.hypot(mate.head.x - p.x, mate.head.z - p.z);
     s += `<b style="color:#c89bff">Your mate</b> ${sexBadge(mate.sex)} (${bodyLength(mate.L)} m): ${md >= 1000 ? (md / 1000).toFixed(1) + ' km' : Math.round(md) + ' m'} ${compass(mate.head.x - p.x, mate.head.z - p.z)}, ${world.rivals.doing(mate)}<br>`;
   }
-  s += world.patrols.status() + world.pvp.status() + world.mating.status() + world.brood.status();
+  s += world.lands.status() + world.events.status() + world.patrols.status() + world.pvp.status() + world.mating.status() + world.brood.status();
   s += `Stamina ${bar(p.stamina, '#c9b8ff')} <b>${kmh}</b> km/h<br>`;
   const ws = p.tremorNear(1500);
   if (ws) s += `<b style="color:#ffb27a">Tremor</b>: a giant ${Math.round(ws.d)} m away<br>`;
@@ -652,6 +658,7 @@ function tuneSharpness(raw) {
 const HINTS = [
   { id: 'deep', when: (P) => P.stage === 'worm' && P.deep, text: 'You\'re deep under the sand. Here you can circle tightly to dig a funnel pit (U turns that off), press Space to launch up out of the sand, or C to come up under whatever is above you and gulp it.' },
   { id: 'len8', when: (P, m) => m >= 8, text: 'You\'re 8 m long: big enough to swallow sand folk and soldiers on foot when they\'re out on the sand.' },
+  { id: 'lands', when: (P, m) => m >= 10 && world.lands.on && !!world.lands.holder, text: 'This land has a holder: the worm with the gold crown on the map. Beat that worm and the land is yours, and you grow 10% faster in it.' },
   { id: 'len20', when: (P, m) => m >= 20, text: 'You\'re 20 m long: you can now swallow a whole jeep, crew and all.' },
   { id: 'len30', when: (P, m) => m >= 30, text: 'You\'re 30 m long: sand folk can ride you now. A thumper beating the sand calls worms: charge it and they may climb on.' },
   { id: 'len40', when: (P, m) => m >= 40, text: (P) => `You're 40 m long: you can court now. Near a worm of the other gender about your size, press K to dance.${P.sex === 'F' ? ' After mating, dive (Z) and press G to lay your eggs.' : ''}` },
@@ -822,6 +829,8 @@ function step(dt, now, live) {
     world.pvp.update(dt);
     world.patrols.update(dt, rig);
     world.brood.update(dt);
+    world.lands.update(dt);
+    world.events.update(dt);
     // New body, new view: ease the camera to suit the size.
     if (player.stage !== lastStage || (player.worm && player.worm.L !== lastL)) {
       lastStage = player.stage; lastL = player.worm && player.worm.L;
@@ -845,6 +854,7 @@ function step(dt, now, live) {
   world.water.update({ x: cx, z: cz });
   carpet.update(dt, cx, cz, playing && player.stage === 'worm' ? 1 : 0);
   updateSenseArrow();
+  fightUI.update(dt, rig, playing && (!follow || follow === player));
   animateKit(t);
   base.update(t);
   world.worms.update(dt, rig, uSeismic.value > 0.5);
@@ -865,7 +875,7 @@ function step(dt, now, live) {
   if ((minimapTimer -= dt) <= 0 || minimap.sense) {
     const slow = minimapTimer <= 0;
     if (slow) minimapTimer = 0.25;
-    minimap.seismic = uSeismic.value > 0.5; minimap.storms = world.weather.list; minimap.brood = world.brood; minimap.player = player; minimap.rivals = world.rivals.list; minimap.players = net.mapDots(); minimap.patrols = world.patrols.mapDots(); minimap.senseSpan = player.stage === 'worm' ? WORM_SENSE_SPAN : player.stage === 'maker' ? 1200 : 400; minimap.draw(rig);
+    minimap.seismic = uSeismic.value > 0.5; minimap.storms = world.weather.list; minimap.brood = world.brood; minimap.lands = world.lands; minimap.events = world.events; minimap.player = player; minimap.rivals = world.rivals.list; minimap.players = net.mapDots(); minimap.patrols = world.patrols.mapDots(); minimap.senseSpan = player.stage === 'worm' ? WORM_SENSE_SPAN : player.stage === 'maker' ? 1200 : 400; minimap.draw(rig);
     if (slow && playing) scalePanel.update(player);
   }
   renderer.render(scene, camera);
@@ -936,7 +946,7 @@ function lifeRows(st) {
   if (n('people')) eaten.push(`${n('people')} ${n('people') > 1 ? 'people' : 'person'}`);
   if (n('vehicles')) eaten.push(`${n('vehicles')} vehicle${n('vehicles') > 1 ? 's' : ''}`);
   return [['Biggest', st.best ? `${st.best} m` : '—'], ['Time as a worm', playTime(st.time)], ['Eaten', eaten.join(', ') || 'nothing big yet'],
-    ['Harvesters wrecked', n('harvesters')], ['Fights won', n('wins')], ['Young hatched', n('young')], ['Young grown up', n('grown')]];
+    ['Harvesters wrecked', n('harvesters')], ['Fights won', n('wins')], ['Most lands held', n('lands') + (n('ruler') ? ' (ruled the desert)' : '')], ['Young hatched', n('young')], ['Young grown up', n('grown')]];
 }
 // One worm of the family line, for the tree.
 function lifeSummary(P, cause) {
@@ -1155,7 +1165,7 @@ document.getElementById('btn-new').onclick = () => { const all = slotSaves(), e 
 document.getElementById('slots-back').onclick = () => { if (slotCards) { slotCards.destroy(); slotCards = null; } homePanel('home-main'); };
 document.getElementById('btn-back').onclick = () => openSlots(newSlot - 1);
 for (const [id, sex] of [['btn-male', 'M'], ['btn-female', 'F']]) document.getElementById(id).onclick = () => {
-  clearSave(newSlot); player.sex = sex; player.passive = false; player.genes = freshGenes(); player.young = false; startGame(null, newSlot);
+  clearSave(newSlot); player.sex = sex; player.lands = null; player.passive = false; player.genes = freshGenes(); player.young = false; startGame(null, newSlot);
   player.say(`You are a ${sex === 'F' ? 'female' : 'male'} worm larva among the sand plankton. Bask in the sun and eat mineral grains to grow.`, 8);
 };
 // Play with friends (net.js): host a room or join one with its code.

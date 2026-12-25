@@ -121,6 +121,14 @@ export class Minimap {
       g.beginPath(); g.moveTo(SIZE / 2, SIZE / 2); g.lineTo(px, pz); g.globalAlpha = 0.4; g.stroke(); g.globalAlpha = 1;
     }
     g.restore();
+    // Who holds this land, a challenger, a bloom or falling star: on the rim if it's further off.
+    const spot = (x, z) => {
+      const dx = (x - cx) * k, dz = (z - cz) * k, c = Math.cos(turn), n = Math.sin(turn);
+      const X = dx * c - dz * n, Y = dx * n + dz * c, q = Math.min(1, (SIZE / 2 - 9) / Math.max(1e-6, Math.hypot(X, Y)));
+      return { x: SIZE / 2 + X * q, y: SIZE / 2 + Y * q };
+    };
+    if (this.lands) this.lands.drawSense(g, spot);
+    if (this.events) this.events.drawSense(g, spot);
     // You: an arrow pointing the way you face (always up).
     g.fillStyle = '#ffffff'; g.strokeStyle = '#000'; g.lineWidth = 1;
     g.beginPath(); g.moveTo(SIZE / 2, SIZE / 2 - 7); g.lineTo(SIZE / 2 + 5, SIZE / 2 + 5); g.lineTo(SIZE / 2, SIZE / 2 + 2); g.lineTo(SIZE / 2 - 5, SIZE / 2 + 5); g.closePath(); g.fill(); g.stroke();
@@ -209,6 +217,8 @@ export class Minimap {
         g.beginPath(); g.arc(this.toMap(y.x), this.toMap(y.z), y.stage === 'worm' ? 2.8 : y.stage === 'sandling' ? 2 : 1.4, 0, Math.PI * 2); g.fill(); g.stroke();
       }
     }
+    if (this.lands) this.lands.drawMap(g, (v) => this.toMap(v), SIZE);
+    if (this.events) this.events.drawMap(g, (v) => this.toMap(v));
     // You.
     if (this.player && this.player.placed) {
       const px = this.toMap(this.player.x), pz = this.toMap(this.player.z);

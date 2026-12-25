@@ -757,7 +757,7 @@ export class Patrols {
           const q = w.spine[k], rr = (w.rad ? w.rad[k] : w.R) + 1.2;
           const u = l2 > 0 ? clamp(((q.x - x0) * sx + (q.y - y0) * sy + (q.z - z0) * sz) / l2, 0, 1) : 0;
           const cx = x0 + sx * u - q.x, cy = y0 + sy * u - q.y, cz = z0 + sz * u - q.z;
-          if (cx * cx + cy * cy + cz * cz < rr * rr) { this.rocketHit(w, k); done = true; }
+          if (cx * cx + cy * cy + cz * cz < rr * rr) { const l = Math.hypot(v.x, v.z) || 1; P.hitFrom = { x: p.x - v.x / l * 300, z: p.z - v.z / l * 300, t: 1.5 }; this.rocketHit(w, k); done = true; }
         }
       }
       const g = groundAt(p.x, p.z);
@@ -832,7 +832,7 @@ export class Patrols {
       const BR = CHARGE_BLAST + w.R * 1.5;
       if (near < BR) {
         const deep = !this.exposed(w, nk), n = P.maxHp * 0.4 * Math.pow(1 - Math.max(0, near) / BR, 0.7) * (deep ? 0.25 : 1) * P.tk('hide');
-        P.hp -= n; P.shake = Math.max(P.shake || 0, deep ? 0.6 : 1.1);
+        P.hp -= n; P.shake = Math.max(P.shake || 0, deep ? 0.6 : 1.1); P.hitFrom = { x: c.x, z: c.z, t: 1.3 };
         if (P.hp <= 0) { P.hp = 0; P.perish('An explosive charge blew you apart.'); continue; }
         P.say(deep ? `A charge goes off above you: the sand takes most of it (−${Math.round(n)} health).` : `A charge explodes against you! (−${Math.round(n)} health)`, 4);
       } else if (Math.hypot(c.x - w.head.x, c.z - w.head.z) < 200) P.shake = Math.max(P.shake || 0, 0.3);
@@ -887,6 +887,7 @@ export class Patrols {
   hit(b, q, rr, sizeK) {
     const P = this.player, n = b.dmg * sizeK * P.tk('hide'), g = Math.max(q.y + rr * 0.5, groundAt(q.x, q.z));
     P.hp -= n; this.hurtSum += n;
+    { const v = b.vel, l = Math.hypot(v.x, v.z) || 1; P.hitFrom = { x: q.x - v.x / l * 300, z: q.z - v.z / l * 300, t: 1 }; }   // the red arrow (fightui.js)
     for (let s = 0; s < 3; s++) this.world.sparks.emit(q.x, g, q.z, rnd(-8, 8), rnd(4, 10), rnd(-8, 8), 0.25, 0.6, 0.2, 0.9, cFlash, 2);
     if (P.hp <= 0) { P.hp = 0; this.hurtSum = 0; P.perish('The patrol\'s gunfire killed you.'); }
   }

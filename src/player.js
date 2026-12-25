@@ -816,6 +816,9 @@ export class Player {
     if (G.power >= G.need) { this.endGulp(true); return; }
     if (G.t >= G.dur) this.endGulp(false);
   }
+  heShe(g) { return g.sex === 'F' ? 'she' : g.sex === 'M' ? 'he' : 'it'; }
+  // How much faster you grow here: your own land (lands.js), a spice bloom (events.js).
+  groundBoost() { const W = this.world; return (W.lands ? W.lands.boost() : 1) * (W.events ? W.events.boost(this.x, this.z) : 1); }
   endGulp(free) {
     const G = this.gulped, h = G.g.head, L = this.worm.L;
     this.gulped = null; this.veil = 0.9; this.veilText = ''; this.gulpCD = 12; this.shake = 1;
@@ -828,7 +831,7 @@ export class Player {
       this.rebuildWorm(L, p.x, p.z);
       this.deep = false; this.hp = Math.max(1, this.hp - this.maxHp * 0.5); this.healWait = 8;
       const n = this.addScars({ taken: this.maxHp, hits: [], rivalR: gR * 0.35 });
-      this.say(`You tore your way out of the ${G.word || 'giant'}'s throat! It cost you half your health (${n} deep scars once you heal), but you're still ${bodyLength(L)} m long. Get away before it turns!`, 8);
+      this.say(`You tore your way out of the ${G.word || 'giant'}'s throat! It cost you half your health (${n} deep scars once you heal), but you're still ${bodyLength(L)} m long. Get away before ${this.heShe(G.g)} turns!`, 8);
       return;
     }
     // Digested: down to the level at half your length.
@@ -836,7 +839,7 @@ export class Player {
     let k = 1; while (levelSize(k + 1) <= half) k++;
     this.level = Math.min(was, k);
     this.rebuildWorm(levelSize(this.level), h.x, h.z);
-    this.die(`The ${G.word || 'giant'} swallowed you and you couldn't break free. Half digested, you slip out of its gut: down from level ${was} to ${this.level} (${bodyLength(L)} m to ${bodyLength(this.worm.L)} m).`);
+    this.die(`The ${G.word || 'giant'} swallowed you and you couldn't break free. Half digested, you slip out of ${G.g.sex === 'F' ? 'her' : G.g.sex === 'M' ? 'his' : 'its'} gut: down from level ${was} to ${this.level} (${bodyLength(L)} m to ${bodyLength(this.worm.L)} m).`);
   }
 
   safeSpotNear(x, z, rMin, rMax, minDepth = 6, waterOk = false) {
@@ -1284,7 +1287,7 @@ export class Player {
     this.foodHere = food(w.head.x, w.head.z);
     const fam = this.famBoost(L);   // a small worm in a big family funnel: a feast
     if (feeding && this.speed > 0.2) {
-      const gain = this.foodHere * 21 * Math.pow(L, 0.8) * (this.speed / cruiseSpeed(L)) * dt * foodK(w) * this.tk('glutton') * fam;
+      const gain = this.foodHere * 21 * Math.pow(L, 0.8) * (this.speed / cruiseSpeed(L)) * dt * foodK(w) * this.tk('glutton') * fam * this.groundBoost();
       this.xp += gain;
       if (this.foodHere > 0.3) this.richTime = (this.richTime || 0) + dt;   // rivals notice worms feeding well
       grazeWake(w.head.x, w.head.z, fx, fz, Math.max(2, R * 4), this.speed, dt);   // each pass takes about a third
@@ -1302,7 +1305,7 @@ export class Player {
       if (E > 0.005) {
         const k = Math.min(1, E / 0.3), take = (dt / 25) * k, t1 = Math.min(p.trapped, take);
         p.trapped -= t1; p.stir = Math.max(0, p.stir - (take - t1));
-        this.xp += 21 * 0.95 * Math.pow(L, 0.8) * k * dt * foodK(this.worm) * this.tk('glutton') * fam;   // a bit better than swimming through rich sand
+        this.xp += 21 * 0.95 * Math.pow(L, 0.8) * k * dt * foodK(this.worm) * this.tk('glutton') * fam * this.groundBoost();   // a bit better than swimming through rich sand
         if (k > 0.3) this.richTime = (this.richTime || 0) + dt;   // rivals notice a worm feeding well
         if (Math.random() < dt * 12 * k) {
           const a = Math.random() * 6.28, rr = R * rnd(1.5, 3);
