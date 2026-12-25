@@ -8,10 +8,10 @@
 //   spiny  – mineral grazers that stay plankton for life
 import * as THREE from 'three';
 import { surfaceInfo } from './terrain.js';
-import { plankton, minerals, food, graze, groundAt } from './ecology.js';
+import { minerals, food, graze, groundAt } from './ecology.js';
 import { larvaGeometry, sunPlanktonGeometry, sunPlanktonMaterial, mineralEaterGeometry, grainGeometry, critterMaterial } from './critters.js';
+import { rnd } from './util.js';
 
-const rnd = (a, b) => a + Math.random() * (b - a);
 const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), sc = new THREE.Vector3(), p3 = new THREE.Vector3();
 // Sun plankton lean their discs toward the sun (same sun as the scene light).
 const SUN = new THREE.Vector3(-0.55, 0.42, 0.72).normalize();
@@ -73,19 +73,19 @@ export class PlanktonSwarm {
     }
   }
 
-  update(dt, t) {
-    const R = this.radius;
+  update(dt) {
+    const R = this.radius, seen = this.visible;   // (too far off to see: they live on, undrawn)
     let budget = 120;
     const ex = this.toucher;
     for (const k of this.kinds) {
-      const { mesh, items } = k;
-      const fold = k.mesh.geometry.attributes.aFold;
+      const { mesh, items } = k, fold = mesh.geometry.attributes.aFold;
+      mesh.visible = seen;
       for (let i = 0; i < items.length; i++) {
         const it = items[i];
         const dx = it.x - this.cx, dz = it.z - this.cz;
         if (!it.live || dx * dx + dz * dz > R * R) {
           if (budget > 0) { budget--; this.spawn(k, it, it.live ? R * 0.75 : R * 0.2, R); }
-          if (!it.live) { m4.makeScale(0, 0, 0); mesh.setMatrixAt(i, m4); continue; }
+          if (!it.live) { if (seen) { m4.makeScale(0, 0, 0); mesh.setMatrixAt(i, m4); } continue; }
         }
         // Drift and wriggle.
         it.ph += dt * (2 + it.speed * 30);
@@ -96,35 +96,30 @@ export class PlanktonSwarm {
         if (sl) { it.x += sl.x; it.z += sl.z; }
         const g = groundAt(it.x, it.z);
         it.y = g + it.size * (k.name === 'sun' ? 0.02 : 0.08) - it.sink * it.size * 0.4 * (0.6 + 0.4 * Math.sin(it.ph * 0.2));
-        const wig = k.name === 'larva' ? Math.sin(it.ph * 3) * 0.35 : k.name === 'sun' ? 0 : Math.sin(it.ph) * 0.2;
-        e.set(k.name === 'sun' ? Math.sin(it.ph * 0.5) * 0.08 : 0, it.yaw + wig, k.name === 'spiny' ? it.ph * 0.3 : 0);
-        q.setFromEuler(e);
         if (fold) {
           // Shut when something big is close (you, or a passing worm's head), reopen slowly.
           let shut = false;
           if (ex) { const r = 0.25 + (ex.size || 0.3) * 1.5; const fx = it.x - ex.x, fz = it.z - ex.z; shut = fx * fx + fz * fz < r * r; }
           it.fold += ((shut ? 1 : 0) - it.fold) * Math.min(1, dt * (shut ? 6 : 0.8));
           fold.array[i] = it.fold;
-          q.premultiply(qLean);
         }
-        const s = this.visible ? it.size : 0;
-        m4.compose(p3.set(it.x, it.y, it.z), q, sc.set(s, s, s));
+        if (!seen) continue;
+        const wig = k.name === 'larva' ? Math.sin(it.ph * 3) * 0.35 : fold ? 0 : Math.sin(it.ph) * 0.2;
+        e.set(fold ? Math.sin(it.ph * 0.5) * 0.08 : 0, it.yaw + wig, k.name === 'spiny' ? it.ph * 0.3 : 0);
+        q.setFromEuler(e);
+        if (fold) q.premultiply(qLean);
+        m4.compose(p3.set(it.x, it.y, it.z), q, sc.setScalar(it.size));
         mesh.setMatrixAt(i, m4);
       }
       mesh.instanceMatrix.needsUpdate = true;
-      if (fold) fold.needsUpdate = true;
+      if (fold) fold.needsUpdate = true;   // (neither is sent to the graphics card until it's drawn)
     }
   }
 
   // Nearest live plankton within maxR of (x, z) (any kind).
   nearest(x, z, maxR) {
     let best = null, bd = maxR * maxR;
-    for (const it of this.extra) {
-      if (!it.live) continue;
-      const d = (it.x - x) ** 2 + (it.z - z) ** 2;
-      if (d < bd) { bd = d; best = it; }
-    }
-    for (const k of this.kinds) for (const it of k.items) {
+    for (const items of [this.extra, ...this.kinds.map((k) => k.items)]) for (const it of items) {
       if (!it.live) continue;
       const d = (it.x - x) ** 2 + (it.z - z) ** 2;
       if (d < bd) { bd = d; best = it; }
@@ -147,7 +142,6 @@ export class PlanktonSwarm {
     return n;
   }
 
-  count() { let n = 0; for (const k of this.kinds) for (const it of k.items) if (it.live) n++; return n; }
 }
 
 // ---------------------------------------------------------------- mineral grains

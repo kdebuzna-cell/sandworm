@@ -11,6 +11,7 @@
 // cost nobody land.
 import { surfaceInfo, HALF } from './terrain.js';
 import { bodyLength, cruiseSpeed } from './player.js';
+import { rnd, compass, far, esc } from './util.js';
 
 const S = 1350, W = Math.sqrt(3) * S;   // centre to corner, and flat side to flat side (m)
 const COLS = 21, ROWS = 24;            // odd rows sit half a hexagon to the right
@@ -23,12 +24,8 @@ const SECOND = ['Basin', 'Dunes', 'Flats', 'Reach', 'Hills', 'Expanse', 'Drift',
   'Bowl', 'March', 'Furrow', 'Slope', 'Stretch', 'Shelf', 'Verge'];
 const PLAYER_TINTS = ['90, 150, 255', '255, 110, 200', '255, 170, 60', '180, 110, 255', '80, 220, 220'];
 const clock = (t) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
-const esc = (t) => String(t || '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 const centre = (k) => { const r = Math.floor(k / COLS), c = k % COLS; return { x: -HALF + (c + (r & 1) / 2) * W, z: -HALF + r * 1.5 * S }; };
 const valid = (k) => Number.isInteger(k) && k >= 0 && k < COLS * ROWS;
-const rnd = (a, b) => a + Math.random() * (b - a);
-const compass = (dx, dz) => ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'][Math.round(((Math.atan2(dx, -dz) * 180) / Math.PI + 360) % 360 / 45) % 8];
-const far = (d) => (d >= 1000 ? (d / 1000).toFixed(1) + ' km' : Math.round(d) + ' m');
 
 export class Lands {
   constructor(world, player) {

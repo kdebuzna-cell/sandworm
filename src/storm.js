@@ -15,9 +15,8 @@
 import * as THREE from 'three';
 import { WIND } from './terrain.js';
 import { groundAt } from './ecology.js';
+import { rnd, clamp } from './util.js';
 
-const rnd = (a, b) => a + Math.random() * (b - a);
-const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const cDust = new THREE.Color('#c99a6c'), cDustDark = new THREE.Color('#a8774c');
 
 export function wormStorm(world, w, o) {

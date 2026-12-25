@@ -9,6 +9,7 @@ import { surfaceInfo } from './terrain.js';
 import { makeHarvester, makeCarrier, makeOrnithopter, HARVESTER_TOP, CARRIER_FRAME, WING_AMPLITUDE } from './models.js';
 import { CARRIER_PADS, THOPTER_PADS } from './base.js';
 import { glide, heard } from './share.js';
+import { rnd } from './util.js';
 
 const CRUISE_Y = 440;         // flight altitude: clears the tallest rock even with a harvester slung below
 const CARRY_SPEED = 75;
@@ -23,10 +24,8 @@ const dust = new THREE.Color('#c6956a');
 const spiceDust = new THREE.Color('#c0602a');
 const flash = new THREE.Color('#ffe4a0');
 const smoke = new THREE.Color('#3b3430'), fire = new THREE.Color('#ff9a3c'), sparkHot = new THREE.Color('#ffd27a');
-const rnd = (a, b) => a + Math.random() * (b - a);
 const HV_HALF_W = 31, HV_HALF_L = 62;   // the harvester's footprint, half width and half length (m)
 const v1 = new THREE.Vector3(), v2 = new THREE.Vector3(), v3 = new THREE.Vector3();
-const qa = new THREE.Quaternion(), ZF = new THREE.Vector3(0, 0, 1);
 
 const angleLerp = (a, b, t) => a + Math.atan2(Math.sin(b - a), Math.cos(b - a)) * t;
 const ground = (x, z) => surfaceInfo(x, z).surface;
@@ -83,7 +82,7 @@ class Ornithopter {
     this.world.shadows.remove(this.shadow);
   }
 
-  update(dt, t) {
+  update(dt) {
     const c = this.convoy;
     const threat = c.threat;
     let target = null, speed = THOPTER_SPEED, face = null;
@@ -130,6 +129,8 @@ class Ornithopter {
       if (this.pos.y < floor) { this.pos.y = floor; if (this.vel.y < 0) this.vel.y = 0; }
     }
 
+    const gy = ground(this.pos.x, this.pos.z);
+
     // Attitude: face the target or the direction of travel, bank into turns.
     const hs = Math.hypot(this.vel.x, this.vel.z);
     const prevYaw = this.yaw;
@@ -143,7 +144,7 @@ class Ornithopter {
     this.obj.rotation.set(this.pitch, this.yaw, this.bank);
 
     // Legs: folded under the belly in flight, let down for landing.
-    const h = this.pos.y - ground(this.pos.x, this.pos.z);
+    const h = this.pos.y - gy;
     const gearWant = this.mode === 'parked' || this.mode === 'landed' || (this.mode === 'landing' && h < 40) ? 1 : 0;
     if (gearWant !== this.gear) {
       this.gear += Math.sign(gearWant - this.gear) * Math.min(Math.abs(gearWant - this.gear), dt * 0.9);
@@ -162,8 +163,8 @@ class Ornithopter {
 
     // Rotor wash when low.
     if (airborne) {
-      const g = ground(this.pos.x, this.pos.z);
-      if (this.pos.y - g < 40 && Math.random() < dt * 25) {
+      const g = gy;
+      if (h < 40 && Math.random() < dt * 25) {
         const a = Math.random() * Math.PI * 2;
         this.world.dust.emit(this.pos.x + Math.cos(a) * 8, g + 2, this.pos.z + Math.sin(a) * 8, Math.cos(a) * 25, 3, Math.sin(a) * 25, 2.5, 6, 22, 0.35, dust, 1.2);
       }
@@ -172,7 +173,7 @@ class Ornithopter {
     // Guns: short bursts while a threat is in range and roughly ahead.
     if (threat && this.mode === 'fly') {
       const d = this.pos.distanceTo(threat.pos);
-      const ahead = Math.abs(Math.atan2(Math.sin(Math.atan2(threat.pos.x - this.pos.x, threat.pos.z - this.pos.z) - this.yaw), Math.cos(Math.atan2(threat.pos.x - this.pos.x, threat.pos.z - this.pos.z) - this.yaw)));
+      const off = Math.atan2(threat.pos.x - this.pos.x, threat.pos.z - this.pos.z) - this.yaw, ahead = Math.abs(Math.atan2(Math.sin(off), Math.cos(off)));
       this.cool -= dt;
       if (this.burst > 0) {
         this.burst -= dt; this.shot -= dt;
@@ -254,7 +255,7 @@ class Convoy {
   // A worm has swallowed the harvester: the carrier gives up and flies home empty.
   // (Also used when you wreck it yourself; opts then make it blow apart.)
   lose(worm, opts) {
-    this.lost = true; this.captor = worm; this.captureT = 0;
+    this.lost = true;
     this.harvesterMode = 'lost'; this.attached = false; this.urgent = false;
     this.field.harvesting = false; this.field.claimed = null;
     this.world.debris.breakHarvester(this.hv, worm, opts);
@@ -314,6 +315,7 @@ class Convoy {
   dispose() {
     this.removed = true;
     this.world.scene.remove(this.car.group, this.hv.group);
+    this.hv.treadTex.dispose();
     this.world.shadows.remove(this.carShadow); this.world.shadows.remove(this.hvShadow);
     for (const t of this.thopters) t.dispose();
     this.pad.busy = null;

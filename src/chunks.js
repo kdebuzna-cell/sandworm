@@ -4,7 +4,7 @@ import { sandHeight, bedrockHeight, toneAt, smoothstep, CHUNK, HALF, WIND } from
 import { seisDepth } from './seisdepth.js';
 
 export const LOD_NEAR = 64;   // 4 m between vertices
-export const LOD_FAR = 16;    // 16 m between vertices
+const LOD_FAR = 16;    // 16 m between vertices
 
 const cSandLight = new THREE.Color('#f2a868');
 const cSand = new THREE.Color('#e38a4c');
@@ -20,6 +20,36 @@ const RIPPLE_TILE = 7;  // metres covered by one tile of the sand-grain texture
 const cw = Math.cos(WIND), sw = Math.sin(WIND);
 const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
 
+// The triangles of a chunk, the same for every chunk of one detail level: the
+// grid, then a skirt hanging from the edge (perimeter: the grid's edge, in order).
+const frames = new Map();
+function frameOf(res) {
+  if (frames.has(res)) return frames.get(res);
+  const N = res + 1, perimeter = [];
+  for (let i = 0; i < res; i++) perimeter.push(i);                 // top edge
+  for (let j = 0; j < res; j++) perimeter.push(j * N + res);       // right edge
+  for (let i = res; i > 0; i--) perimeter.push(res * N + i);       // bottom edge
+  for (let j = res; j > 0; j--) perimeter.push(j * N);             // left edge
+  const P = perimeter.length;
+  const idx = new Uint16Array(res * res * 6 + P * 12);
+  let o = 0;
+  for (let j = 0; j < res; j++) {
+    for (let i = 0; i < res; i++) {
+      const a = j * N + i, b = a + 1, c = a + N, d = c + 1;
+      idx[o++] = a; idx[o++] = c; idx[o++] = b;
+      idx[o++] = b; idx[o++] = c; idx[o++] = d;
+    }
+  }
+  for (let p = 0; p < P; p++) {
+    const a = perimeter[p], b = perimeter[(p + 1) % P];
+    const sa = N * N + p, sb = N * N + ((p + 1) % P);
+    idx[o++] = a; idx[o++] = sa; idx[o++] = b;  idx[o++] = b; idx[o++] = sa; idx[o++] = sb;
+    idx[o++] = a; idx[o++] = b; idx[o++] = sa;  idx[o++] = b; idx[o++] = sb; idx[o++] = sa;
+  }
+  frames.set(res, { perimeter, idx });
+  return frames.get(res);
+}
+
 function buildGeometry(ix, iz, res) {
   const step = CHUNK / res;
   const N = res + 1;          // vertices per side
@@ -34,17 +64,12 @@ function buildGeometry(ix, iz, res) {
       const x = x0 + (i - 1) * step, z = z0 + (j - 1) * step;
       const k = j * G + i;
       // (sand against mountains turns to rock, as in terrain.js surfaceInfo)
-      const b0 = bedrockHeight(x, z), s = sandHeight(x, z), b = bedrockHeight.rockUnder ? bedrockHeight.rockUnder(s, b0) : b0;
+      const b0 = bedrockHeight(x, z), s = sandHeight(x, z), b = bedrockHeight.rockUnder(s, b0);
       sand[k] = s; bed[k] = b; surf[k] = s > b ? s : b;
     }
   }
 
-  const perimeter = [];
-  for (let i = 0; i < res; i++) perimeter.push(i);                 // top edge
-  for (let j = 0; j < res; j++) perimeter.push(j * N + res);       // right edge
-  for (let i = res; i > 0; i--) perimeter.push(res * N + i);       // bottom edge
-  for (let j = res; j > 0; j--) perimeter.push(j * N);             // left edge
-  const P = perimeter.length;
+  const { perimeter, idx } = frameOf(res), P = perimeter.length;
 
   const vCount = N * N + P;
   const pos = new Float32Array(vCount * 3);
@@ -69,7 +94,7 @@ function buildGeometry(ix, iz, res) {
 
       const d = Math.max(0, sand[k] - bed[k]);
       const r = smoothstep(-1.2, 0.8, bed[k] - sand[k]);
-      depth[v] = seisDepth(X, Z, d); rock[v] = r;   // (the seismic view's blurred depth)
+      depth[v] = d; rock[v] = r;
 
       const slope = 1 - ny;
       const tone = toneAt(X, Z);
@@ -99,22 +124,6 @@ function buildGeometry(ix, iz, res) {
     depth[dst] = depth[src]; rock[dst] = rock[src];
   }
 
-  const idx = new Uint16Array(res * res * 6 + P * 12);
-  let o = 0;
-  for (let j = 0; j < res; j++) {
-    for (let i = 0; i < res; i++) {
-      const a = j * N + i, b = a + 1, c = a + N, d = c + 1;
-      idx[o++] = a; idx[o++] = c; idx[o++] = b;
-      idx[o++] = b; idx[o++] = c; idx[o++] = d;
-    }
-  }
-  for (let p = 0; p < P; p++) {
-    const a = perimeter[p], b = perimeter[(p + 1) % P];
-    const sa = N * N + p, sb = N * N + ((p + 1) % P);
-    idx[o++] = a; idx[o++] = sa; idx[o++] = b;  idx[o++] = b; idx[o++] = sa; idx[o++] = sb;
-    idx[o++] = a; idx[o++] = b; idx[o++] = sa;  idx[o++] = b; idx[o++] = sb; idx[o++] = sa;
-  }
-
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
   g.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
@@ -127,69 +136,76 @@ function buildGeometry(ix, iz, res) {
   return g;
 }
 
+// The depth shown in the seismic view is blurred (seisdepth.js), which is slow
+// to work out and seen only in that view: chunks get theirs once there is
+// nothing more urgent to build, or at once when the view is switched on.
+function blurDepth({ ix, iz, lod: res, mesh }) {
+  const step = CHUNK / res, N = res + 1, at = mesh.geometry.attributes.sandDepth, depth = at.array;
+  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) depth[j * N + i] = seisDepth(ix * CHUNK + i * step, iz * CHUNK + j * step, depth[j * N + i]);
+  frameOf(res).perimeter.forEach((src, p) => { depth[N * N + p] = depth[src]; });
+  at.needsUpdate = true;
+}
+
 const MIN_IX = -HALF / CHUNK, MAX_IX = HALF / CHUNK - 1;
 
 export class ChunkManager {
   constructor(scene, material) {
     this.scene = scene;
     this.material = material;
-    this.chunks = new Map();  // key -> { mesh, lod }
+    this.chunks = new Map();  // key -> { mesh, lod, ix, iz }
     this.pending = [];
+    this.unblurred = [];      // chunks still waiting for their seismic depth
+    this.pass = 0;
   }
 
   // Decide which chunks should exist, and at what detail, for a view centred on (tx, tz).
   update(tx, tz, nearR, farR) {
+    if (tx === this.tx && tz === this.tz && nearR === this.nearR && farR === this.farR) return;   // the same view as last time
+    this.tx = tx; this.tz = tz; this.nearR = nearR; this.farR = farR;
     const reach = Math.ceil(farR / CHUNK) + 1;
-    const cx = Math.floor(tx / CHUNK), cz = Math.floor(tz / CHUNK);
-    const wanted = new Set();
+    const cx = Math.floor(tx / CHUNK), cz = Math.floor(tz / CHUNK), pass = ++this.pass;
     this.pending.length = 0;
 
-    for (let dz = -reach; dz <= reach; dz++) {
-      for (let dx = -reach; dx <= reach; dx++) {
-        const ix = cx + dx, iz = cz + dz;
-        if (ix < MIN_IX || ix > MAX_IX || iz < MIN_IX || iz > MAX_IX) continue;
-        const ccx = (ix + 0.5) * CHUNK, ccz = (iz + 0.5) * CHUNK;
-        const dist = Math.max(0, Math.hypot(ccx - tx, ccz - tz) - CHUNK * 0.71);
-        const key = ix + ',' + iz;
-        const have = this.chunks.get(key);
-        if (dist > farR * (have ? 1.15 : 1)) continue;
-        wanted.add(key);
+    for (let iz = Math.max(MIN_IX, cz - reach); iz <= Math.min(MAX_IX, cz + reach); iz++) {
+      for (let ix = Math.max(MIN_IX, cx - reach); ix <= Math.min(MAX_IX, cx + reach); ix++) {
+        const dist = Math.max(0, Math.hypot((ix + 0.5) * CHUNK - tx, (iz + 0.5) * CHUNK - tz) - CHUNK * 0.71);
+        if (dist > farR * 1.15) continue;
+        const key = (ix - MIN_IX) * 1000 + iz - MIN_IX, have = this.chunks.get(key);
+        if (!have && dist > farR) continue;
+        if (have) have.pass = pass;
         // Hysteresis so chunks don't flicker between detail levels at the boundary.
-        let lod = dist < nearR ? LOD_NEAR : LOD_FAR;
-        if (have && have.lod === LOD_NEAR && dist < nearR * 1.25) lod = LOD_NEAR;
-        if (!have || have.lod !== lod) this.pending.push({ key, ix, iz, lod, dist });
+        const lod = dist < nearR || (have && have.lod === LOD_NEAR && dist < nearR * 1.25) ? LOD_NEAR : LOD_FAR;
+        if (!have || have.lod !== lod) this.pending.push({ key, ix, iz, lod, dist, have: !!have });
       }
     }
 
-    for (const [key, c] of this.chunks) {
-      if (!wanted.has(key)) {
-        this.scene.remove(c.mesh);
-        c.mesh.geometry.dispose();
-        this.chunks.delete(key);
-      }
-    }
+    for (const [key, c] of this.chunks) if (c.pass !== pass) { this.drop(c); this.chunks.delete(key); }
     // Missing chunks first, then nearest first.
-    this.pending.sort((a, b) => (this.chunks.has(a.key) - this.chunks.has(b.key)) || a.dist - b.dist);
+    this.pending.sort((a, b) => a.have - b.have || a.dist - b.dist);
   }
 
-  // Build chunks until the time budget for this frame is spent.
-  process(budgetMs) {
+  drop(c) { this.scene.remove(c.mesh); c.mesh.geometry.dispose(); c.gone = true; }
+
+  // Build chunks until the time budget for this frame is spent. (seismic: the
+  // seismic view is on.)
+  process(budgetMs, seismic = false) {
     const start = performance.now();
-    let built = 0;
     while (this.pending.length && performance.now() - start < budgetMs) {
-      const job = this.pending.shift();
-      const geometry = buildGeometry(job.ix, job.iz, job.lod);
-      const old = this.chunks.get(job.key);
-      if (old) { this.scene.remove(old.mesh); old.mesh.geometry.dispose(); }
-      const mesh = new THREE.Mesh(geometry, this.material);
-      mesh.position.set(job.ix * CHUNK, 0, job.iz * CHUNK);
+      const { key, ix, iz, lod } = this.pending.shift(), old = this.chunks.get(key);
+      if (old) this.drop(old);
+      const mesh = new THREE.Mesh(buildGeometry(ix, iz, lod), this.material);
+      mesh.position.set(ix * CHUNK, 0, iz * CHUNK);
       mesh.matrixAutoUpdate = false;
       mesh.updateMatrix();
       this.scene.add(mesh);
-      this.chunks.set(job.key, { mesh, lod: job.lod });
-      built++;
+      const c = { mesh, lod, ix, iz, pass: this.pass };
+      this.chunks.set(key, c);
+      this.unblurred.push(c);
     }
-    return built;
+    while (this.unblurred.length && (seismic || (!this.pending.length && performance.now() - start < Math.min(2, budgetMs)))) {
+      const c = this.unblurred.shift();
+      if (!c.gone) blurDepth(c);
+    }
   }
 
   // How many chunks within `radius` of the view centre haven't been built yet.

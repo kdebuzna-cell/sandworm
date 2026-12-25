@@ -3,8 +3,8 @@
 // working harvester, the beat of thumpers, and one-off sounds for bites,
 // rams, roars, crunches and gulps. Starts on the first click (browsers only
 // allow sound after one). M mutes.
-const rnd = (a, b) => a + Math.random() * (b - a);
 
+import { rnd } from './util.js';
 export class Sound {
   constructor() { this.ctx = null; this.muted = false; this.vol = 1; }
 

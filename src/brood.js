@@ -29,22 +29,21 @@ import { xpNeeded, levelSize, bodyLength, cruiseSpeed, foodK } from './player.js
 import { rollGenes, genesText, traitK, randomTone, MUTATION_KEYS, TRAIT_KEYS } from './genes.js';
 import { larvaGeometry, critterMaterial, makerMaterial } from './critters.js';
 import { makerMesh, poseMaker } from './makers.js';
+import { rnd, tally, far as dist } from './util.js';
 
-const rnd = (a, b) => a + Math.random() * (b - a);
 const HATCH = 120;         // seconds from laying to hatching
 const MAX_YOUNG = 40;
 const LARVA_T = 240, SANDLING_T = 360;   // about how long each small stage lasts on average sand
 const GRAINS = 520;
-const GROWN_M = 40;
+const GROWN_M = 40;         // body length (m) at which your young leave you
 const mateOwns = (p) => !!p.owner && !!p.owner.myMate && !p.owner.removed && !p.byParent;   // a funnel your mate dug
 const kinWord = (y) => y.sib ? (y.sex === 'F' ? 'sister' : 'brother') : (y.sex === 'F' ? 'daughter' : 'son');
-const LUCK_GAP = 3;         // seconds between wheel-of-luck messages        // body length (m) at which your young leave you
+const LUCK_GAP = 3;         // seconds between wheel-of-luck messages
 const grainGeo = new THREE.SphereGeometry(1, 7, 5).scale(0.42, 0.42, 1);
 // The eggs lie buried in the sand: they glow through it, as you do when you're deep.
 const grainMat = new THREE.MeshBasicMaterial({ color: '#ffeccc', transparent: true, opacity: 0.5, depthTest: false, depthWrite: false, blending: THREE.AdditiveBlending, fog: false });
 const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e3 = new THREE.Euler(), p3 = new THREE.Vector3(), s3 = new THREE.Vector3();
 
-const tally = (P, k, n = 1) => { const s = P.stats || (P.stats = {}); s[k] = (s[k] || 0) + n; };   // life record (main.js cards)
 export class Brood {
   constructor(world, player) {
     this.world = world; this.player = player;
@@ -155,8 +154,7 @@ export class Brood {
     if (mother && !mother.removed && mother.state === 'guard') mother.goHome(c);
     if (!c.sib) tally(P, 'young', n);
     const d = Math.hypot(P.x - c.x, P.z - c.z);
-    const where = d > 1000 ? `${(d / 1000).toFixed(1)} km away` : `${Math.round(d)} m away`;
-    P.say((c.sib ? `Your ${c.sib}'s eggs hatched (${where})! Hundreds of tiny larvae wriggle out and scatter. Most won't make it; ${n} of them are marked on your map as your siblings.` : `Your eggs hatched (${where})! Hundreds of tiny larvae wriggle out and scatter. Most won't make it; ${n} of them are marked on your map as your young.`) +
+    P.say(`Your ${c.sib ? `${c.sib}'s ` : ''}eggs hatched (${dist(d)} away)! Hundreds of tiny larvae wriggle out and scatter. Most won't make it; ${n} of them are marked on your map as your ${c.sib ? 'siblings' : 'young'}.` +
       (f ? ` Their father's ${c.father} scar${c.father > 1 ? 's' : ''} made them tough: ${Math.max(0, n - n0)} more survived, and they'll grow ${f * 8}% faster.` : ' (Their father had no scars. Young from a scarred male are tougher: more survive and they grow faster.)') +
       (c.guard === 'player' && share <= 0.7 ? ' (Guard your eggs closely next time and more survive.)' : '') +
       (lost > 0 ? ` An egg thief ate ${Math.round(lost * 100)}% of the eggs: ${n1 - Math.round(n1 * (1 - lost))} fewer young.` : '') +
@@ -211,7 +209,6 @@ export class Brood {
       // A scarred father's young grow faster; and in your funnel, a feast many
       // times their size, they grow far faster still.
       const boost = this.funnelBoost(y);
-      y.inFunnel = boost > 1;
       const f = food(y.x, y.z) * (1 + 0.08 * (y.tough || 0)) * boost;
       if (y.stage === 'larva') {
         y.g += dt / LARVA_T * (0.4 + 1.2 * f);
@@ -288,7 +285,7 @@ export class Brood {
     // Close by but not in the world right now (you just took over): it comes back as a wild worm.
     const P = this.player, far = (this.rivals.viewR || 1700) * 1.05;
     if (!r && y.stage === 'worm' && Math.hypot(y.x - P.x, y.z - P.z) < far) r = this.rivals.spawnChild(y);
-    if (r) { r.child = null; r.cooldown = rnd(20, 60); r.wasSib = true; }
+    if (r) { r.child = null; r.cooldown = rnd(20, 60); }
     if (say) {
       const he = y.sex === 'F' ? 'She' : 'He';
       this.player.say(`Your ${kinWord(y)} is ${bodyLength(levelSize(y.level))} m long now and grown. ${he} goes ${y.sex === 'F' ? 'her' : 'his'} own way: from now on ${he.toLowerCase()}'s a wild worm like any other, and you can fight ${y.sex === 'F' ? 'her' : 'him'}.`, 7);
@@ -352,8 +349,7 @@ export class Brood {
       this.young = this.young.filter((o) => o !== y);
       if (y.rival) { y.rival.dispose(); y.rival = null; }
       net.sendTo(from, { k: 'kidOK', i: m.i, y: { st: y.stage, sx: y.sex, lv: y.level, g: y.g || 0, x: y.x, z: y.z, gn: y.genes || null, pm: y.pmut || null, xp: y.xp || 0 } });
-      const kid = y.sib ? (y.sex === 'F' ? 'sister' : 'brother') : (y.sex === 'F' ? 'daughter' : 'son');
-      this.player.say(`${name} carries on as your ${kid}${y.stage === 'worm' ? ` (${bodyLength(levelSize(y.level))} m)` : ` (a ${y.stage})`}.`, 6);
+      this.player.say(`${name} carries on as your ${kinWord(y)}${y.stage === 'worm' ? ` (${bodyLength(levelSize(y.level))} m)` : ` (a ${y.stage})`}.`, 6);
       this.changed();
     } else if ((m.k === 'kidOK' || m.k === 'kidNo') && this.claiming && this.claiming.from === from && this.claiming.i === m.i) {
       const c = this.claiming; this.claiming = null;
@@ -505,7 +501,7 @@ export class Brood {
       if (raid) { const r = raid.raider, at = Math.hypot(r.head.x - raid.x, r.head.z - raid.z) < r.R * 2 + 6, dx = raid.x - this.player.x, dz = raid.z - this.player.z;
         s += `<b style="color:#ff6a50">${at ? 'A worm is eating ' : 'A worm is going for '}${raid.guard === 'player' ? 'your' : "your mate's"} eggs!</b> ${Math.round(Math.hypot(dx, dz))} m away${raid.lost ? ` · ${Math.round(raid.lost * 100)}% gone` : ''}<br>`; }
       const left = Math.max(0, HATCH - c.t), d = Math.hypot(this.player.x - c.x, this.player.z - c.z);
-      s += `<b style="color:#f1e6cf">Eggs</b> hatch in ${Math.floor(left / 60)}:${String(Math.floor(left % 60)).padStart(2, '0')}, ${d > 1000 ? (d / 1000).toFixed(1) + ' km' : Math.round(d) + ' m'} away${c.guard === 'player' ? (d < 300 && this.player.stage === 'worm' ? ' · <i>guarding</i>' : this.mateGuard(c) ? ' · <i>your mate is guarding</i>' : ' · <b style="color:#ff8a70">unguarded!</b>') : ''}${c.lost ? ` · <b style="color:#ff8a70">${Math.round(c.lost * 100)}% eaten</b>` : ''}${c.father ? ` · <span style="color:#ffcf8a">father's ${c.father} scar${c.father > 1 ? 's' : ''}: +${Math.min(6, c.father) * 15}% young</span>` : ''}<br>`;
+      s += `<b style="color:#f1e6cf">Eggs</b> hatch in ${Math.floor(left / 60)}:${String(Math.floor(left % 60)).padStart(2, '0')}, ${dist(d)} away${c.guard === 'player' ? (d < 300 && this.player.stage === 'worm' ? ' · <i>guarding</i>' : this.mateGuard(c) ? ' · <i>your mate is guarding</i>' : ' · <b style="color:#ff8a70">unguarded!</b>') : ''}${c.lost ? ` · <b style="color:#ff8a70">${Math.round(c.lost * 100)}% eaten</b>` : ''}${c.father ? ` · <span style="color:#ffcf8a">father's ${c.father} scar${c.father > 1 ? 's' : ''}: +${Math.min(6, c.father) * 15}% young</span>` : ''}<br>`;
     }
     return s;
   }
@@ -527,11 +523,7 @@ export class Brood {
     if (y.stage === 'worm') { P.genes = y.genes || rollGenes(y.pmut || null); P.genes.rolled = true; P.young = false; }
     else { P.genes = { tone: randomTone(), mut: null, traits: [], rolled: false }; P.young = true; P.parentMut = y.pmut || null; }   // it spins the wheel when it becomes a worm
     const mgr = this.rivals;
-    if (mgr.others && !mgr.remoteMode && mgr.others().length) {
-      // Hosting: your friends' wild worms and giants stay; only yours (family) go.
-      for (const r of mgr.list) if (r.child || r.myMate) r.dispose();
-      mgr.list = mgr.list.filter((r) => !r.removed); mgr.engaged = null; mgr.meal = null; mgr.seeded = false; P.inFight = false;
-    } else mgr.clear();
+    mgr.clear();
     for (const o of this.young) o.rival = null;
     P.sex = y.sex; P.mates = []; P.gravid = false; P.dancing = false; P.mating = false;
     P.x = y.x; P.z = y.z; P.yaw = y.yaw;

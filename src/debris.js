@@ -6,9 +6,9 @@ import * as THREE from 'three';
 import { M, Builder, box, cyl, chamferBox } from './kit.js';
 import { surfaceInfo } from './terrain.js';
 import { xpNeeded, foodK } from './player.js';
+import { rnd } from './util.js';
 
 const G = 9.8, SINK_TIME = 60;
-const rnd = (a, b) => a + Math.random() * (b - a);
 const ground = (x, z) => surfaceInfo(x, z).surface;
 const v1 = new THREE.Vector3(), v2 = new THREE.Vector3(), q1 = new THREE.Quaternion(), e1 = new THREE.Euler();
 const dustCol = new THREE.Color('#b8814f'), spiceCol = new THREE.Color('#c4561e'), sparkCol = new THREE.Color('#ffc070');

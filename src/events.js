@@ -7,10 +7,8 @@
 import * as THREE from 'three';
 import { surfaceInfo, HALF, BASE } from './terrain.js';
 import { xpForLevels } from './player.js';
+import { rnd, compass, far } from './util.js';
 
-const rnd = (a, b) => a + Math.random() * (b - a);
-const compass = (dx, dz) => ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'][Math.round(((Math.atan2(dx, -dz) * 180) / Math.PI + 360) % 360 / 45) % 8];
-const far = (d) => (d >= 1000 ? (d / 1000).toFixed(1) + ' km' : Math.round(d) + ' m');
 const cSpice = new THREE.Color('#c24a18'), cDust = new THREE.Color('#d89a66'), cStar = new THREE.Color('#ffd27a'), cSmoke = new THREE.Color('#6a5040');
 const BLOOM_LIFE = 360, STAR_LIFE = 300, STAR_LEVELS = 2;
 

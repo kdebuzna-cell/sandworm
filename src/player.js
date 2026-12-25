@@ -10,27 +10,25 @@
 //              hidden, and launch out of the sand (Space while deep). Water is poison. The sense arrow now points
 //              to the richest plankton within the sense map's range.
 import * as THREE from 'three';
-import { surfaceInfo, toneAt, HALF, BASE, WIND } from './terrain.js';
-import { food, minerals, plankton, graze, grazeWake, pocketsNear, pocketAt, groundAt, groundNormal } from './ecology.js';
+import { surfaceInfo, toneAt, HALF, BASE } from './terrain.js';
+import { food, minerals, plankton, grazeWake, pocketsNear, pocketAt, groundAt, groundNormal } from './ecology.js';
 import { larvaGeometry, critterMaterial, blobTexture } from './critters.js';
 import { makerMesh, poseMaker } from './makers.js';
 import { wormStorm } from './storm.js';
 import { freshGenes, rollGenes, geneTint, traitK, genesText } from './genes.js';
 import { SURF_CD, SURF_TOP, surfSpot, risePath, sinkPath, followPath, addQuick, dropQuick, surfSand, warnNear } from './gulp.js';
 import { makeMouth, makeScarMaterial, MAX_SCARS, skinMat, skinA, skinB, skinGroove, skinHead, hideRough, hideRidge, hideRidgeTilt, ridgeFade, SideBerm } from './worms.js';
+import { rnd, clamp, angleTo, tubeGeo, wrapTube } from './util.js';
 
 // The grub (first stage) hatches 2-4 cm long and becomes a sand trout at 25 cm.
 const GRUB_START = [0.02, 0.04], GRUB_END = 0.25;
 const HP_PER_LEVEL = 25;   // extra health for every level you gain as a worm
-const rnd = (a, b) => a + Math.random() * (b - a);
-const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const STAMINA = 1.4;      // how much stamina worms have (1.4 = 40% more than at first): surges and rides last this much longer
 const LURK_PEEK = 0.35;   // how far the mouth rim pokes out of the sand while lurking (in body radii)
-const angleTo = (a, b) => Math.atan2(Math.sin(b - a), Math.cos(b - a));
 export const WORM_SENSE_SPAN = 2400;   // metres across the worm's sense map
 const SUN = new THREE.Vector3(-0.55, 0.42, 0.72).normalize();
 const UP = new THREE.Vector3(0, 1, 0), ZAXIS = new THREE.Vector3(0, 0, 1);
-const v1 = new THREE.Vector3(), v2 = new THREE.Vector3(), n3 = new THREE.Vector3(), Nv = new THREE.Vector3(), Bv = new THREE.Vector3();
+const v1 = new THREE.Vector3(), v2 = new THREE.Vector3(), n3 = new THREE.Vector3(), box = new THREE.Box3();
 const _cFlat = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1); _cFlat.needsUpdate = true;
 const CAMO_K = 8, _cv = new THREE.Vector3(), _cw = new THREE.Color(), _cg = new THREE.Color(), _cs = new THREE.Color();
 const cCamoDark = new THREE.Color('#c46a35'), cCamoSand = new THREE.Color('#e38a4c'), cCamoLight = new THREE.Color('#f2a868'), cCamoShallow = new THREE.Color('#b0785a'), cCamoRock = new THREE.Color('#7a5a42');   // the ground's colours (chunks.js)
@@ -91,9 +89,7 @@ function catmull1(a, b, c, d, t) {
   return 0.5 * (2 * b + (c - a) * t + (2 * a - 5 * b + 4 * c - d) * t2 + (3 * b - a - 3 * c + d) * t3);
 }
 function catmull(out, a, b, c, d, t) {
-  const t2 = t * t, t3 = t2 * t;
-  const f = (pa, pb, pc, pd) => 0.5 * (2 * pb + (pc - pa) * t + (2 * pa - 5 * pb + 4 * pc - pd) * t2 + (3 * pb - pa - 3 * pc + pd) * t3);
-  return out.set(f(a.x, b.x, c.x, d.x), f(a.y, b.y, c.y, d.y), f(a.z, b.z, c.z, d.z));
+  return out.set(catmull1(a.x, b.x, c.x, d.x, t), catmull1(a.y, b.y, c.y, d.y, t), catmull1(a.z, b.z, c.z, d.z, t));
 }
 
 // ---------------------------------------------------------------- small worm body
@@ -235,16 +231,8 @@ export class SmallWorm {
         this.tilt[k] = hideRidgeTilt(ang, ph, fade);
       }
     }
-    const idx = [];
-    for (let i = 0; i < RINGS - 1; i++) for (let j = 0; j < RAD; j++) {
-      const a = i * (RAD + 1) + j, b = a + RAD + 1;
-      idx.push(a, b, a + 1, a + 1, b, b + 1);
-    }
-    const g = new THREE.BufferGeometry();
-    g.setIndex(idx);
-    g.setAttribute('position', new THREE.BufferAttribute(this.bpos, 3).setUsage(THREE.DynamicDrawUsage));
-    g.setAttribute('normal', new THREE.BufferAttribute(this.bnor, 3).setUsage(THREE.DynamicDrawUsage));
-    g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    const g = this.geo = tubeGeo(RINGS, RAD, this.bpos, this.bnor, col, uv);
+    g.boundingSphere = new THREE.Sphere();   // (kept at its middle, for drawing in order: it's never culled)
     // Camouflage: keep the skin's light-and-dark pattern, and colour it like
     // the sand under the head, fading over a second or so as the sand changes.
     if (tint && tint.camo) {
@@ -254,8 +242,6 @@ export class SmallWorm {
       for (let k = 0; k < lum.length; k++) lum[k] = 1 + (lum[k] / mean - 1) * 0.35;
       this.camo = { lum, attr: g.getAttribute('color'), cur: null, t: 0, gain: Array.from({ length: CAMO_K }, () => new THREE.Color(1, 1, 1)), sampleT: 0 };
     }
-    g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
-    this.geo = g;
     this.body = new THREE.Mesh(g, skinMat);
     this.ghost = new THREE.Mesh(g, ghostMat);
     this.ghost.renderOrder = 20;
@@ -486,35 +472,8 @@ export class SmallWorm {
     this._ph = (this._ph || new THREE.Vector3()).copy(this.head);
     if (this.pose && this.pose.amt > 0.001) applyPose(this, sp, this.pose);
     if (this.pose2 && this.pose2.amt > 0.001) applyPose(this, sp, this.pose2);
-    Nv.copy(UP);
-    for (let i = 0; i < RINGS; i++) {
-      const T = v1.subVectors(sp[Math.max(i - 1, 0)], sp[Math.min(i + 1, RINGS - 1)]);
-      if (T.lengthSq() < 1e-10) T.set(Math.sin(yaw), 0, Math.cos(yaw)); else T.normalize();
-      Nv.addScaledVector(T, -Nv.dot(T));
-      if (Nv.lengthSq() < 1e-6) Nv.set(1, 0, 0).addScaledVector(T, -T.x);
-      Nv.normalize();
-      Bv.crossVectors(T, Nv);
-      let r = this.rad[i], lift = 0; const p = sp[i];
-      // A swallowed worm: a lump travelling down the body, swelling it and
-      // pushing that part up out of the sand.
-      if (this.bulge && this.bulge.amt > 0) {
-        const b = this.bulge.amt * Math.exp(-((((i / (RINGS - 1)) - this.bulge.u) / 0.07) ** 2));
-        lift = r * b * 0.9; r *= 1 + b;
-      }
-      for (let j = 0; j <= RAD; j++) {
-        const a = (j / RAD) * Math.PI * 2, c = Math.cos(a), s = Math.sin(a);
-        const nx = c * Nv.x + s * Bv.x, ny = c * Nv.y + s * Bv.y, nz = c * Nv.z + s * Bv.z;
-        const kk = i * (RAD + 1) + j, k = kk * 3, rr = r * this.rough[kk];
-        this.bpos[k] = p.x + nx * rr; this.bpos[k + 1] = p.y + lift + ny * rr; this.bpos[k + 2] = p.z + nz * rr;
-        // the ridge's flanks face a little sideways, so light picks it out
-        const tl = this.tilt[kk], mx = nx + tl * (c * Bv.x - s * Nv.x), my = ny + tl * (c * Bv.y - s * Nv.y), mz = nz + tl * (c * Bv.z - s * Nv.z);
-        const ml = 1 / Math.hypot(mx, my, mz);
-        this.bnor[k] = mx * ml; this.bnor[k + 1] = my * ml; this.bnor[k + 2] = mz * ml;
-      }
-    }
-    this.geo.attributes.position.needsUpdate = true;
-    this.geo.attributes.normal.needsUpdate = true;
-    this.geo.computeBoundingSphere();
+    wrapTube(this, RAD, yaw, 1e-10, this.bulge);
+    box.setFromPoints(sp).getCenter(this.geo.boundingSphere.center);
 
     const snap = open > 1.2 || this.open > 1.2 ? 12 : 3;   // biting: the jaws snap open and shut fast
     this.open += clamp(open - this.open, -snap * dt, snap * dt);
@@ -547,22 +506,15 @@ export class SmallWorm {
 // the likelier) (user, 2026-12-18). A log with no blows in it (escaping a
 // giant's throat) goes by the health it cost. Adds them to `list`, returns how many.
 export function rollScars(list, log, maxHp) {
-  const f = log.taken / maxHp;
+  const f = log.taken / maxHp, cut = (u, ang, big) => list.push(oneScar(clamp(u, 0.04, 0.9), ang + rnd(-0.25, 0.25), log.rivalR * rnd(0.9, 1.6) * (big ? 1.2 : 1), big, 0));
+  let n = f < 0.15 ? 0 : f < 0.35 ? 1 : f < 0.6 ? 2 : 3;
   if (log.hits.length) {
     if (f < 0.25) return 0;
     let t = Math.random() * log.hits.reduce((s, h) => s + h.n, 0), h = log.hits[0];
     for (const q of log.hits) { t -= q.n; if (t <= 0) { h = q; break; } }
-    list.push(oneScar(clamp(h.u, 0.04, 0.9), h.ang + rnd(-0.25, 0.25), log.rivalR * rnd(0.9, 1.6) * (h.n / maxHp > 0.12 ? 1.2 : 1), h.n / maxHp > 0.12, 0));
-    while (list.length > MAX_SCARS) list.shift();
-    return 1;
-  }
-  const n = f < 0.15 ? 0 : f < 0.35 ? 1 : f < 0.6 ? 2 : 3;
-  const hits = log.hits.slice().sort((a, b) => b.n - a.n);
-  for (let k = 0; k < n; k++) {
-    const h = hits[k % Math.max(1, hits.length)] || { u: rnd(0.08, 0.6), ang: rnd(-1.2, 1.2), n: 1 };
-    const big = h.n / maxHp > 0.12;
-    list.push(oneScar(clamp(h.u + (k >= hits.length ? rnd(-0.06, 0.06) : 0), 0.04, 0.9), h.ang + rnd(-0.25, 0.25), log.rivalR * rnd(0.9, 1.6) * (big ? 1.2 : 1), big, 0));
-  }
+    cut(h.u, h.ang, h.n / maxHp > 0.12);
+    n = 1;
+  } else for (let k = 0; k < n; k++) { const u = rnd(0.08, 0.6), ang = rnd(-1.2, 1.2); cut(u + rnd(-0.06, 0.06), ang, false); }
   while (list.length > MAX_SCARS) list.shift();   // the oldest heal over
   return n;
 }
@@ -745,17 +697,19 @@ export class Player {
     return best ? { w: best, d: bd } : null;
   }
 
-  die(text) {
-    if (this.dead) return;
+  // Either way of dying: whatever you were doing ends, in a puff of dust.
+  fall(text) {
     this.deaths++;
     if (this.surf) this.endSurf();
     if (this.ridden) this.ridden.end(false);
-    this.exhaustT = 0;
-    const brood = this.world.brood, kids = brood ? brood.young.length : 0;
-    this.say(text, 6);
-    this.dancing = false;
+    this.exhaustT = 0; this.dancing = false;
+    if (text) this.say(text, 6);
     const P = this.world.sand;
     for (let k = 0; k < 20; k++) P.emit(this.x + rnd(-0.3, 0.3), this.y + 0.05, this.z + rnd(-0.3, 0.3), rnd(-0.6, 0.6), rnd(0.3, 1.2), rnd(-0.6, 0.6), rnd(0.8, 1.6), 0.05, 0.3, 0.6, cDust, 2, -2);
+  }
+  die(text) {
+    if (this.dead) return;
+    this.fall(text);
     // One of your brood carries on nearby.
     if (this.stage !== 'worm') {
       const p = this.safeSpotNear(this.x, this.z, 3, 8, 1, this.stage === 'maker');
@@ -776,12 +730,7 @@ export class Player {
   perish(cause) {
     if (this.dead) return;
     this.dead = true; this.deadCause = cause; this.hp = 0;
-    this.deaths++;
-    if (this.surf) this.endSurf();
-    if (this.ridden) this.ridden.end(false);
-    this.exhaustT = 0; this.dancing = false;
-    const P = this.world.sand;
-    for (let k = 0; k < 20; k++) P.emit(this.x + rnd(-0.3, 0.3), this.y + 0.05, this.z + rnd(-0.3, 0.3), rnd(-0.6, 0.6), rnd(0.3, 1.2), rnd(-0.6, 0.6), rnd(0.8, 1.6), 0.05, 0.3, 0.6, cDust, 2, -2);
+    this.fall();
     if (this.world.onDeath) this.world.onDeath(cause);
   }
 
@@ -795,10 +744,11 @@ export class Player {
     this.gulped = { g, ratio, word: giant.word || 'giant', t: 0, dur: 6.5, power: 0, need: clamp(15 + (ratio - 3) * 14, 15, 150), sprint: false, side: 0 };
     this.speed = 0; this.dancing = false; this.lurk = null; this.lurkPath = null;
     if (this.ridden) this.ridden.end(false);
-    for (const m of [this.worm.body, this.worm.ghost, this.worm.mouth]) if (m) m.visible = false;
+    this.showBody(false);
     this.shake = 1;
     if (this.world.sfx) this.world.sfx.play('gulp', 1);
   }
+  showBody(on) { for (const m of [this.worm.body, this.worm.ghost, this.worm.mouth]) m.visible = on; }
   updateGulped(dt, input) {
     const G = this.gulped;
     G.t += dt;
@@ -822,7 +772,7 @@ export class Player {
   endGulp(free) {
     const G = this.gulped, h = G.g.head, L = this.worm.L;
     this.gulped = null; this.veil = 0.9; this.veilText = ''; this.gulpCD = 12; this.shake = 1;
-    for (const m of [this.worm.body, this.worm.ghost, this.worm.mouth]) if (m) m.visible = true;
+    this.showBody(true);
     if (free) {
       // Out through the side of its mouth, torn up.
       const a = Math.random() * Math.PI * 2, gR = (G.g.R || 10);
@@ -1498,9 +1448,6 @@ export class Player {
     this.say('You launch out of the sand!', 2);
   }
 
-  // A burst of sand where you break out of, or crash back into, the surface.
-  // Sand streaming off the body where it comes out of the sand or goes back
-  // in, while any of it is out in the air after a launch. Visual only.
   // Growth multiplier in a funnel dug by family (your mother's or father's,
   // or a mate's or young's) much bigger than you: a small worm in a giant's
   // funnel is swimming in food. 1 elsewhere; up to 25x.
@@ -1568,6 +1515,7 @@ export class Player {
   surfMove(dt, base, input) {
     const S = this.surf, w = this.worm, h = w.head, R = w.R, g = groundAt(S.x, S.z);
     S.t += dt;
+    const next = (phase) => { S.phase = phase; S.t = 0; };
     const top = () => { const k = Math.min(1, dt * 3); h.x += (S.x - h.x) * k; h.z += (S.z - h.z) * k; h.y += (g + R * SURF_TOP - h.y) * k; };
     switch (S.phase) {
       case 'rise': {
@@ -1581,7 +1529,7 @@ export class Player {
         }
         if (S.q) surfSand(this.world, S.x, S.z, R, dt, false);
         if (done) {
-          S.phase = 'eat'; S.t = 0; this.deep = false;
+          next('eat'); this.deep = false;
           this.gulpAt = { x: S.x, z: S.z, r: R * 1.5 };   // patrols.js, folk.js and rivals.js eat from here
           surfSand(this.world, S.x, S.z, R, dt, true);
           this.shake = Math.max(this.shake || 0, 0.8);
@@ -1591,13 +1539,13 @@ export class Player {
       case 'eat': {
         top(); surfSand(this.world, S.x, S.z, R, dt, false);
         const meal = this.world.rivals && this.world.rivals.meal;
-        if (S.t > 0.6 && !meal) { S.phase = 'close'; S.t = 0; w.foldTo = 1; if (this.world.sfx) this.world.sfx.play('gulp', 0.6); }
+        if (S.t > 0.6 && !meal) { next('close'); w.foldTo = 1; if (this.world.sfx) this.world.sfx.play('gulp', 0.6); }
         break;
       }
       case 'close': {
         top();
         if (w.fold > 0.95) {
-          S.phase = 'hold'; S.t = 0; this.gulpAt = null;
+          next('hold'); this.gulpAt = null;
           dropQuick(this.world, S.q); S.q = null;
           const ate = this.xp > S.xp0 + 1e-6;
           this.say(`${ate ? 'Your lips fold shut over your meal.' : 'Your lips fold shut, on nothing but sand.'} W, A, S or D: open up and swim on.`, 4);
@@ -1606,12 +1554,12 @@ export class Player {
       }
       case 'hold': {
         top();
-        if (input.f || input.r) { S.phase = 'open'; S.t = 0; w.foldTo = 0; }
+        if (input.f || input.r) { next('open'); w.foldTo = 0; }
         break;
       }
       case 'open': {
         top();
-        if (w.fold < 0.1) { S.phase = 'sink'; S.t = 0; S.path = sinkPath(w, S.x, S.z, this.yaw); }
+        if (w.fold < 0.1) { next('sink'); S.path = sinkPath(w, S.x, S.z, this.yaw); }
         break;
       }
       case 'sink': {
@@ -1694,6 +1642,8 @@ export class Player {
     if (!this.msgT || this.msgT < 0.5 || /^You snapped up/.test(this.msg || '')) this.say(`You snapped up a sandling! +${xp} growth${this.troutEaten > 1 ? ` (${this.troutEaten} eaten)` : ''}.`, 2.5);
   }
 
+  // Sand streaming off the body where it comes out of the sand or goes back
+  // in, while any of it is out in the air after a launch. Visual only.
   sandOff(dt) {
     this.sinceAir = this.air ? 0 : (this.sinceAir ?? 99) + dt;
     const w = this.worm;
@@ -1751,6 +1701,7 @@ export class Player {
     }
   }
 
+  // A burst of sand where you break out of, or crash back into, the surface.
   splash(x, z, g, k) {
     this.shake = Math.max(this.shake || 0, 0.6 + 0.4 * k);   // the camera jolts
     // A slow, rolling plume of dust that hangs over the spot for a while.

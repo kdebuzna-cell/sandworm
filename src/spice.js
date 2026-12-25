@@ -1,13 +1,9 @@
 // Spice fields: rust-red patches of spice on the open sand. They deplete as
 // harvesters work them and slowly come back.
 import * as THREE from 'three';
-import { surfaceInfo, HALF, BASE, SEED, smoothstep } from './terrain.js';
-import { makeNoise2D } from './noise.js';
+import { surfaceInfo, HALF, BASE, SEED } from './terrain.js';
 
 const FIELD_COUNT = 70;
-const cDark = new THREE.Color('#7a240c');
-const cLight = new THREE.Color('#c24a18');
-const tmp = new THREE.Color();
 
 function usable(x, z, r, fields) {
   if (Math.abs(x) > HALF - r - 600 || Math.abs(z) > HALF - r - 600) return false;
@@ -22,8 +18,7 @@ function usable(x, z, r, fields) {
 }
 
 export class SpiceFields {
-  constructor(scene) {
-    const noise = makeNoise2D(SEED + 991);
+  constructor() {
     let s = SEED * 7 + 3;
     const rand = () => ((s = (s * 16807) % 2147483647) / 2147483647);
     this.list = [];
@@ -52,7 +47,8 @@ export class SpiceFields {
     }
     // Hand the terrain shader the fields nearest the camera.
     if (this.uSpice) {
-      const near = this.list.slice().sort((a, b) => Math.hypot(a.x - view.x, a.z - view.z) - Math.hypot(b.x - view.x, b.z - view.z));
+      for (const f of this.list) f.away = Math.hypot(f.x - view.x, f.z - view.z);
+      const near = this.list.slice().sort((a, b) => a.away - b.away);
       for (let i = 0; i < 8; i++) {
         const f = near[i];
         this.uSpice.value[i].set(f.x, f.z, f.r, f.amount > 0.02 ? f.amount : 0);

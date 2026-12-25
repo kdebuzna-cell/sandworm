@@ -10,8 +10,7 @@ const cache = new Map();
 const KEEP = 60000;
 
 function trueDepth(x, z) {
-  const b0 = bedrockHeight(x, z), s = sandHeight(x, z);
-  const b = bedrockHeight.rockUnder ? bedrockHeight.rockUnder(s, b0) : b0;
+  const b0 = bedrockHeight(x, z), s = sandHeight(x, z), b = bedrockHeight.rockUnder(s, b0);
   return s > b ? s - b : 0;
 }
 

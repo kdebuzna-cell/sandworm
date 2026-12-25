@@ -11,7 +11,7 @@ import { Debris } from './debris.js';
 import { animateKit } from './kit.js';
 import { Minimap } from './minimap.js';
 import { ScalePanel } from './scale.js';
-import { setSpiceFields, tickEcology, WaterView, senseImage, PlanktonCarpet } from './ecology.js';
+import { setSpiceFields, tickEcology, WaterView, PlanktonCarpet } from './ecology.js';
 import { PlanktonSwarm, Grains } from './plankton.js';
 import { MakerFlocks } from './makers.js';
 import { Pits, DIG_TIME, PIT_LIFE } from './pits.js';
@@ -30,9 +30,10 @@ import { DesertEvents } from './events.js';
 import { FightUI } from './fightui.js';
 import { Patrols } from './patrols.js';
 import { Sound } from './audio.js';
-import { readSave, writeSave, clearSave, applySave, describe as describeSave, canSave } from './save.js';
+import { readSave, writeSave, clearSave, applySave, canSave } from './save.js';
 import { showCards, wormPicture, geneBadges, geneWords } from './cards.js';
 import { freshGenes, MUTATIONS, MUTATION_KEYS, TRAITS, TRAIT_KEYS } from './genes.js';
+import { compass, far, esc } from './util.js';
 
 // ---------- renderer & scene ----------
 const renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -41,8 +42,8 @@ const renderer = new THREE.WebGLRenderer({ antialias: true });
 // to 2) and is eased down when frames run slow, back up when there's room.
 let PR_MAX = Math.min(window.devicePixelRatio, 2), PR_MIN = Math.min(PR_MAX, 1);   // (the pause menu's graphics setting can lower these)
 let pixelRatio = PR_MAX;
-renderer.setPixelRatio(pixelRatio);
-renderer.setSize(window.innerWidth, window.innerHeight);
+const fitScreen = () => { renderer.setPixelRatio(pixelRatio); renderer.setSize(window.innerWidth, window.innerHeight); };
+fitScreen();
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.0;
 document.body.appendChild(renderer.domElement);
@@ -136,6 +137,8 @@ window.addEventListener('resize', refocus);
 // The worm creator (user, 2026-12-18): Ctrl/Cmd + Shift + Y, on the home
 // screen or in the game. Pick gender, up to two traits and a mutation; Save
 // puts a new level 1 sandworm in an empty save slot.
+// A new worm in a save slot of its own (from the worm creator, or a young you keep).
+const saveNew = (slot, o) => writeSave({ placed: true, slot, world: { brood: { toJSON: () => ({ young: [], clutches: [] }) }, rivals: null }, deaths: 0, scars: [], passive: player.passive, noDig: player.noDig, ...o });
 let creator = null;
 function openCreator() {
   if (creator) return;
@@ -174,12 +177,7 @@ function openCreator() {
     else if (k === 'save') {
       const slot = freeSlots()[0];
       if (!slot) return;
-      writeSave({
-        placed: true, slot, world: { brood: { toJSON: () => ({ young: [], clutches: [] }) }, rivals: null },
-        sex: st.sex, stage: 'worm', x: undefined, z: undefined, yaw: 0, deaths: 0, level: 1, xp: 0, hp: undefined,
-        genes: { tone: st.tone, mut: st.mut, traits: st.traits.slice(), rolled: true }, young: false, parentMut: null,
-        scars: [], passive: player.passive, noDig: player.noDig,
-      });
+      saveNew(slot, { sex: st.sex, stage: 'worm', yaw: 0, level: 1, xp: 0, genes: { tone: st.tone, mut: st.mut, traits: st.traits.slice(), rolled: true }, young: false, parentMut: null });
       closeCreator();
       if (atHome) { showHome(); if (!document.getElementById('home-slots').classList.contains('hidden')) openSlots(slot - 1); }
       if (!atHome) player.say(`Your new worm is saved in slot ${slot}. Open it from "Your worms" on the home screen.`, 5);
@@ -219,12 +217,7 @@ window.addEventListener('keydown', (e) => {
     if (k === 'l') input.lurk = true;
   }
   keys.add(k);
-  if (k === 'p' && !player.dead) {
-    // Online, you can't pause your way out of a fight (others could still be on you).
-    const fighting = net.mode && playing && (player.inFight || (world.pvp.fighting ? world.pvp.fighting() : false));
-    if (fighting) flash('You can\'t pause in the middle of a fight with friends online');
-    else setPlaying(!playing);
-  }
+  if (k === 'p' && !player.dead && !noPause()) setPlaying(!playing);
   if (k === 'm') flash(world.sfx.toggleMute() ? 'Sound off (M)' : 'Sound on (M)');
   if (playing && !e.repeat) {
     if (k === 'k') world.mating.toggleDance();
@@ -246,6 +239,12 @@ window.addEventListener('keydown', (e) => {
   if (k === 'n') followNearestWorm();
 });
 
+// Online, you can't pause your way out of a fight (others could still be on you).
+function noPause() {
+  const fighting = net.mode && playing && (player.inFight || world.pvp.fighting());
+  if (fighting) flash('You can\'t pause in the middle of a fight with friends online');
+  return fighting;
+}
 function setPlaying(on) {
   playing = on;
   player.paused = !on;   // (online, the others see you as paused and can't hurt you)
@@ -458,7 +457,6 @@ const STATE_LABEL = {
   lower: 'Lowering harvester', release: 'Releasing harvester', climbAway: 'Pulling away', standby: 'Standing by',
   fetch: 'Coming to collect', cablesDown: 'Dropping cables', grab: 'Clamping on', hoist: 'Lifting harvester', home: 'Delivered',
 };
-const COMPASS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
 const WORM_STATE = { deep: 'deep under the sand', surface: 'swimming near the surface', breach: 'BREACHING' };
 function convoyLine() {
   const n = world.convoys.list.length;
@@ -471,8 +469,7 @@ function convoyLine() {
     if (d < nd) { nd = d; near = w; }
   }
   if (near && nd < 5000) {
-    const dir = COMPASS[Math.round(((Math.atan2(near.head.x - rig.x, -(near.head.z - rig.z)) / (Math.PI * 2)) * 8 + 8)) % 8];
-    s += `<br><b style="color:#ffb27a">${near.state === 'breach' ? 'Worm breaching' : 'Tremor'}</b>: ${(nd / 1000).toFixed(1)} km ${dir}`;
+    s += `<br><b style="color:#ffb27a">${near.state === 'breach' ? 'Worm breaching' : 'Tremor'}</b>: ${(nd / 1000).toFixed(1)} km ${compass(near.head.x - rig.x, near.head.z - rig.z)}`;
   }
   if (flashTime > 0) s += `<br><b>${flashText}</b>`;
   if (follow && follow.D) {
@@ -520,10 +517,6 @@ function pitLine(p) {
 }
 
 const STAGE = { plankton: 'Worm larva (sand plankton)', morph: 'Changing…', maker: 'Sandling', cyst: 'In the cyst', worm: 'Sandworm' };
-function compass(dx, dz) {
-  // Bearing on screen terms is meaningless; use the map's compass (north = −z, as on the minimap).
-  return COMPASS[Math.round(((Math.atan2(dx, -dz) / (Math.PI * 2)) * 8 + 8)) % 8];
-}
 // A wild worm's scars, for the HUD: each one a fight it survived.
 const scarText = (r) => { const n = (r.scars || []).length; return n ? `, <span style="color:#ffcf8a">${n} scar${n > 1 ? 's' : ''}</span>` : ', no scars'; };
 const sexBadge = (x) => x === 'F' ? '<b style="color:#ff7fbf">F</b>' : '<b style="color:#6fa8ff">M</b>';
@@ -539,6 +532,7 @@ function nearestGiant(p) {
 }
 function playerHud() {
   const p = player;
+  const rv = p.stage === 'worm' ? world.rivals.status() : null;   // the nearest worm (or the one fighting you)
   let s = `<b>${STAGE[p.stage]}</b> <b style="color:${p.sex === 'F' ? '#ff7fbf' : '#6fa8ff'}">${p.sex === 'F' ? 'F' : 'M'}</b>${p.stage === 'worm' ? (n => ` <span style="color:#ffcf8a">(${n} scar${n === 1 ? '' : 's'})</span>`)((p.scars || []).length) : ''}${p.passive ? ' <span class="dim">· passive</span>' : ''}<br>`;
   if (p.genes && (p.genes.mut || (p.genes.traits && p.genes.traits.length))) s += `<span style="display:inline-flex;gap:3px;vertical-align:middle">${geneBadges(p.genes)}</span> <span class="dim">${geneWords(p.genes)}</span><br>`;
   if (p.stage === 'plankton' || p.stage === 'morph') {
@@ -563,24 +557,20 @@ function playerHud() {
       pitLine(p) +
       (p.ridden ? '' : `<span class="dim">Z: ${p.deep ? 'rise to feed' : 'dive (faster, hidden)'} · ${p.deep ? 'Space: launch out of the sand · ' : ''}Shift: surge</span><br>`);
     // The nearest worm (or the one fighting you): male or female, size, how far and which way.
-    const rv = world.rivals.status();
-    const gi = nearestGiant(p);
-    const dist = (d) => (d >= 1000 ? (d / 1000).toFixed(1) + ' km' : Math.round(d) + ' m');
+        const gi = nearestGiant(p);
     if (gi && (!rv || (!world.rivals.engaged && gi.d < rv.d))) {
-      s += `<b style="color:#e8c9a0">Nearest worm</b> ${sexBadge(gi.w.sex)}: a giant, ${Math.round(gi.w.L)} m long, ${dist(gi.d)} ${compass(gi.w.head.x - p.x, gi.w.head.z - p.z)}, ${gi.w.state === 'deep' ? 'deep below' : gi.w.state === 'breach' ? '<b style="color:#ff6a50">breaching!</b>' : 'at the surface'}<br>`;
+      s += `<b style="color:#e8c9a0">Nearest worm</b> ${sexBadge(gi.w.sex)}: a giant, ${Math.round(gi.w.L)} m long, ${far(gi.d)} ${compass(gi.w.head.x - p.x, gi.w.head.z - p.z)}, ${gi.w.state === 'deep' ? 'deep below' : gi.w.state === 'breach' ? '<b style="color:#ff6a50">breaching!</b>' : 'at the surface'}<br>`;
     } else if (rv) {
       const engaged = world.rivals.engaged === rv.r;
-      s += `<b style="color:${rv.r.child ? '#bff0c8' : rv.r.myMate ? '#c89bff' : rv.fighting ? '#ffb347' : '#e8c9a0'}">${engaged ? 'Rival' : rv.r.child ? (rv.r.child.sib ? `Nearest worm (your ${rv.r.sex === 'F' ? 'sister' : 'brother'})` : 'Nearest worm (your young)') : rv.r.myMate ? 'Nearest worm (your mate)' : 'Nearest worm'}</b> ${sexBadge(rv.r.sex)}: ${bodyLength(rv.r.L)} m (${rv.size})${rv.r.child ? '' : p.sex === 'F' && rv.r.sex === 'M' && !rv.r.evaluated && !rv.r.myMate ? ', <span class="dim">scars: ? (circle him to look him over)</span>' : scarText(rv.r)}, ${rv.fighting && rv.d < 150 ? '' : dist(rv.d) + ' ' + compass(rv.r.head.x - p.x, rv.r.head.z - p.z) + ', '}${rv.r.phase === 'windup' && rv.r.state === 'fight' ? '<b style="color:#ff6a50">' + rv.doing + '</b>' : rv.doing}<br>`;
+      s += `<b style="color:${rv.r.child ? '#bff0c8' : rv.r.myMate ? '#c89bff' : rv.fighting ? '#ffb347' : '#e8c9a0'}">${engaged ? 'Rival' : rv.r.child ? (rv.r.child.sib ? `Nearest worm (your ${rv.r.sex === 'F' ? 'sister' : 'brother'})` : 'Nearest worm (your young)') : rv.r.myMate ? 'Nearest worm (your mate)' : 'Nearest worm'}</b> ${sexBadge(rv.r.sex)}: ${bodyLength(rv.r.L)} m (${rv.size})${rv.r.child ? '' : p.sex === 'F' && rv.r.sex === 'M' && !rv.r.evaluated && !rv.r.myMate ? ', <span class="dim">scars: ? (circle him to look him over)</span>' : scarText(rv.r)}, ${rv.fighting && rv.d < 150 ? '' : far(rv.d) + ' ' + compass(rv.r.head.x - p.x, rv.r.head.z - p.z) + ', '}${rv.r.phase === 'windup' && rv.r.state === 'fight' ? '<b style="color:#ff6a50">' + rv.doing + '</b>' : rv.doing}<br>`;
       if (rv.fighting) s += `Rival health ${bar(Math.max(0, rv.hp), '#ffb347')}<br><span class="dim">Ram with Shift · dive (Z) + launch (Space) into ${rv.r.sex === 'F' ? 'her' : 'him'} · dodge with A/D or Z · swim away to flee</span><br>`;
     }
   }
   // Current speed, counting the climb or fall during a launch.
   const kmh = Math.round(Math.hypot(p.speed || 0, p.stage === 'worm' ? p.vy || 0 : 0) * 3.6);
   // Your mate, wherever it is (purple on the map).
-  const shownR = p.stage === 'worm' ? (world.rivals.status() || {}).r : null;
-  for (const mate of p.stage === 'worm' ? (p.mates || []).filter((m) => !m.removed && m !== shownR) : []) {
-    const md = Math.hypot(mate.head.x - p.x, mate.head.z - p.z);
-    s += `<b style="color:#c89bff">Your mate</b> ${sexBadge(mate.sex)} (${bodyLength(mate.L)} m): ${md >= 1000 ? (md / 1000).toFixed(1) + ' km' : Math.round(md) + ' m'} ${compass(mate.head.x - p.x, mate.head.z - p.z)}, ${world.rivals.doing(mate)}<br>`;
+  for (const mate of p.stage === 'worm' ? (p.mates || []).filter((m) => !m.removed && m !== (rv && rv.r)) : []) {
+    s += `<b style="color:#c89bff">Your mate</b> ${sexBadge(mate.sex)} (${bodyLength(mate.L)} m): ${far(Math.hypot(mate.head.x - p.x, mate.head.z - p.z))} ${compass(mate.head.x - p.x, mate.head.z - p.z)}, ${world.rivals.doing(mate)}<br>`;
   }
   s += world.lands.status() + world.events.status() + world.patrols.status() + world.pvp.status() + world.mating.status() + world.brood.status();
   s += `Stamina ${bar(p.stamina, '#c9b8ff')} <b>${kmh}</b> km/h<br>`;
@@ -652,7 +642,7 @@ function tuneSharpness(raw) {
     next = Math.min(PR_MAX, pixelRatio + 0.25); sharp.trial = { down: false, from: pixelRatio, fps };
     sharp.holdUp = fps > 57 ? 3000 : 20000;
   }
-  if (next !== pixelRatio) { pixelRatio = next; renderer.setPixelRatio(pixelRatio); renderer.setSize(window.innerWidth, window.innerHeight); }
+  if (next !== pixelRatio) { pixelRatio = next; fitScreen(); }
 }
 
 // ---------- Hints (user, 2026-12-20) ----------
@@ -689,7 +679,8 @@ function hintsForOldSave(s) { if (!Array.isArray(s.hints)) { player.hints = []; 
 // the game stands still while it's open; online it can't (the others carry
 // on), so you go to watching, as with P.
 const SETTINGS_KEY = 'sandworm-settings';
-const settings = (() => { try { return Object.assign({ gfx: 'high', vol: 1, controls: 'classic' }, JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}')); } catch { return { gfx: 'high', vol: 1, controls: 'classic' }; } })();
+const settings = { gfx: 'high', vol: 1, controls: 'classic' };
+try { Object.assign(settings, JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}')); } catch {}
 if (settings.controls !== 'roblox') settings.controls = 'classic';
 const CTL_NOTE = {
   classic: 'A/D steer left and right; the camera swings round behind you.',
@@ -699,15 +690,14 @@ function applySettings() {
   const cap = settings.gfx === 'low' ? 0.7 : settings.gfx === 'medium' ? 1 : 2;
   PR_MAX = Math.min(window.devicePixelRatio, 2, cap); PR_MIN = Math.min(PR_MAX, 1);
   pixelRatio = PR_MAX; sharp.trial = null; sharp.t = 0; sharp.n = 0;
-  renderer.setPixelRatio(pixelRatio); renderer.setSize(window.innerWidth, window.innerHeight);
+  fitScreen();
   if (world.sfx.setVol) world.sfx.setVol(settings.vol);
   try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch {}
 }
 applySettings();
 let menu = null, menuFrozen = false, menuWasPlaying = false;
 function openMenu() {
-  if (menu || player.dead) return;
-  if (net.mode && playing && (player.inFight || (world.pvp.fighting ? world.pvp.fighting() : false))) { flash('You can\'t pause in the middle of a fight with friends online'); return; }
+  if (menu || player.dead || noPause()) return;
   keys.clear();
   menuWasPlaying = playing;
   menuFrozen = !net.online;
@@ -716,16 +706,18 @@ function openMenu() {
   menu.id = 'pause-menu';
   menu.style.cssText = 'position:fixed;inset:0;z-index:60;display:flex;align-items:center;justify-content:center;background:rgba(20,12,6,0.55);font-family:inherit;color:#f3e6cf';
   const btn = 'display:block;width:100%;margin:6px 0;padding:10px;font:inherit;font-weight:800;font-size:17px;border:none;border-radius:10px;cursor:pointer;color:#fff;box-shadow:inset 0 -3px 0 rgba(0,0,0,0.25)';
-  const ctl = (v, t) => `<button data-ctl="${v}" style="flex:1;padding:8px 4px;font:inherit;font-weight:700;border-radius:8px;cursor:pointer;border:2px solid ${settings.controls === v ? '#f3c76a' : 'transparent'};background:${settings.controls === v ? '#6b4a22' : '#3b2a18'};color:#f3e6cf">${t}</button>`;
-  const gfx = (v, t) => `<button data-gfx="${v}" style="flex:1;padding:8px 4px;font:inherit;font-weight:700;border-radius:8px;cursor:pointer;border:2px solid ${settings.gfx === v ? '#f3c76a' : 'transparent'};background:${settings.gfx === v ? '#6b4a22' : '#3b2a18'};color:#f3e6cf">${t}</button>`;
+  // A row of choices for one setting ('gfx' or 'controls'), the chosen one lit up.
+  const lit = (on) => `border-color:${on ? '#f3c76a' : 'transparent'};background:${on ? '#6b4a22' : '#3b2a18'}`;
+  const pickCss = (on) => `flex:1;padding:8px 4px;font:inherit;font-weight:700;border-radius:8px;cursor:pointer;border:2px solid;color:#f3e6cf;${lit(on)}`;
+  const row = (set, all) => `<div style="display:flex;gap:6px">${all.map(([v, t]) => `<button data-set="${set}" data-v="${v}" style="${pickCss(settings[set] === v)}">${t}</button>`).join('')}</div>`;
   menu.innerHTML = `<div style="background:#2a1d11;border:2px solid #6b4a22;border-radius:16px;padding:22px 26px;width:300px;box-shadow:0 10px 40px rgba(0,0,0,0.5)">
     <h2 style="margin:0 0 14px;text-align:center;letter-spacing:3px">PAUSED</h2>
     <button data-a="resume" style="${btn};background:#5cc53e">Resume <small style="opacity:.7">(Esc)</small></button>
     <p style="margin:14px 0 4px">Graphics</p>
-    <div style="display:flex;gap:6px">${gfx('low', 'Low')}${gfx('medium', 'Medium')}${gfx('high', 'High')}</div>
+    ${row('gfx', [['low', 'Low'], ['medium', 'Medium'], ['high', 'High']])}
     <p style="margin:6px 0 0;font-size:13px;opacity:.7">Lower it if the game runs slowly.</p>
     <p style="margin:14px 0 4px">Controls</p>
-    <div style="display:flex;gap:6px">${ctl('classic', 'Classic')}${ctl('roblox', 'Roblox-style')}</div>
+    ${row('controls', [['classic', 'Classic'], ['roblox', 'Roblox-style']])}
     <p data-ctlnote style="margin:6px 0 0;font-size:13px;opacity:.7">${CTL_NOTE[settings.controls]}</p>
     <p style="margin:14px 0 4px">Volume <span data-volt>${Math.round(settings.vol * 100)}%</span></p>
     <input data-vol type="range" min="0" max="100" value="${Math.round(settings.vol * 100)}" style="width:100%">
@@ -739,20 +731,16 @@ function openMenu() {
     const b = e.target.closest('button');
     if (!b) { if (e.target === menu) closeMenu(); return; }
     world.sfx.play('click');
-    if (b.dataset.gfx) {
-      settings.gfx = b.dataset.gfx; applySettings();
-      for (const o of menu.querySelectorAll('[data-gfx]')) { const on = o.dataset.gfx === settings.gfx; o.style.borderColor = on ? '#f3c76a' : 'transparent'; o.style.background = on ? '#6b4a22' : '#3b2a18'; }
-      return;
-    }
-    if (b.dataset.ctl) {
-      settings.controls = b.dataset.ctl; applySettings();
-      for (const o of menu.querySelectorAll('[data-ctl]')) { const on = o.dataset.ctl === settings.controls; o.style.borderColor = on ? '#f3c76a' : 'transparent'; o.style.background = on ? '#6b4a22' : '#3b2a18'; }
+    const set = b.dataset.set;
+    if (set) {
+      settings[set] = b.dataset.v; applySettings();
+      for (const o of menu.querySelectorAll(`[data-set=${set}]`)) o.style.cssText = pickCss(o.dataset.v === settings[set]);
       menu.querySelector('[data-ctlnote]').textContent = CTL_NOTE[settings.controls];
       return;
     }
     const a = b.dataset.a;
     if (a === 'resume') closeMenu();
-    if (a === 'save') { writeSave(player); note.textContent = /[?&]nosave\b/.test(location.search) ? 'Test page: saving is off.' : 'Saved.'; }
+    if (a === 'save') { writeSave(player); note.textContent = NOSAVE ? 'Test page: saving is off.' : 'Saved.'; }
     if (a === 'help') document.getElementById('help').classList.toggle('hidden');
     if (a === 'home') { writeSave(player); location.reload(); }
   };
@@ -799,7 +787,7 @@ function step(dt, now, live) {
   const { nearR, farR } = viewRadii();
   scene.fog.near = farR * 0.45;
   scene.fog.far = farR * 0.97;
-  if (live) { chunks.update(rig.x, rig.z, nearR, farR); chunks.process(loaded ? 9 : 40); }
+  if (live) { chunks.update(rig.x, rig.z, nearR, farR); chunks.process(loaded ? 9 : 40, uSeismic.value > 0.5); }
   if (live && !loaded && chunks.missingWithin(nearR) === 0) {
     loaded = true;
     loading.classList.add('gone');
@@ -840,10 +828,6 @@ function step(dt, now, live) {
     }
     if (zoomTo) { rig.dist += (zoomTo - rig.dist) * Math.min(1, dt * 1.5); if (Math.abs(zoomTo - rig.dist) < 0.05 * zoomTo) zoomTo = 0; }
   }
-  // Hosting and dead (the death screen): the wild worms round your friends carry on.
-  else if (player.dead && net.mode === 'host') { world.rivals.viewR = farR; world.rivals.update(dt); }
-  // Hosting and paused: the wild worms round your friends carry on (yours wait for you).
-  else if (net.mode === 'host' && world.rivals.whilePaused) { world.rivals.viewR = farR; world.rivals.whilePaused(dt); }
   if (!playing && net.online) world.patrols.update(dt, rig);   // paused or dead in a shared game: the patrols carry on
   input.action = false; input.dive = false; input.lurk = false; input.surf = false;
   const cx = playing ? player.x : rig.x, cz = playing ? player.z : rig.z;
@@ -912,7 +896,6 @@ function soundLevels() {
   const p = player, w = p.worm;
   let hiss = 0, rumble = 0, drone = 0;
   if (playing && p.stage === 'worm' && w) {
-    const k = Math.min(1.5, p.speed / Math.max(1, p.cruise || p.speed || 1));
     const big = Math.min(1, w.len / 300);
     if (p.deep) rumble = Math.min(1, 0.25 + 0.5 * big) * Math.min(1, p.speed / 8);
     else { hiss = Math.min(1, p.speed / 12) * (0.6 + 0.4 * big); rumble = 0.35 * big * Math.min(1, p.speed / 8); }
@@ -929,6 +912,7 @@ function soundLevels() {
 // Home screen: Your worms opens the five save slots, shown as cards
 // (cards.js); a new worm then picks male or female.
 let saveT = 10;
+const NOSAVE = /[?&]nosave\b/.test(location.search);   // a test page
 const home = document.getElementById('home');
 const NSLOTS = 5;
 const slotSaves = () => Array.from({ length: NSLOTS }, (_, i) => readSave(i + 1));
@@ -997,9 +981,8 @@ function uploadSave(slot) {
       let d = null; try { d = JSON.parse(t); } catch {}
       const s = d && d.game === 'sandworm' ? d.save : d;
       if (!s || s.v !== 1 || !['worm', 'maker', 'plankton'].includes(s.stage)) { note.textContent = `That file isn't a Sandworm save.`; return; }
-      if (/[?&]nosave\b/.test(location.search)) { note.textContent = 'Test page: saves are switched off.'; return; }
+      if (NOSAVE) { note.textContent = 'Test page: saves are switched off.'; return; }
       try { localStorage.setItem(slotKey(slot), JSON.stringify(s)); } catch { note.textContent = `Couldn't save in this browser.`; return; }
-      note.textContent = `Loaded ${f.name} into slot ${slot}.`;
       openSlots(slot - 1); showHome();
       note.textContent = `Loaded ${f.name} into slot ${slot}.`;
     });
@@ -1050,8 +1033,7 @@ function startGame(save, slot = 1) {
   if (slotCards) { slotCards.destroy(); slotCards = null; }
   player.slot = slot;
   atHome = false; home.classList.add('gone'); document.body.classList.remove('at-home');
-  if (save) applySave(player, save);
-  if (save) hintsForOldSave(save); else player.hints = [];
+  if (save) { applySave(player, save); hintsForOldSave(save); } else player.hints = [];
   setPlaying(true);
   if (save && save.dead) { player.dead = true; player.deadCause = save.dead; player.hp = 0; showDeath(save.dead, true); return; }
   writeSave(player);
@@ -1068,7 +1050,7 @@ function youngCard(y) {
     pic: worm ? wormPicture({ L, genes: y.genes, scars: [] }) : '',
     ph: y.stage === 'sandling' ? 'A sandling, growing under the sand.<br>It spins the wheel of luck when it becomes a worm.' : 'A larva, among the sand plankton.<br>It spins the wheel of luck when it becomes a worm.',
     rows: [['Gender', sexWord(y.sex)], ['Size', worm ? `${bodyLength(L)} m · level ${y.level}` : y.stage === 'sandling' ? 'Sandling' : 'Larva'],
-      ['Where', d > 1000 ? `${(d / 1000).toFixed(1)} km away` : `${Math.round(d)} m away`], ...(y.grown ? [['', '<span style="font-weight:400;opacity:.7">grown, on its own</span>']] : [])],
+      ['Where', `${far(d)} away`], ...(y.grown ? [['', '<span style="font-weight:400;opacity:.7">grown, on its own</span>']] : [])],
     actions: [{ label: 'Become', run: () => (y.sharedFrom ? claimShared(y) : becomeYoung(y)) },
       // Keep this one too, as a worm of its own in an empty save slot.
       ...(!y.sharedFrom && freeSlots().length ? [{ label: 'Save', cls: 'alt', run: () => saveYoung(y) }] : [])],
@@ -1099,16 +1081,13 @@ function saveYoung(y) {
 // Write a save of its own for a young you keep: it starts there next time.
 function saveYoungTo(y, slot) {
   const worm = y.stage === 'worm', maker = y.stage === 'sandling';
-  writeSave({
-    placed: true, slot, world: { brood: { toJSON: () => ({ young: [], clutches: [] }) }, rivals: null },
-    sex: y.sex, stage: worm ? 'worm' : maker ? 'maker' : 'plankton', x: y.x, z: y.z, yaw: y.yaw || 0, deaths: 0,
+  saveNew(slot, {
+    sex: y.sex, stage: worm ? 'worm' : maker ? 'maker' : 'plankton', x: y.x, z: y.z, yaw: y.yaw || 0,
     level: worm ? y.level : 1, xp: worm ? y.xp : 0, growth: maker || worm ? undefined : Math.max(1, y.g * 100), fed: maker ? Math.max(1, y.g * 45) : undefined,
     genes: worm ? { ...(y.genes || freshGenes()), rolled: true } : { ...freshGenes(), rolled: false }, young: !worm, parentMut: worm ? null : y.pmut || null,
-    scars: [], passive: player.passive, noDig: player.noDig,
     stats: {}, line: [...(player.line || []), lifeSummary(player, player.deadCause)].slice(-8),
   });
 }
-function esc(t) { return String(t).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`); }
 // Young you share with another player live in their game: ask it first (first come, first served).
 function claimShared(rec) {
   if (!player.dead) return;
@@ -1117,7 +1096,7 @@ function claimShared(rec) {
   world.brood.claim(rec, (y) => {
     if (!player.dead) return;
     if (y) becomeYoung(y);
-    else { showDeath(player.deadCause, true, true); if (deathCards) document.getElementById('death-pick').textContent = `Too late: ${rec.with} carries on as that one (or left). Pick another:`; else document.getElementById('death-pick').textContent = `Too late: ${rec.with} carries on as that one (or left). You have no young left to carry on as.`; }
+    else { showDeath(player.deadCause, true, true); document.getElementById('death-pick').textContent = `Too late: ${rec.with} carries on as that one (or left). ${deathCards ? 'Pick another:' : 'You have no young left to carry on as.'}`; }
   });
 }
 // Shared young change while you're on the death screen: refresh the cards.
@@ -1163,8 +1142,8 @@ function becomeYoung(y = null) {
 world.onDeath = (cause) => showDeath(cause);
 document.getElementById('death-home').onclick = () => { world.sfx.play('click'); writeSave(player); location.reload(); };
 // Your worms: the save slots, on your saved worms (or the first empty slot if you have none).
-document.getElementById('btn-continue').onclick = () => { const all = slotSaves(), i = all.findIndex(Boolean); openSlots(i < 0 ? 0 : i); };
-document.getElementById('btn-new').onclick = () => { const all = slotSaves(), e = all.findIndex((s) => !s); openSlots(e < 0 ? 0 : e); };
+document.getElementById('btn-continue').onclick = () => openSlots();
+document.getElementById('btn-new').onclick = () => { openSlots(Math.max(0, slotSaves().findIndex((s) => !s))); };
 document.getElementById('slots-back').onclick = () => { if (slotCards) { slotCards.destroy(); slotCards = null; } homePanel('home-main'); };
 document.getElementById('btn-back').onclick = () => openSlots(newSlot - 1);
 for (const [id, sex] of [['btn-male', 'M'], ['btn-female', 'F']]) document.getElementById(id).onclick = () => {
@@ -1192,7 +1171,7 @@ document.getElementById('mp-host').onclick = async (e) => {
 };
 document.getElementById('mp-join').onclick = async (e) => {
   e.target.disabled = true;
-  try { if (await net.join(mp.code.value, mp.name.value)) { showMp(false); player.say(`You joined room ${net.code}. Other players show with name tags, and as yellow dots on the map. (For now each of you has your own wild worms and harvesters.)`, 9); } } catch (err) { net.changed(err.message); }
+  try { if (await net.join(mp.code.value, mp.name.value)) { showMp(false); player.say(`You joined room ${net.code}. Other players show with name tags, and as yellow dots on the map. You all share one desert: the same harvesters, patrols, sand folk and pits.`, 9); } } catch (err) { net.changed(err.message); }
 };
 document.getElementById('mp-leave').onclick = () => { net.leave(); mpRefresh(); };
 for (const el of [mp.name, mp.code]) el.addEventListener('keydown', (e) => e.stopPropagation());

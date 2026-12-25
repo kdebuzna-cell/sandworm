@@ -18,9 +18,9 @@ import * as THREE from 'three';
 import { surfaceInfo, HALF, BASE, SEED, smoothstep, CHUNK } from './terrain.js';
 import { makeNoise2D, fbm } from './noise.js';
 import { LOD_NEAR } from './chunks.js';
+import { clamp } from './util.js';
 
-const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
-const nM = makeNoise2D(SEED + 501), nP = makeNoise2D(SEED + 502), nP2 = makeNoise2D(SEED + 503), nW = makeNoise2D(SEED + 504);
+const nM = makeNoise2D(SEED + 501), nP = makeNoise2D(SEED + 502), nP2 = makeNoise2D(SEED + 503);
 
 let fields = [];
 export function setSpiceFields(list) { fields = list; }
@@ -48,11 +48,13 @@ export function plankton(x, z, info = surfaceInfo(x, z)) {
 // Sparse grid of how much has been eaten, recovering over time.
 const GCELL = 6, REGROW = 1 / 150;
 const grazed = new Map();
-let clock = 0;
+let clock = 0, pruned = 0;
 const gkey = (i, j) => (i + 8000) * 16000 + (j + 8000);
 export function tickEcology(dt) {
   clock += dt;
-  if (grazed.size > 60000) for (const [k, g] of grazed) if (g.e - (clock - g.t) * REGROW <= 0) grazed.delete(k);
+  if (grazed.size < 60000 || clock - pruned < 2) return;
+  pruned = clock;
+  for (const [k, g] of grazed) if (g.e - (clock - g.t) * REGROW <= 0) grazed.delete(k);
 }
 function eatenAt(i, j) {
   const g = grazed.get(gkey(i, j));
@@ -73,8 +75,9 @@ export function graze(x, z, r, amount) {
   for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) {
     const cx = (i + 0.5) * GCELL, cz = (j + 0.5) * GCELL;
     if (Math.hypot(cx - x, cz - z) > r + GCELL * 0.7) continue;
-    const e = eatenAt(i, j);
-    grazed.set(gkey(i, j), { e: Math.min(1, e + amount), t: clock });
+    const k = gkey(i, j), g = grazed.get(k);
+    if (g) { g.e = Math.min(1, Math.max(0, g.e - (clock - g.t) * REGROW) + amount); g.t = clock; }
+    else grazed.set(k, { e: Math.min(1, amount), t: clock });
   }
   if (pitHooks) pitHooks.graze(x, z, r, amount);
 }
@@ -191,8 +194,7 @@ function dampTexture() {
     g.fillStyle = `rgba(0,0,0,${Math.random() * 0.25})`;
     g.beginPath(); g.arc(Math.random() * 128, Math.random() * 128, 2 + Math.random() * 10, 0, Math.PI * 2); g.fill();
   }
-  const t = new THREE.CanvasTexture(c);
-  return t;
+  return new THREE.CanvasTexture(c);
 }
 dampMat.alphaMap = dampTexture();
 
@@ -201,7 +203,7 @@ export class WaterView {
   update(view) {
     const near = pocketsNear(view.x, view.z, 700);
     const keep = new Set(near);
-    for (const p of this.shown) if (!keep.has(p)) { this.scene.remove(p.mesh); p.mesh.geometry.dispose(); p.mesh = null; this.shown.delete(p); }
+    for (const p of this.shown) if (!keep.has(p)) { this.scene.remove(p.mesh); p.mesh.geometry.dispose(); p.mesh.material.dispose(); p.mesh = null; this.shown.delete(p); }
     for (const p of near) {
       if (!p.mesh) {
         const N = 14, R = p.r * 1.6, V = N + 1;
@@ -229,35 +231,27 @@ export class WaterView {
 }
 
 // Local picture of the hidden map around (cx, cz): plankton green, minerals
-// orange, rock dark, grazed sand faded. For the minimap's sense view.
-export function senseLocal(cx, cz, span, N = 72) {
-  const c = document.createElement('canvas'); c.width = c.height = N;
-  const g = c.getContext('2d'), img = g.createImageData(N, N);
-  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
-    const x = cx - span / 2 + ((i + 0.5) / N) * span, z = cz - span / 2 + ((j + 0.5) / N) * span;
-    const info = surfaceInfo(x, z), o = (j * N + i) * 4;
-    if (info.rock) { img.data[o] = 40; img.data[o + 1] = 30; img.data[o + 2] = 26; img.data[o + 3] = 255; continue; }
+// orange, rock dark, grazed sand faded. For the minimap's sense view. Drawn a
+// few rows a call into `job` if you give one: null until it's finished.
+export function senseLocal(cx, cz, span, N = 72, job = {}, rows = N) {
+  if (!job.c) {
+    job.c = document.createElement('canvas'); job.c.width = job.c.height = N;
+    job.img = job.c.getContext('2d').createImageData(N, N); job.row = 0;
+  }
+  const d = job.img.data;
+  for (; rows > 0 && job.row < N; rows--, job.row++) for (let i = 0; i < N; i++) {
+    const x = cx - span / 2 + ((i + 0.5) / N) * span, z = cz - span / 2 + ((job.row + 0.5) / N) * span;
+    const info = surfaceInfo(x, z), o = (job.row * N + i) * 4;
+    d[o + 3] = 255;
+    if (info.rock) { d[o] = 40; d[o + 1] = 30; d[o + 2] = 26; continue; }
     const p = food(x, z, info), m = minerals(x, z, info);
-    img.data[o] = 30 + 150 * m + 30 * p; img.data[o + 1] = 26 + 200 * p + 50 * m; img.data[o + 2] = 22 + 40 * p;
-    img.data[o + 3] = 255;
+    d[o] = 30 + 150 * m + 30 * p; d[o + 1] = 26 + 200 * p + 50 * m; d[o + 2] = 22 + 40 * p;
   }
-  g.putImageData(img, 0, 0);
-  return c;
+  if (job.row < N) return null;
+  job.c.getContext('2d').putImageData(job.img, 0, 0);
+  return job.c;
 }
-
-// Coarse picture of the hidden map, for the minimap's sense view.
-export function senseImage(N = 160) {
-  const c = document.createElement('canvas'); c.width = c.height = N;
-  const g = c.getContext('2d'), img = g.createImageData(N, N);
-  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
-    const x = -HALF + ((i + 0.5) / N) * 2 * HALF, z = -HALF + ((j + 0.5) / N) * 2 * HALF;
-    const info = surfaceInfo(x, z), p = plankton(x, z, info), m = minerals(x, z, info), o = (j * N + i) * 4;
-    img.data[o] = 40 + 200 * m; img.data[o + 1] = 60 + 190 * p; img.data[o + 2] = 50 + 60 * p;
-    img.data[o + 3] = info.rock ? 0 : 200;
-  }
-  g.putImageData(img, 0, 0);
-  return c;
-}
+export function senseImage() {}   // (no longer used; kept so a browser's older cached main.js still loads)
 
 // ---------------------------------------------------------------- plankton carpet
 // A worm is far too big to make out single plankton, so around a worm the sand

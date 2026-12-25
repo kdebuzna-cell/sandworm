@@ -7,23 +7,20 @@ import * as THREE from 'three';
 import { surfaceInfo } from './terrain.js';
 import { food, pocketsNear, groundAt, groundNormal } from './ecology.js';
 import { makerGeometry, makerMaterial } from './critters.js';
+import { rnd, clamp, angleTo } from './util.js';
 
-const rnd = (a, b) => a + Math.random() * (b - a);
-const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
-const angleTo = (a, b) => Math.atan2(Math.sin(b - a), Math.cos(b - a));
 const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), qy = new THREE.Quaternion(), sc = new THREE.Vector3(), p3 = new THREE.Vector3(), n3 = new THREE.Vector3();
 const UP = new THREE.Vector3(0, 1, 0);
 const dust = new THREE.Color('#c99a6c');
 const slideV = { x: 0, z: 0 };
 
-export const MAKER_GEO = makerGeometry();
-export const MAKER_MAT = makerMaterial();
+const MAKER_GEO = makerGeometry();
+const MAKER_MAT = makerMaterial();
 
 // An instanced mesh of sandlings with a per-instance ripple phase.
 export function makerMesh(n) {
-  const mesh = new THREE.InstancedMesh(MAKER_GEO, MAKER_MAT, n);
+  const mesh = new THREE.InstancedMesh(MAKER_GEO.clone(), MAKER_MAT, n);
   mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-  mesh.geometry = MAKER_GEO.clone();
   const ph = new THREE.InstancedBufferAttribute(new Float32Array(n), 1).setUsage(THREE.DynamicDrawUsage);
   mesh.geometry.setAttribute('aPhase', ph);
   mesh.frustumCulled = false;
@@ -122,7 +119,6 @@ export class MakerFlocks {
         else {
           g.soak -= dt;
           g.pocket.water = Math.max(0.4, g.pocket.water - dt * 0.0015 * g.members.length);
-          g.pocket.sealedT = 1;
           if (g.soak <= 0) { g.pocket = null; g.yaw += Math.PI; }
         }
       } else {

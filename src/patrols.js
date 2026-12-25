@@ -48,19 +48,9 @@ import { EAT_LEN } from './folk.js';
 import { quickAt } from './gulp.js';
 import { glide, heard } from './share.js';
 import { makeRocketTruck, poseRocketTruck, makeRocket, TRUCK } from './rocketTruck.js';
+import { rnd, clamp, angleTo, r2, tally, folkMat, paint, limbs } from './util.js';
 
 // One material for everything (colours painted on per piece), as for the sand folk.
-const folkMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, metalness: 0.05, flatShading: true, side: THREE.DoubleSide });
-const tm = new THREE.Matrix4(), tq = new THREE.Quaternion(), te = new THREE.Euler(), tp = new THREE.Vector3(), ts = new THREE.Vector3();
-function paint(list, geo, color, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0, sx = 1, sy = 1, sz = 1) {
-  const g = geo.index ? geo.toNonIndexed() : geo.clone();
-  for (const n of Object.keys(g.attributes)) if (n !== 'position' && n !== 'normal') g.deleteAttribute(n);
-  g.applyMatrix4(tm.compose(tp.set(x, y, z), tq.setFromEuler(te.set(rx, ry, rz)), ts.set(sx, sy, sz)));
-  const c = new THREE.Color(color), n = g.attributes.position.count, a = new Float32Array(n * 3);
-  for (let i = 0; i < n; i++) { a[i * 3] = c.r; a[i * 3 + 1] = c.g; a[i * 3 + 2] = c.b; }
-  g.setAttribute('color', new THREE.BufferAttribute(a, 3));
-  list.push(g);
-}
 
 const JEEP_EAT_LEN = 20;          // body length (m) from which you can swallow a jeep
 const MAX_PATROLS = 2;
@@ -70,7 +60,6 @@ const RIFLE_RANGE = 190, GUN_RANGE = 260;
 const RIFLE_DMG = 11.25, GUN_DMG = 18;  // health per bullet that hits (before the size factor); 2.25× the old 5 and 8 (user raised it 50% twice, 2026-12-16)
 const BULLET_SPEED = 420;
 const MODES = ['walk', 'run', 'aim', 'stand'];
-const r2 = (v) => Math.round(v * 100) / 100;
 const WALK = 1.4, RUN = 4.6, DRIVE = 4, FLEE_DRIVE = 15;
 const LOSE_SIGHT = 8;              // seconds without seeing the worm before they give up
 const TRUCK_CHANCE = 0.3;          // patrols that bring a rocket truck
@@ -83,10 +72,6 @@ const CHARGE_FUSE = 25, CHARGE_BLAST = 16;
 // Your size decides how they treat you: 0 hunt · 1 keep their distance · 2 shoot, then run · 3 panic.
 export const tierOf = (len) => (len < 20 ? 0 : len < 60 ? 1 : len < 150 ? 2 : 3);
 
-const rnd = (a, b) => a + Math.random() * (b - a);
-const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
-const pick = (a) => a[Math.floor(Math.random() * a.length)];
-const angleTo = (a, b) => Math.atan2(Math.sin(b - a), Math.cos(b - a));
 // Rock, or the foot of a cliff: the drawn ground there (a mesh triangle
 // spanning sand and rock) climbs the cliff face well above the sand itself, so
 // anything standing there would be stuck up on the wall. Treat it as rock.
@@ -252,9 +237,7 @@ function mountedGunGeometry() {
 
 let PARTS = null;
 function parts() {
-  if (PARTS) return PARTS;
-  PARTS = { body: {}, arm: {}, leg: {}, rifle: rifleGeometry(), jeep: {}, wheel: wheelGeometry(), mgun: mountedGunGeometry() };
-  return PARTS;
+  return PARTS || (PARTS = { body: {}, arm: {}, leg: {}, rifle: rifleGeometry(), jeep: {}, wheel: wheelGeometry(), mgun: mountedGunGeometry() });
 }
 const key = (...a) => a.join('|');
 function bodyFor(ki, si, radio) { const P = parts(), k = key(ki, si, radio); return P.body[k] || (P.body[k] = bodyGeometry(KITS[ki], SKINS[si], radio)); }
@@ -267,20 +250,7 @@ function makeFigure(kit, armed, radio) {
   const si = Math.floor(Math.random() * SKINS.length), root = new THREE.Group();
   const upper = new THREE.Group(); upper.position.y = HIP; root.add(upper);
   upper.add(new THREE.Mesh(bodyFor(kit, si, radio), folkMat));
-  const legs = [-1, 1].map((s) => {
-    const hip = new THREE.Group(); hip.position.set(s * 0.095, HIP, 0); root.add(hip);
-    hip.add(new THREE.Mesh(legFor(kit).thigh, folkMat));
-    const knee = new THREE.Group(); knee.position.y = -0.46; hip.add(knee);
-    knee.add(new THREE.Mesh(legFor(kit).shin, folkMat));
-    return { hip, knee };
-  });
-  const arms = [-1, 1].map((s) => {
-    const sh = new THREE.Group(); sh.position.set(s * SHOULDER[0], SHOULDER[1] - HIP, 0); upper.add(sh);
-    sh.add(new THREE.Mesh(armFor(kit, si).upper, folkMat));
-    const el = new THREE.Group(); el.position.y = -0.3; sh.add(el);
-    el.add(new THREE.Mesh(armFor(kit, si).fore, folkMat));
-    return { sh, el };
-  });
+  const { legs, arms } = limbs(root, upper, legFor(kit), armFor(kit, si), [0.095, HIP, 0.46], [...SHOULDER, 0.3]);
   let rifle = null;
   if (armed) { rifle = new THREE.Group(); rifle.add(new THREE.Mesh(parts().rifle, folkMat)); upper.add(rifle); }
   root.scale.setScalar(rnd(0.94, 1.06));
@@ -323,14 +293,33 @@ function poseFigure(m, mode, speed, dt, aimPitch = 0) {
 }
 
 // ---------------------------------------------------------------- units
-const tally = (P, k, n = 1) => { const s = P.stats || (P.stats = {}); s[k] = (s[k] || 0) + n; };   // life record (main.js cards)
+const away = (u, t) => Math.atan2(u.x - t.x, u.z - t.z);   // the way straight off from a worm
+// Guns: `n` shots in a burst, then a pause. True when one goes off now.
+function trigger(u, dt, n, gap, pause) {
+  u.hotT = performance.now();
+  if ((u.shotT -= dt) > 0) return false;
+  if (u.burst <= 0) u.burst = Math.floor(rnd(...n));
+  u.burst--;
+  u.shotT = u.burst > 0 ? gap() : rnd(...pause);
+  return true;
+}
+// A vehicle on the sand: its height, pitch and roll from the ground under its
+// wheels (l, w: how far they are from its middle, along and across; k: how fast it tips).
+function settle(u, dt, l, w, k) {
+  const s = Math.sin(u.yaw), c = Math.cos(u.yaw), g0 = groundAt(u.x, u.z);
+  const gF = wheelGround(u.x + s * l, u.z + c * l, g0, l), gB = wheelGround(u.x - s * l, u.z - c * l, g0, l);
+  const gL = wheelGround(u.x - c * w, u.z + s * w, g0, w), gR = wheelGround(u.x + c * w, u.z - s * w, g0, w);
+  u.y = (gF + gB + gL + gR) / 4;
+  u.pitch += (Math.atan2(gB - gF, l * 2) - u.pitch) * Math.min(1, dt * k);
+  u.roll += (Math.atan2(gR - gL, w * 2) - u.roll) * Math.min(1, dt * k);
+}
 class Walker {
   constructor(pat, kit, armed, radio) {
     this.pat = pat; this.armed = armed;
     this.fig = makeFigure(kit, armed, radio);
     this.x = 0; this.z = 0; this.y = 0; this.yaw = 0; this.speed = 0;
     this.slot = { x: 0, z: 0 }; this.mode = 'walk'; this.radio = radio;
-    this.shotT = rnd(0.5, 1.5); this.burst = 0; this.flash = 0;
+    this.shotT = rnd(0.5, 1.5); this.burst = 0; this.aimPitch = 0;
     pat.mgr.group.add(this.fig.root);
   }
   get crew() { return 1; }
@@ -345,14 +334,14 @@ class Walker {
     if (!rock(nx, nz) || rock(this.x, this.z)) { this.x = nx; this.z = nz; }
   }
   update(dt, threat) {
-    if (threat && threat.near) threat = threat.near(this.x, this.z);   // the nearest part of you
+    if (threat) threat = threat.near(this.x, this.z);   // the nearest part of you
     const P = this.pat;
     let mode = 'walk';
     if (threat && P.alert && P.flee) {
       // Running for it: scattering away from the worm. Some drop a charge on the way.
       mode = 'run';
       if (this.scatter === undefined) this.scatter = rnd(-0.9, 0.9);
-      const a = Math.atan2(this.x - threat.x, this.z - threat.z) + this.scatter;
+      const a = away(this, threat) + this.scatter;
       this.moveTo(this.x + Math.sin(a) * 20, this.z + Math.cos(a) * 20, RUN, dt);
       if (this.planter && (this.plantT -= dt) <= 0) { this.planter = false; P.mgr.plantCharge(this.x, this.z); }
     } else if (threat && P.alert) {
@@ -372,7 +361,7 @@ class Walker {
       } else if (d < (this.armed ? panic : 160)) {
         // Too close: run, straight away from it.
         mode = 'run';
-        const a = Math.atan2(this.x - threat.x, this.z - threat.z);
+        const a = away(this, threat);
         this.moveTo(this.x + Math.sin(a) * 20, this.z + Math.cos(a) * 20, RUN, dt);
       } else { mode = 'stand'; this.speed = 0; this.yaw += clamp(angleTo(this.yaw, Math.atan2(threat.x - this.x, threat.z - this.z)), -3 * dt, 3 * dt); }
     } else {
@@ -382,7 +371,6 @@ class Walker {
     }
     this.y = groundAt(this.x, this.z);
     const r = this.fig.root; r.position.set(this.x, this.y, this.z); r.rotation.y = this.yaw;
-    this.aimPitch = this.aimPitch || 0;
     poseFigure(this.fig, mode, this.speed, dt, this.aimPitch);
     this.mode = mode;
   }
@@ -394,15 +382,10 @@ class Walker {
     const r = this.fig.root; r.position.set(this.x, this.y, this.z); r.rotation.y = this.yaw;
     if (n.hot && threat && this.armed) { const t = threat.near(this.x, this.z); this.shoot(dt, t, Math.hypot(t.x - this.x, t.z - this.z)); }
     this.mode = n.mode; this.speed = n.speed;
-    poseFigure(this.fig, n.mode, n.speed, dt, this.aimPitch || 0);
+    poseFigure(this.fig, n.mode, n.speed, dt, this.aimPitch);
   }
   shoot(dt, t, d) {
-    this.hotT = performance.now();
-    this.shotT -= dt;
-    if (this.shotT > 0) return;
-    if (this.burst <= 0) this.burst = Math.floor(rnd(2, 5));
-    this.burst--;
-    this.shotT = this.burst > 0 ? rnd(0.18, 0.3) : rnd(0.9, 1.8);
+    if (!trigger(this, dt, [2, 5], () => rnd(0.18, 0.3), [0.9, 1.8])) return;
     const mx = this.x + Math.sin(this.yaw) * 0.85, mz = this.z + Math.cos(this.yaw) * 0.85, my = this.y + 1.48;
     const aim = this.pat.mgr.aimAt(t, mx, my, mz);
     this.aimPitch = clamp(Math.atan2(aim.y - my, Math.hypot(aim.x - mx, aim.z - mz)), -0.6, 0.6);
@@ -458,7 +441,7 @@ class Jeep {
     if (n.hot && threat && this.gun) { const t = threat.near(this.x, this.z); this.shoot(dt, t, Math.hypot(t.x - this.x, t.z - this.z)); }
   }
   update(dt, threat) {
-    if (threat && threat.near) threat = threat.near(this.x, this.z);   // the nearest part of you
+    if (threat) threat = threat.near(this.x, this.z);   // the nearest part of you
     const P = this.pat;
     if (threat && P.alert) {
       const d = Math.hypot(threat.x - this.x, threat.z - this.z), panic = threat.R * 3 + 20;
@@ -466,11 +449,11 @@ class Jeep {
       this.lastD = d;
       this.losT = (this.losT || 0) - dt;
       if (this.gun && threat.seen && this.losT <= 0) { this.losT = 0.5; this.los = P.mgr.canSee(this.x, this.y + 2.0, this.z, threat.w); }
-      const away = Math.atan2(this.x - threat.x, this.z - threat.z);
+      const a = away(this, threat);
       if (P.flee || (threat.tier >= 1 && d < 140 + threat.R * 4 && closing > 3)) {
         // Fleeing (or pulling back from a charging worm) at full speed; the
         // gunner keeps firing back, except in a panic.
-        this.drive(this.x + Math.sin(away) * 60, this.z + Math.cos(away) * 60, FLEE_DRIVE, dt);
+        this.drive(this.x + Math.sin(a) * 60, this.z + Math.cos(a) * 60, FLEE_DRIVE, dt);
         if (this.gun && threat.seen && d < GUN_RANGE && threat.tier < 3) this.shoot(dt, threat, d);
       } else if (this.gun && d > panic * 1.5 && threat.seen && (d > GUN_RANGE || !this.los) && d < SIGHT + threat.R * 4) {
         this.drive(threat.x, threat.z, DRIVE * 2, dt);   // closing in for a clear line of fire
@@ -478,7 +461,6 @@ class Jeep {
         this.speed = Math.max(0, this.speed - 10 * dt);
         this.shoot(dt, threat, d);
       } else if (d < (this.gun ? panic : 260)) {
-        const a = Math.atan2(this.x - threat.x, this.z - threat.z);
         this.drive(this.x + Math.sin(a) * 60, this.z + Math.cos(a) * 60, FLEE_DRIVE, dt);
       } else this.speed = Math.max(0, this.speed - 6 * dt);
     } else this.drive(this.slot.x, this.slot.z, Math.hypot(this.slot.x - this.x, this.slot.z - this.z) > 20 ? DRIVE * 2.5 : DRIVE, dt);
@@ -491,28 +473,17 @@ class Jeep {
   }
   // Sit on the ground: pitch and roll from the sand under the wheels.
   sit(dt) {
-    const P = this.pat, s = Math.sin(this.yaw), c = Math.cos(this.yaw);
-    const g0 = groundAt(this.x, this.z);
-    const gF = wheelGround(this.x + s * 1.35, this.z + c * 1.35, g0, 1.35), gB = wheelGround(this.x - s * 1.35, this.z - c * 1.35, g0, 1.35);
-    const gL = wheelGround(this.x - c * 0.9, this.z + s * 0.9, g0, 0.9), gR = wheelGround(this.x + c * 0.9, this.z - s * 0.9, g0, 0.9);
-    this.y = (gF + gB + gL + gR) / 4;
-    this.pitch += (Math.atan2(gB - gF, 2.7) - this.pitch) * Math.min(1, dt * 8);
-    this.roll += (Math.atan2(gR - gL, 1.8) - this.roll) * Math.min(1, dt * 8);
+    const s = Math.sin(this.yaw), c = Math.cos(this.yaw);
+    settle(this, dt, 1.35, 0.9, 8);
     const r = this.root; r.position.set(this.x, this.y, this.z); r.rotation.set(this.pitch, this.yaw, this.roll, 'YXZ');
     for (const w of this.wheels) w.rotation.x += this.speed * dt / 0.45;
     // Dust off the wheels.
     if (this.speed > 3 && Math.random() < dt * this.speed * 0.6) {
-      const D = P.mgr.world.dust;
-      D.emit(this.x - s * 2, this.y + 0.3, this.z - c * 2, -s * 2, 1.2, -c * 2, 1.6, 1.2, 5, 0.25, cDust, 1);
+      this.pat.mgr.world.dust.emit(this.x - s * 2, this.y + 0.3, this.z - c * 2, -s * 2, 1.2, -c * 2, 1.6, 1.2, 5, 0.25, cDust, 1);
     }
   }
   shoot(dt, t, d) {
-    this.hotT = performance.now();
-    this.shotT -= dt;
-    if (this.shotT > 0) return;
-    if (this.burst <= 0) this.burst = Math.floor(rnd(6, 12));
-    this.burst--;
-    this.shotT = this.burst > 0 ? 0.11 : rnd(1.2, 2.2);
+    if (!trigger(this, dt, [6, 12], () => 0.11, [1.2, 2.2])) return;
     const a = this.yaw + this.tYaw, mx = this.x + Math.sin(a) * 0.5 - Math.sin(this.yaw) * 1.05, mz = this.z + Math.cos(a) * 0.5 - Math.cos(this.yaw) * 1.05, my = this.y + 2.0;
     this.pat.mgr.fire(mx, my, mz, this.pat.mgr.aimAt(t, mx, my, mz), 0.018, GUN_DMG, d);
   }
@@ -547,14 +518,14 @@ class Truck {
     this.sit(dt);
   }
   update(dt, threat) {
-    if (threat && threat.near) threat = threat.near(this.x, this.z);   // the nearest part of you
+    if (threat) threat = threat.near(this.x, this.z);   // the nearest part of you
     const P = this.pat, mgr = P.mgr;
     let deploy = false, aimYaw = 0;
     const d = threat ? Math.hypot(threat.x - this.x, threat.z - this.z) : Infinity;
     if (threat && P.alert) {
       if (d < 120 + threat.R * 4 && this.rumbleT <= 0) {
         // Too close: pack up and get away.
-        const a = Math.atan2(this.x - threat.x, this.z - threat.z);
+        const a = away(this, threat);
         this.drive(this.x + Math.sin(a) * 60, this.z + Math.cos(a) * 60, FLEE_DRIVE, dt);
       } else if ((threat.seen && d < ROCKET_RANGE && this.rounds > 0) || this.rumbleT > 0) {
         this.speed = Math.max(0, this.speed - 6 * dt);
@@ -583,15 +554,7 @@ class Truck {
   // Sit on the sand (held level by the jacks once they're down).
   sit(dt) {
     const mgr = this.pat.mgr;
-    if (this.jack < 0.5) {
-      const s = Math.sin(this.yaw), c = Math.cos(this.yaw);
-      const g0 = groundAt(this.x, this.z);
-      const gF = wheelGround(this.x + s * 3.4, this.z + c * 3.4, g0, 3.4), gB = wheelGround(this.x - s * 3.4, this.z - c * 3.4, g0, 3.4);
-      const gL = wheelGround(this.x - c * 1.1, this.z + s * 1.1, g0, 1.1), gR = wheelGround(this.x + c * 1.1, this.z - s * 1.1, g0, 1.1);
-      this.y = (gF + gB + gL + gR) / 4;
-      this.pitch += (Math.atan2(gB - gF, 6.8) - this.pitch) * Math.min(1, dt * 6);
-      this.roll += (Math.atan2(gR - gL, 2.2) - this.roll) * Math.min(1, dt * 6);
-    }
+    if (this.jack < 0.5) settle(this, dt, 3.4, 1.1, 6);
     const r = this.root; r.position.set(this.x, this.y, this.z); r.rotation.set(this.pitch, this.yaw, this.roll, 'YXZ');
     for (const w of this.m.wheels) w.rotation.x += this.speed * dt / TRUCK.wheelR;
     poseRocketTruck(this.m, this.tYaw, this.elev, this.jack);
@@ -681,7 +644,7 @@ class Patrol {
     // Seen: a worm at the surface (or in the air) within sight of any of them.
     if (threat) {
       let near = Infinity;
-      for (const u of this.units) { const t = threat.near ? threat.near(u.x, u.z) : threat; near = Math.min(near, Math.hypot(u.x - t.x, u.z - t.z)); }
+      for (const u of this.units) { const t = threat.near(u.x, u.z); near = Math.min(near, Math.hypot(u.x - t.x, u.z - t.z)); }
       // Camouflaged: they only make you out at about a third of the distance.
       threat.seen = !threat.deep && near < (SIGHT + threat.R * 4) * (threat.camo ? 0.35 : 1);
       if (threat.seen) { this.lostT = 0; if (!this.alert) this.spotted(threat); }
@@ -741,11 +704,20 @@ class Patrol {
   calm() {
     this.alert = false; this.lostT = 0; this.flee = false; this.shootT = undefined;
     // Regroup round where they are now, and carry on.
-    const L = this.live;
-    if (L.length) { this.x = L.reduce((s, u) => s + u.x, 0) / L.length; this.z = L.reduce((s, u) => s + u.z, 0) / L.length; }
+    Object.assign(this, this.centre());
   }
   centre() { const L = this.live; return L.length ? { x: L.reduce((s, u) => s + u.x, 0) / L.length, z: L.reduce((s, u) => s + u.z, 0) / L.length } : { x: this.x, z: this.z }; }
   dispose() { for (const u of this.units) u.dispose(); this.units = []; }
+}
+
+// Did a shot's path this frame, from (x0, y0, z0) to p, pass within rr of q?
+function pathHits(x0, y0, z0, p) {
+  const sx = p.x - x0, sy = p.y - y0, sz = p.z - z0, l2 = sx * sx + sy * sy + sz * sz;
+  return (q, rr) => {
+    const u = l2 > 0 ? clamp(((q.x - x0) * sx + (q.y - y0) * sy + (q.z - z0) * sz) / l2, 0, 1) : 0;
+    const cx = x0 + sx * u - q.x, cy = y0 + sy * u - q.y, cz = z0 + sz * u - q.z;
+    return cx * cx + cy * cy + cz * cz < rr * rr;
+  };
 }
 
 // ---------------------------------------------------------------- manager
@@ -855,13 +827,11 @@ export class Patrols {
       let done = false;
       // Into you? (Only a part above the sand can be hit.)
       if (w) {
-        const sx = p.x - x0, sy = p.y - y0, sz = p.z - z0, l2 = sx * sx + sy * sy + sz * sz;
+        const hits = pathHits(x0, y0, z0, p);
         for (let k = 0; k < w.spine.length && !done; k++) {
           if (!this.exposed(w, k)) continue;
           const q = w.spine[k], rr = (w.rad ? w.rad[k] : w.R) + 1.2;
-          const u = l2 > 0 ? clamp(((q.x - x0) * sx + (q.y - y0) * sy + (q.z - z0) * sz) / l2, 0, 1) : 0;
-          const cx = x0 + sx * u - q.x, cy = y0 + sy * u - q.y, cz = z0 + sz * u - q.z;
-          if (cx * cx + cy * cy + cz * cz < rr * rr) { const l = Math.hypot(v.x, v.z) || 1; if (r.to) this.blast(q.x, q.y, q.z, 1.3); else { P.hitFrom = { x: p.x - v.x / l * 300, z: p.z - v.z / l * 300, t: 1.5 }; this.rocketHit(w, k); } done = true; }
+          if (hits(q, rr)) { const l = Math.hypot(v.x, v.z) || 1; if (r.to) this.blast(q.x, q.y, q.z, 1.3); else { P.hitFrom = { x: p.x - v.x / l * 300, z: p.z - v.z / l * 300, t: 1.5 }; this.rocketHit(w, k); } done = true; }
         }
       }
       const g = groundAt(p.x, p.z);
@@ -875,7 +845,7 @@ export class Patrols {
         }
         done = true;
       }
-      if (done) { this.lastRocketPeak = r.peak; this.group.remove(r.m.root); this.rockets.splice(i, 1); continue; }
+      if (done) { this.group.remove(r.m.root); this.rockets.splice(i, 1); continue; }
       // Fly it: point along its path, flame flickering, a trail of smoke.
       r.m.root.position.copy(p);
       r.m.root.quaternion.setFromUnitVectors(ZF, tv.copy(v).normalize());
@@ -1010,12 +980,10 @@ export class Patrols {
       let dead = b.life <= 0;
       if (!dead && w) {
         // Did this frame's path pass through the body? (Every other ring is enough.)
-        const sx = p.x - x0, sy = p.y - y0, sz = p.z - z0, l2 = sx * sx + sy * sy + sz * sz;
+        const hits = pathHits(x0, y0, z0, p);
         for (let k = 0; k < w.spine.length; k += 2) {
           const q = w.spine[k], rr = (w.rad ? w.rad[k] : w.R) + 0.25;
-          const u = l2 > 0 ? clamp(((q.x - x0) * sx + (q.y - y0) * sy + (q.z - z0) * sz) / l2, 0, 1) : 0;
-          const cx = x0 + sx * u - q.x, cy = y0 + sy * u - q.y, cz = z0 + sz * u - q.z;
-          if (cx * cx + cy * cy + cz * cz < rr * rr) { this.hit(b, q, rr, sizeK); dead = true; break; }
+          if (hits(q, rr)) { this.hit(b, q, rr, sizeK); dead = true; break; }
         }
       }
       if (!dead && p.y < groundAt(p.x, p.z)) {

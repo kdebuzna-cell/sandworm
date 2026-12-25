@@ -9,8 +9,8 @@
 import * as THREE from 'three';
 import { WIND } from './terrain.js';
 import { groundAt } from './ecology.js';
+import { rnd } from './util.js';
 
-const rnd = (a, b) => a + Math.random() * (b - a);
 const smooth = THREE.MathUtils.smoothstep;
 const cDust = new THREE.Color('#c48d5c'), cDustDark = new THREE.Color('#9c6a42');
 export const STORM_FOG = new THREE.Color('#b8875e');

@@ -21,11 +21,11 @@
 // Messages go through net.sendTo as { k: 'sh', a: <what>, ... }.
 import * as THREE from 'three';
 import { warnNear } from './gulp.js';
+import { r2 } from './util.js';
 
 const EVERY = 0.2;
 const PEOPLE = 1300, PATROLS = 2000, THUMPERS = 3500, CONVOYS = 4500, PITS = 6000, FLIGHTS = 4500;
 const num = (...a) => a.every(Number.isFinite);
-const r2 = (v) => Math.round(v * 100) / 100;
 const plain = (s) => String(s || '').replace(/[<>&]/g, '').slice(0, 300);
 
 export class Share {

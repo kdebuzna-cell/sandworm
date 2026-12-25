@@ -13,6 +13,7 @@
 //    second (70% none, 21% one, 9% two). Traits change stats (TRAITS below).
 // When you carry on as one of your young, you take on its genes.
 import * as THREE from 'three';
+import { rnd } from './util.js';
 
 export const MUTATIONS = {
   black:  { name: 'Melanistic', text: 'almost black, with dark sandy tones', color: '#2a231d', ink: '#c9b49a', to: '#15110d', k: 0.74 },
@@ -37,7 +38,6 @@ export const TRAITS = {
 };
 export const TRAIT_KEYS = Object.keys(TRAITS);
 
-const rnd = (a, b) => a + Math.random() * (b - a);
 const pick = (a) => a[Math.floor(Math.random() * a.length)];
 
 // A worm's own shade: [r, g, b] multipliers round 1.

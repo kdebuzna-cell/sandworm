@@ -13,11 +13,9 @@
 // back at one who has attacked you in the last 30 s.
 import { cruiseSpeed, xpNeeded, xpForLevels, RIVAL_LEVELS } from './player.js';
 import { groundAt } from './ecology.js';
+import { rnd, clamp, angleTo, esc } from './util.js';
 
-const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
-const rnd = (a, b) => a + Math.random() * (b - a);
 const bearing = (x0, z0, x1, z1) => Math.atan2(x1 - x0, z1 - z0);
-const angleTo = (a, b) => Math.atan2(Math.sin(b - a), Math.cos(b - a));
 const TRUCE = 60;          // seconds after a fight is won when the two can't hurt each other
 const SELF_DEFENCE = 30;   // passive: you still hit back this long after being attacked
 const FIGHT_OVER = 40;     // seconds without a blow before a fight is over (and scars settle)
@@ -147,13 +145,12 @@ export class PvP {
     } else if (m.k === 'beat') {
       // You won.
       f.truce = TRUCE;
-      const P2 = this.player;
-      if (P2.stage === 'worm' && P2.worm) P2.xp += xpForLevels(P2.worm.L, RIVAL_LEVELS);
+      if (P.stage === 'worm' && P.worm) P.xp += xpForLevels(P.worm.L, RIVAL_LEVELS);
       const sc = this.settle(f, true, true);
       const Ln = this.world.lands, land = Ln && Ln.takeFrom && m.land !== undefined ? Ln.takeFrom(m.land) : '';   // their land, now yours
       const M = this.world.mating, her = M && M.playerFight ? M.playerFight(id, true) : '';   // a female who watched
-      P2.rewardNote = `You beat ${name}! +${RIVAL_LEVELS} levels.${land}${her} You can't hurt each other for a minute now.${sc ? ` Once you've healed, the fight will leave you ${sc === 1 ? 'a scar' : sc + ' scars'}.` : ''}`;
-      P2.say(P2.rewardNote, 6);
+      P.rewardNote = `You beat ${name}! +${RIVAL_LEVELS} levels.${land}${her} You can't hurt each other for a minute now.${sc ? ` Once you've healed, the fight will leave you ${sc === 1 ? 'a scar' : sc + ' scars'}.` : ''}`;
+      P.say(P.rewardNote, 6);
     }
   }
 
@@ -201,4 +198,3 @@ export class PvP {
     return '';
   }
 }
-const esc = (s) => String(s || '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));

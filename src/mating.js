@@ -17,29 +17,47 @@
 // Playing a female, now and then a male about your size comes to dance for
 // you, and a territorial one sometimes courts you instead of fighting. Dance
 // back (K) to accept; swim away or attack him to refuse: he won't fight back.
-import { groundAt } from './ecology.js';
+import { groundAt, food } from './ecology.js';
 import { surfaceInfo } from './terrain.js';
 import { bodyLength, cruiseSpeed, nextL, xpNeeded, foodK, BODY } from './player.js';
-import { food } from './ecology.js';
 import { MUTATIONS } from './genes.js';
+import { rnd, compass, esc, far } from './util.js';
 
-const rnd = (a, b) => a + Math.random() * (b - a);
 const SIMILAR = 1.33;          // the bigger may be at most a third longer
 const WATCH = 3;               // seconds a worm watches you dance before it decides
-export const similar = (a, b) => Math.max(a, b) / Math.min(a, b) <= SIMILAR;
+const similar = (a, b) => Math.max(a, b) / Math.min(a, b) <= SIMILAR;
 // Old enough to mate: at least 40 m long (you, and your partner).
-export const MATE_MIN_M = 40;
-export const adult = (L) => L * BODY >= MATE_MIN_M - 0.5;
+const MATE_MIN_M = 40;
+const adult = (L) => L * BODY >= MATE_MIN_M - 0.5;
 const ADULT_L = MATE_MIN_M / BODY;
 const busy = ['raid', 'eaten', 'beaten', 'court', 'suitor', 'nest', 'laying', 'guard', 'home', 'duel', 'defend', 'brawl', 'feast'];
 const smooth = (x) => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x));
-const COMPASS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
-const compass = (dx, dz) => COMPASS[Math.round((Math.atan2(dx, -dz) / (Math.PI * 2)) * 8 + 8) % 8];   // as on the map (north = −z)
 
 // What a father's scars do for your young (brood.js): each scar, up to 6,
 // is +15% more young surviving the hatch, and +8% faster growing.
-export const fatherText = (n) => n ? `Young from him: +${Math.min(6, n) * 15}% survive, grow ${Math.min(6, n) * 8}% faster.` : 'An untested male: no bonus for your young. Scarred males make tougher young.';
-const esc = (t) => String(t).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const fatherText = (n) => n ? `Young from him: +${Math.min(6, n) * 15}% survive, grow ${Math.min(6, n) * 8}% faster.` : 'An untested male: no bonus for your young. Scarred males make tougher young.';
+// How a male looks to you once you've circled him.
+const looksLike = (n, hp) => [`${n} scar${n === 1 ? '' : 's'} (${n >= 5 ? 'a seasoned fighter' : n >= 3 ? 'a proven fighter' : n ? 'he has fought a little' : 'never tested in a fight'})`,
+  hp >= 80 ? 'strong and healthy' : hp >= 50 ? 'a bit worn' : 'badly hurt'];
+const CIRCLED = Math.PI * 2 * 0.9;   // swum round this far (radians): a full circle, near enough
+const turned = (a, b) => Math.atan2(Math.sin(b - a), Math.cos(b - a));
+// Either parent's mutation may pass to the young (genes.js).
+const passOn = (...muts) => { const m = muts.filter(Boolean); return m.length ? m[Math.floor(Math.random() * m.length)] : null; };
+// The mating spiral, T seconds in: the dance flows into it as the twist rises;
+// they wind round one another, turning slowly together, then screw back down
+// into the sand as one.
+const TW = 11, SINK = 5;
+const spiral = (T) => ({
+  twist: smooth(T / 2.5),
+  // It starts with as much body as the dance had up (60%), grows out of the sand to its full height, then sinks.
+  rise: T < TW ? 0.6 + 0.4 * smooth(T / 6) : 1 - smooth((T - TW) / SINK),
+  // First the dance straightens into two columns side by side (no winding
+  // yet, so nothing crosses), then they wind round one another.
+  wind: smooth((T - 2.5) / 3.5),
+  spin: Math.max(0, T - 2.5) * 0.35 + (T > TW ? (T - TW) * 0.5 : 0),   // turning faster as they go down
+});
+// The spiral's length for one body.
+const spiralLen = (w) => 0.8 * Math.round(0.6 * (w.spine.length - 1)) * w.len / (w.spine.length - 1);
 const courting = (q) => q.state === 'suitor' || q.state === 'duel';
 export class Mating {
   constructor(world, player) {
@@ -55,7 +73,7 @@ export class Mating {
     this.amt = 0; this.t = 0;
   }
   get rivals() { return this.world.rivals; }
-  sees(r) { const pw = this.player.worm; return 80 + pw.len * 2; }
+  sees() { const pw = this.player.worm; return 80 + pw.len * 2; }
   dist(r) { const h = this.player.worm.head; return Math.hypot(r.head.x - h.x, r.head.z - h.z); }
   word(r, cap) { const s = r.sex === 'F' ? 'she' : 'he'; return cap ? s[0].toUpperCase() + s.slice(1) : s; }
 
@@ -154,13 +172,13 @@ export class Mating {
     const mate = sr && sr.myMate && sr.state === 'suitor' ? sr : ready && dTo(ready) <= wild ? ready : null;
     if (mate) { const he = mate.sex === 'F' ? 'she' : 'he'; P.say(`You rear up and dance for your mate: ${mate === sr ? `${he} wants another clutch too! Keep dancing while ${he} comes close.` : `if ${he} sees you, ${he}'ll dance back for another clutch.`} K again to stop.`, 6); return; }
     // You have a mate, but they can't answer this dance: say why.
-    const m0 = (P.mates || []).filter((m) => m && !m.removed && m.myMate).sort((a, b) => Math.hypot(a.head.x - P.worm.head.x, a.head.z - P.worm.head.z) - Math.hypot(b.head.x - P.worm.head.x, b.head.z - P.worm.head.z))[0];
+    const m0 = (P.mates || []).filter((m) => m && !m.removed && m.myMate).sort((a, b) => dTo(a) - dTo(b))[0];
     if (m0 && !(wild < dTo(m0))) {
-      const he = m0.sex === 'F' ? 'she' : 'he', d = Math.hypot(m0.head.x - P.worm.head.x, m0.head.z - P.worm.head.z), left = Math.ceil(m0.courtCD || 0);
+      const left = Math.ceil(m0.courtCD || 0);
       const why = this.eggsWaiting(m0) ? `your nearest mate won't mate again until ${m0.sex === 'F' ? 'her' : 'his'} eggs with you have hatched`
         : left > 0 ? `your mate isn't ready for another clutch yet (about ${left > 90 ? Math.ceil(left / 60) + ' min' : left + ' s'})`
         : !adult(m0.L) ? `your mate is still too young`
-        : `your mate is too far away to see you (${d >= 1000 ? (d / 1000).toFixed(1) + ' km' : Math.round(d) + ' m'}): get closer`;
+        : `your mate is too far away to see you (${far(dTo(m0))}): get closer`;
       P.say(`You rear up and dance, but ${why}. Another ${other} about your size, close enough to see you, may answer instead. K again to stop.`, 6);
       return;
     }
@@ -170,16 +188,14 @@ export class Mating {
   // A male sets out to court you.
   suitor(r, wasAngry) {
     const P = this.player, mgr = this.rivals;
+    if (mgr.engaged === r) mgr.release(r);
+    r.setState('suitor'); r.flee = false; r.lurkPit = null; r.path = null; r.courtT = 0; r.seenNear = false;
     if (r.myMate) {
       // Your mate (pairs are for life), ready for another clutch.
-      if (mgr.engaged === r) mgr.release(r);
-      r.setState('suitor'); r.flee = false; r.lurkPit = null; r.path = null; r.courtT = 0; r.danceT = 0; r.seenNear = false;
       this.suitorR = r; this.rivalComing = false;
       P.say(`Your mate rears up and dances for you: ${r.sex === 'F' ? 'she' : 'he'} wants another clutch with you! Dance back (K) to mate again, or swim off to say not now.`, 10);
       return;
     }
-    if (mgr.engaged === r) mgr.release(r);
-    r.setState('suitor'); r.flee = false; r.lurkPit = null; r.path = null; r.courtT = 0; r.danceT = 0; r.seenNear = false;
     const d = this.dist(r);
     if (this.suitorR && this.suitorR !== r) {
       this.second = r;
@@ -190,7 +206,7 @@ export class Mating {
     this.rivalComing = P.sex === 'F' && Math.random() < 0.35; this.secondT = rnd(20, 45);   // about a third of the time a second male follows, and they fight over you
     const sc = (P.sex === 'F' ? ' Swim a full circle round him to look him over first: a scarred father gives tougher young.' : '') + this.mutNote(r);
     P.say((wasAngry ? `The male coming for you (M, ${bodyLength(r.L)} m) changes his mind: he's come to court you instead!`
-      : `A male worm (M, ${bodyLength(r.L)} m) is coming to court you, ${d > 1000 ? (d / 1000).toFixed(1) + ' km' : Math.round(d) + ' m'} away. Dance back (K) to accept; swim away or attack him to refuse.`) + sc, 9);
+      : `A male worm (M, ${bodyLength(r.L)} m) is coming to court you, ${far(d)} away. Dance back (K) to accept; swim away or attack him to refuse.`) + sc, 9);
   }
 
   update(dt) {
@@ -210,7 +226,7 @@ export class Mating {
       if (tgt && !tgt.removed) {
         const t = this.face(P.worm.head, tgt.head), a = Math.atan2(t.x, t.z);
         if (this.faceA == null || this.faceTgt !== tgt) { this.faceA = a; this.faceTgt = tgt; }
-        if (tgt.state !== 'inspect') { const e = Math.atan2(Math.sin(a - this.faceA), Math.cos(a - this.faceA)); this.faceA += Math.max(-dt * 1.5, Math.min(dt * 1.5, e)); }
+        if (tgt.state !== 'inspect') { const e = turned(this.faceA, a); this.faceA += Math.max(-dt * 1.5, Math.min(dt * 1.5, e)); }
         f = { x: Math.sin(this.faceA), z: Math.cos(this.faceA) };
       } else this.faceTgt = null;
       const cur = P.worm.pose;
@@ -232,7 +248,7 @@ export class Mating {
     } else this.target = null;
     this.spawnCD -= dt;
     this.updateSuitor(dt);
-    if (P.sex === 'F' && P.stage === 'worm' && P.worm) { this.inspectMales(dt); this.inspectPlayers(); }
+    if (P.sex === 'F' && P.stage === 'worm' && P.worm) { this.inspectMales(); this.inspectPlayers(); }
     this.updateDuel(dt);
     this.updateMate(dt);
     this.updateContest(dt);
@@ -244,7 +260,7 @@ export class Mating {
   // Another player's game runs this worm, but your dance could win it: rivals.js asks for it.
   wouldWatch(r, d) {
     const P = this.player;
-    return r.sex !== P.sex && !r.isDeep && !r.trapped && !this.pair && !this.ppair && d < this.sees(r) && !(this.target && this.dist(this.target) < d);
+    return r.sex !== P.sex && !r.isDeep && !r.trapped && !this.pair && !this.ppair && d < this.sees() && !(this.target && this.dist(this.target) < d);
   }
   // Dancing: the nearest worm of the other sex that can see you watches, then decides.
   watch(dt) {
@@ -255,13 +271,13 @@ export class Mating {
       const mateOK = r.myMate && ['home', 'dig', 'lurk', 'feast'].includes(r.state) && r.sex !== P.sex && this.mateReady(r);
       if (r.removed || r.remote || r.child || (r.myMate && !mateOK) || r.sex === P.sex || (busy.includes(r.state) && !mateOK) || (r.state === 'await' && !r.contestWon) || r.ridden || (r.isDeep && !mateOK) || r.trapped) continue;
       const d = this.dist(r);
-      if (d < this.sees(r) && d < bd) { bd = d; best = r; }
+      if (d < this.sees() && d < bd) { bd = d; best = r; }
     }
     if (best !== this.target) { if (this.target) this.target.watchT = 0; this.target = best; }
     if (!best) {
       this.hintT -= dt;
       // Your mate close by, but not ready yet: say why.
-      const mate = (P.mates || []).find((m) => !m.removed && m.sex !== P.sex && this.dist(m) < this.sees(m));
+      const mate = (P.mates || []).find((m) => !m.removed && m.sex !== P.sex && this.dist(m) < this.sees());
       if (mate && this.hintT <= 0) {
         this.hintT = 15;
         const left = Math.ceil(mate.courtCD || 0);
@@ -309,9 +325,9 @@ export class Mating {
     } else {
       // Circling you: she decides once she's been all the way round.
       const a = Math.atan2(r.head.x - P.worm.head.x, r.head.z - P.worm.head.z);
-      if (r.insA != null) { let da = a - r.insA; da = Math.atan2(Math.sin(da), Math.cos(da)); r.insSwept += da; }
+      if (r.insA != null) r.insSwept += turned(r.insA, a);
       r.insA = a; r.watchT = WATCH;
-      if (Math.abs(r.insSwept) < Math.PI * 2 * 0.9 && r.t < 45) return;
+      if (Math.abs(r.insSwept) < CIRCLED && r.t < 45) return;
       r.watchT = -1e9; r.setState('roam');
     }
     if (P.sex === 'M' && r.sex === 'F' && !r.contestWon && !r.myMate && !mgr.engaged && Math.random() < 0.3 && this.startContest(r)) return;
@@ -404,34 +420,23 @@ export class Mating {
         p.rr0 = Math.max(p.rr, Math.hypot(a.x - b.x, a.z - b.z) / 2);   // the columns start where they stand
         // One spiral for the two of them: the length of the shorter body's
         // (the longer one's extra goes on down under the sand).
-        const Lown = (w) => 0.8 * Math.round(0.6 * (w.spine.length - 1)) * w.len / (w.spine.length - 1);
-        p.Lsh = Math.min(Lown(pw), Lown(r.worm));
+        p.Lsh = Math.min(spiralLen(pw), spiralLen(r.worm));
         p.phiP = Math.atan2(a.z - p.C.z, a.x - p.C.x); p.phiR = p.phiP + Math.PI;
         P.say('Face to face, you rise and sway together, then wind round one another…', 6);
       }
       return;
     }
     // The spiral: the dance lowers as the twist rises; then you sink back down together.
-    // The dance flows into the spiral; they wind round one another, turning
-    // slowly together; then they screw back down into the sand as one.
-    const T = p.t, TW = 11, SINK = 5;
-    const twist = smooth(Math.min(1, T / 2.5));
-    const dance = twist < 1 ? 1 : 0;   // the dance holds while the spiral takes shape over it
-    // The spiral starts with as much body as the dance had up (60%), grows out of the sand to its full height, then sinks.
-    const rise = T < TW ? 0.6 + 0.4 * smooth(Math.min(1, T / 6)) : 1 - smooth(Math.min(1, (T - TW) / SINK));
-    // First the dance straightens into two columns side by side (no winding
-    // yet, so nothing crosses), then they wind round one another.
-    const wind = smooth(Math.min(1, Math.max(0, (T - 2.5) / 3.5)));
-    const spin = Math.max(0, T - 2.5) * 0.35 + (T > TW ? (T - TW) * 0.5 : 0);   // turning faster as they go down
+    const T = p.t, { twist, rise, wind, spin } = spiral(T);
     // As the spiral takes shape the two columns close in and wind up together,
     // always opposite one another, so they never pass through each other.
     const mk = (phi) => ({ kind: 'mate', amt: twist, bury: 1, t: this.t, cx: p.C.x, cy: p.C.y, cz: p.C.z, rr: p.rr0 + (p.rr - p.rr0) * twist, rise, turns: 0.02 + 0.78 * wind, phi, spin, Lsh: p.Lsh });
     p.lastP = mk(p.phiP); p.lastR = mk(p.phiR);
-    if (dance > 0.001) {
+    if (twist < 1) {   // the dance holds while the spiral takes shape over it
       const fp = this.face(pw.head, r.head);
       // (the bodies stay right down under the sand while one pose blends into the other)
-      pw.pose = { kind: 'dance', amt: dance, bury: 1, t: this.t, fx: fp.x, fz: fp.z }; pw.pose2 = Object.assign(p.lastP, { bury: 1 });
-      r.worm.pose = { kind: 'dance', amt: dance, bury: 1, t: this.t + 1.3, fx: f.x, fz: f.z }; r.worm.pose2 = Object.assign(p.lastR, { bury: 1 });
+      pw.pose = { kind: 'dance', amt: 1, bury: 1, t: this.t, fx: fp.x, fz: fp.z }; pw.pose2 = p.lastP;
+      r.worm.pose = { kind: 'dance', amt: 1, bury: 1, t: this.t + 1.3, fx: f.x, fz: f.z }; r.worm.pose2 = p.lastR;
     } else { pw.pose = p.lastP; pw.pose2 = null; r.worm.pose = p.lastR; r.worm.pose2 = null; }
     if (T > TW + SINK) this.finish();
   }
@@ -460,7 +465,7 @@ export class Mating {
         for (let j = 0; j < 8 && roomy; j++) { const b = j / 8 * Math.PI * 2; if (surfaceInfo(x + Math.sin(b) * ring, z + Math.cos(b) * ring).rock) roomy = false; }
         if (!info.rock && roomy && info.depth > 2 + r.R * 2 && r.clearFar(a, dd)) { s = { x, z }; break; }
       }
-      r.nest = s; r.father = (P.scars || []).length; r.fatherMut = ((m) => m.length ? m[Math.floor(Math.random() * m.length)] : null)([P.genes && P.genes.mut, r.genes && r.genes.mut].filter(Boolean)); r.setState('nest');   // either parent's mutation may pass on
+      r.nest = s; r.father = (P.scars || []).length; r.fatherMut = passOn(P.genes && P.genes.mut, r.genes && r.genes.mut); r.setState('nest');
       P.say(again ? `You mated with your mate again (clutch ${r.clutchesWith} together)! She swims off to lay her eggs nearby and guards them for 2 minutes.`
         : 'You mated! She swims off to lay her eggs in the sand nearby and guards them for 2 minutes (the egg mark on your map). After they hatch she stays by the nest, feeding and keeping watch. They\'re your young too. Worms pair for life: once they hatch, dance (K) by her to mate again.', 9);
     } else {
@@ -483,7 +488,7 @@ export class Mating {
     P.layingT = 7.5; P.speed = 0;   // you lie still while they come out
     const c = this.world.brood.layFrom(w, 'player');
     c.sire = P.eggSire || null; P.eggSire = null;
-    c.father = P.eggFather || 0; c.co = P.eggFatherName || null; c.pmut = ((m) => m.length ? m[Math.floor(Math.random() * m.length)] : null)([P.genes && P.genes.mut, P.eggFatherMut].filter(Boolean));   // either parent's mutation may pass to your young (genes.js)
+    c.father = P.eggFather || 0; c.co = P.eggFatherName || null; c.pmut = passOn(P.genes && P.genes.mut, P.eggFatherMut);
     P.say(`You hold still as ${c.n} eggs pour out of you near your tail, into a heap deep in the sand. Then guard them: stay within 300 m for 2 minutes until they hatch.`, 8);
   }
 
@@ -529,11 +534,11 @@ export class Mating {
     // He turns to face you, except while you're circling him (looking him
     // over): then he holds still and lets you, and turns back once you straighten out.
     const a = Math.atan2(pw.head.x - r.head.x, pw.head.z - r.head.z);
-    const da = r.lastA == null ? 0 : Math.atan2(Math.sin(a - r.lastA), Math.cos(a - r.lastA)); r.lastA = a;
+    const da = r.lastA == null ? 0 : turned(r.lastA, a); r.lastA = a;
     r.circRate = (r.circRate || 0) + (Math.abs(da) / Math.max(dt, 1e-3) - (r.circRate || 0)) * Math.min(1, dt * 3);
     r.holdFace = r.circRate > 0.06 && d < this.inspectRange(r) * 1.5;
     if (r.faceA == null) r.faceA = a;
-    if (!r.holdFace) { const e = Math.atan2(Math.sin(a - r.faceA), Math.cos(a - r.faceA)); r.faceA += Math.max(-dt * 1.2, Math.min(dt * 1.2, e)); }
+    if (!r.holdFace) { const e = turned(r.faceA, a); r.faceA += Math.max(-dt * 1.2, Math.min(dt * 1.2, e)); }
     const f = { x: Math.sin(r.faceA), z: Math.cos(r.faceA) };
     r.worm.pose = r.danceA > 0.001 ? { kind: 'dance', amt: r.danceA, t: this.t + 0.7, fx: f.x, fz: f.z } : null;
     const giveUp = (msg) => {
@@ -559,7 +564,7 @@ export class Mating {
   // Looking a male over: swim a full circle round him (close, within a few
   // of your lengths) and you see what he's worth: his scars, his health.
   inspectRange(r) { return (r.R + this.player.worm.R) * 8 + 30; }
-  inspectMales(dt) {
+  inspectMales() {
     const P = this.player, pw = P.worm;
     for (const r of this.rivals.list) {
       if (r.removed || r.remote || r.sex !== 'M' || r.child || r.myMate || r.evaluated || r.giant) continue;
@@ -567,14 +572,12 @@ export class Mating {
       if (d > R * 1.5) { r.insSwept = 0; r.insA = null; continue; }
       if (d > R) continue;
       const a = Math.atan2(pw.head.x - r.head.x, pw.head.z - r.head.z);
-      if (r.insA != null) { let da = a - r.insA; da = Math.atan2(Math.sin(da), Math.cos(da)); r.insSwept = (r.insSwept || 0) + da; }
+      if (r.insA != null) r.insSwept = (r.insSwept || 0) + turned(r.insA, a);
       r.insA = a;
-      if (Math.abs(r.insSwept || 0) < Math.PI * 2 * 0.9) continue;
+      if (Math.abs(r.insSwept || 0) < CIRCLED) continue;
       r.evaluated = true;
-      const n = (r.scars || []).length;
-      const fighter = n >= 5 ? 'a seasoned fighter' : n >= 3 ? 'a proven fighter' : n ? 'he has fought a little' : 'never tested in a fight';
-      const health = r.hp >= 80 ? 'strong and healthy' : r.hp >= 50 ? 'a bit worn' : 'badly hurt';
-      P.say(`You circle him and look him over: ${bodyLength(r.L)} m, ${n} scar${n === 1 ? '' : 's'} (${fighter}), ${health}. ${fatherText(n)}`, 8);
+      const n = (r.scars || []).length, [scars, health] = looksLike(n, r.hp);
+      P.say(`You circle him and look him over: ${bodyLength(r.L)} m, ${scars}, ${health}. ${fatherText(n)}`, 8);
     }
   }
   // The same for male players near you (multiplayer): circle one to see his
@@ -592,14 +595,12 @@ export class Mating {
       if (d > R * 1.5) { e.swept = 0; e.a = null; continue; }
       if (d > R || e.done) continue;
       const a = Math.atan2(pw.head.x - o.head.x, pw.head.z - o.head.z);
-      if (e.a != null) { let da = a - e.a; da = Math.atan2(Math.sin(da), Math.cos(da)); e.swept += da; }
+      if (e.a != null) e.swept += turned(e.a, a);
       e.a = a;
-      if (Math.abs(e.swept) < Math.PI * 2 * 0.9) continue;
+      if (Math.abs(e.swept) < CIRCLED) continue;
       e.done = true;
-      const n = (o.s.sc || []).length, hp = Number.isFinite(o.s.hp) ? o.s.hp : 100;
-      const fighter = n >= 5 ? 'a seasoned fighter' : n >= 3 ? 'a proven fighter' : n ? 'he has fought a little' : 'never tested in a fight';
-      const health = hp >= 80 ? 'strong and healthy' : hp >= 50 ? 'a bit worn' : 'badly hurt';
-      P.say(`You circle ${o.name} and look him over: ${bodyLength(o.L)} m, ${n} scar${n === 1 ? '' : 's'} (${fighter}), ${health} (${hp}% health). ${fatherText(n)}`, 8);
+      const n = (o.s.sc || []).length, hp = Number.isFinite(o.s.hp) ? o.s.hp : 100, [scars, health] = looksLike(n, hp);
+      P.say(`You circle ${o.name} and look him over: ${bodyLength(o.L)} m, ${scars}, ${health} (${hp}% health). ${fatherText(n)}`, 8);
     }
     for (const id of ins.keys()) if (!net.avatars.has(id)) ins.delete(id);
   }
@@ -611,12 +612,12 @@ export class Mating {
     for (const e of this.pIns.values()) {
       const o = e.o; if (!o || !o.s.dn || !net.avatars.has(o.id)) continue;
       const d = Math.hypot(o.head.x - P.worm.head.x, o.head.z - P.worm.head.z);
-      if (d < this.sees() + o.R * 8 && d < bd) { bd = d; best = { o, d, done: e.done, share: e.done ? 1 : Math.min(1, Math.abs(e.swept) / (Math.PI * 2 * 0.9)) }; }
+      if (d < this.sees() + o.R * 8 && d < bd) { bd = d; best = { o, d, done: e.done, share: e.done ? 1 : Math.min(1, Math.abs(e.swept) / CIRCLED) }; }
     }
     return best;
   }
   // Circling progress, for the HUD (0 … 1).
-  inspectShare(r) { return r.evaluated ? 1 : Math.min(1, Math.abs(r.insSwept || 0) / (Math.PI * 2 * 0.9)); }
+  inspectShare(r) { return r.evaluated ? 1 : Math.min(1, Math.abs(r.insSwept || 0) / CIRCLED); }
 
   nearestFree() {
     let best = null, bd = Infinity;
@@ -848,8 +849,7 @@ export class Mating {
     const { f, m } = C;
     if (f.removed || f.state !== 'await') { this.contest = null; return; }
     if (m.state === 'beaten' || m.hp <= 0) {
-      this.contest = null;
-      f.contestWon = true; f.t = 0;
+      this.contest = null; f.contestWon = true; f.t = 0;
       return;
     }
     if (C.lost || m.removed || mgr.engaged !== m || C.t > 240) {
@@ -905,8 +905,7 @@ export class Mating {
         // Face to face: start the spiral, and tell him where it is.
         const a = pw.head, b = o.head, C = { x: (a.x + b.x) / 2, z: (a.z + b.z) / 2 };
         C.y = groundAt(C.x, C.z);
-        const Lown = (w) => 0.8 * Math.round(0.6 * (w.spine.length - 1)) * w.len / (w.spine.length - 1);
-        const m = { k: 'mate', cx: C.x, cy: C.y, cz: C.z, rr: (pw.R + o.R) * 0.6 + 0.05, Lsh: Math.min(Lown(pw), Lown(o.a.worm)), sc: (P.scars || []).length };
+        const m = { k: 'mate', cx: C.x, cy: C.y, cz: C.z, rr: (pw.R + o.R) * 0.6 + 0.05, Lsh: Math.min(spiralLen(pw), spiralLen(o.a.worm)), sc: (P.scars || []).length };
         m.rr0 = Math.max(m.rr, Math.hypot(a.x - b.x, a.z - b.z) / 2);
         const phi = Math.atan2(a.z - C.z, a.x - C.x);
         net.sendTo(p.id, Object.assign({}, m, { phi: phi + Math.PI }));
@@ -916,11 +915,7 @@ export class Mating {
     }
     // The spiral, as with a wild worm (see updatePair): only your own worm is
     // moved here; theirs comes over the network.
-    const T = p.t, TW = 11, SINK = 5;
-    const twist = smooth(Math.min(1, T / 2.5));
-    const rise = T < TW ? 0.6 + 0.4 * smooth(Math.min(1, T / 6)) : 1 - smooth(Math.min(1, (T - TW) / SINK));
-    const wind = smooth(Math.min(1, Math.max(0, (T - 2.5) / 3.5)));
-    const spin = Math.max(0, T - 2.5) * 0.35 + (T > TW ? (T - TW) * 0.5 : 0);
+    const T = p.t, { twist, rise, wind, spin } = spiral(T);
     const me = { kind: 'mate', amt: twist, bury: 1, t: this.t, cx: p.C.x, cy: p.C.y, cz: p.C.z, rr: p.rr0 + (p.rr - p.rr0) * twist, rise, turns: 0.02 + 0.78 * wind, phi: p.phi, spin, Lsh: p.Lsh };
     p.last = me;
     if (twist < 1) { const f = this.face(pw.head, p.C); pw.pose = { kind: 'dance', amt: 1, bury: 1, t: this.t, fx: f.x, fz: f.z }; pw.pose2 = me; }
@@ -992,7 +987,7 @@ export class Mating {
     if (P.dancing) {
       const t = this.target;
       const n = (P.scars || []).length;
-      return `<b style="color:#ffb3d9">Dancing</b> (K to stop)${t ? (t.state === 'inspect' ? `: she's circling you, looking you over: ${Math.round(Math.min(1, Math.abs(t.insSwept || 0) / (Math.PI * 2 * 0.9)) * 100)}%` : `: a ${t.sex === 'F' ? 'female' : 'male'} is watching${t.watchT > 0 ? '…' : ''}`) : ''}<br>` +
+      return `<b style="color:#ffb3d9">Dancing</b> (K to stop)${t ? (t.state === 'inspect' ? `: she's circling you, looking you over: ${Math.round(Math.min(1, Math.abs(t.insSwept || 0) / CIRCLED) * 100)}%` : `: a ${t.sex === 'F' ? 'female' : 'male'} is watching${t.watchT > 0 ? '…' : ''}`) : ''}<br>` +
         (this.territorial(t) ? `<span class="dim">Chance of a yes: ${Math.round(this.chance(t) * 100)}% (${t.sex === 'F' ? 'she' : 'he'}'s fighting you: ${P.sex === 'F' ? 15 : 5}%${n ? ` + ${n * 5}% for your ${n} scar${n > 1 ? 's' : ''}` : ', +5% for each scar'}${this.mutBonus() ? ', +10% for your mutation' : ''})</span><br>`
         : P.sex === 'F' ? '<span class="dim">Chance of a yes: 100% (a male never turns down a female who dances for him)</span><br>'
           : `<span class="dim">Chance of a yes: ${Math.round(this.chance(t) * 100)}%${t && t.contestWon ? ' (you won her in a fight)' : n ? ` (${n} scar${n > 1 ? 's' : ''}: +${n * 5}%)` : ' (each scar adds 5%)'}${this.mutBonus() ? ' (+10% for your mutation)' : ''}</span><br>`);

@@ -20,6 +20,7 @@ import * as THREE from 'three';
 import { SmallWorm, bodyLength, paintScars } from './player.js';
 import { groundAt } from './ecology.js';
 import { geneTint } from './genes.js';
+import { r2, esc, far } from './util.js';
 
 const PEER_LIB = 'https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js';
 const PREFIX = 'sndwrm-v2-';   // (v2: every player's game runs the wild worms near them; older versions can't join)
@@ -28,9 +29,7 @@ const SEND_EVERY = 0.1;     // seconds between updates
 const MAX_PLAYERS = 8;
 const STALE = 12;           // seconds without news before a player is dropped
 
-const r2 = (v) => Math.round(v * 100) / 100;
-export const cleanName = (s) => String(s || '').replace(/[^\p{L}\p{N} _\-]/gu, '').trim().slice(0, 14) || 'Worm';
-const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const cleanName = (s) => String(s || '').replace(/[^\p{L}\p{N} _\-]/gu, '').trim().slice(0, 14) || 'Worm';
 const angDiff = (a, b) => Math.atan2(Math.sin(a - b), Math.cos(a - b));
 
 let libPromise = null;
@@ -65,22 +64,24 @@ class Avatar {
       if (this.vel.length() > 400) this.vel.set(0, 0, 0);   // a jump (respawn): don't fly
     }
     this.s = s; this.recvT = now;
+    this.gk = s.gn ? JSON.stringify(s.gn) : ''; this.sk = JSON.stringify(s.sc || []);   // to notice new genes or scars
     if (s.h) this.target.set(s.h[0], s.h[1], s.h[2]); else this.target.set(s.x, s.y, s.z);
   }
+  noWorm() { if (this.worm) { this.worm.dispose(); this.worm = null; } }
+  noLabel() { if (this.label) { this.scene.remove(this.label); this.label.material.map.dispose(); this.label.material.dispose(); } }
   update(dt, now) {
     const s = this.s; if (!s) return;
     const isWorm = s.st === 'worm' && s.L > 0;
     // Dead (on their death screen): nothing to draw until they carry on as one of their young.
-    if (s.st === 'dead') { if (this.worm) { this.worm.dispose(); this.worm = null; } if (this.marker) this.marker.visible = false; if (this.label) this.label.visible = false; return; }
+    if (s.st === 'dead') { this.noWorm(); if (this.marker) this.marker.visible = false; if (this.label) this.label.visible = false; return; }
     if (this.label) this.label.visible = true;
     // Where it should be now: the last position, carried on a little at its speed.
     const ahead = Math.min(0.3, now - this.recvT);
     const want = this.target.clone().addScaledVector(this.vel, ahead);
     if (isWorm) {
       // A jump (respawn, teleport): a fresh body there, not one stretched across the gap.
-      if (this.worm && this.worm.head.distanceTo(want) > Math.max(60, this.worm.len)) { this.worm.dispose(); this.worm = null; }
-      const gk = s.gn ? JSON.stringify(s.gn) : '';
-      if (!this.worm || Math.abs(this.worm.L - s.L) > 1e-3 || gk !== this.geneKey) this.build(s, want);
+      if (this.worm && this.worm.head.distanceTo(want) > Math.max(60, this.worm.len)) this.noWorm();
+      if (!this.worm || Math.abs(this.worm.L - s.L) > 1e-3 || this.gk !== this.geneKey) this.build(s, want);
       const w = this.worm;
       w.head.lerp(want, 1 - Math.exp(-12 * dt));
       this.yaw += angDiff(s.yaw, this.yaw) * Math.min(1, dt * 10);
@@ -88,11 +89,10 @@ class Avatar {
       w.pose = s.ps || null; w.pose2 = s.ps2 || null;
       w.updateMesh(this.yaw, !!s.dp, s.o || 0, dt, s.rr || 0);
       if (w.berm) { if (w.pose) w.berm.mesh.visible = false; else w.berm.update(w, !s.dp, dt); }
-      const key = JSON.stringify(s.sc || []);
-      if (key !== this.scarKey) { this.scarKey = key; this.scars = (s.sc || []).map((a) => ({ u: a[0], ang: a[1], size: a[2], type: a[3], age: a[4], seed: a[5] })); paintScars(this); }
+      if (this.sk !== this.scarKey) { this.scarKey = this.sk; this.scars = (s.sc || []).map((a) => ({ u: a[0], ang: a[1], size: a[2], type: a[3], age: a[4], seed: a[5] })); paintScars(this); }
       if (this.marker) this.marker.visible = false;
     } else {
-      if (this.worm) { this.worm.dispose(); this.worm = null; }
+      this.noWorm();
       if (!this.marker) {
         this.marker = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 12), new THREE.MeshBasicMaterial({ color: 0xfff0a0, transparent: true, opacity: 0.85, depthWrite: false }));
         this.scene.add(this.marker);
@@ -115,14 +115,14 @@ class Avatar {
   // Their own shade and mutation (sent as s.gn), checked: it's from another browser.
   tintOf(s) {
     const g = s.gn;
-    this.geneKey = g ? JSON.stringify(g) : '';
+    this.geneKey = this.gk;
     if (!g || !Array.isArray(g.t) || g.t.length !== 3 || !g.t.every((v) => Number.isFinite(v) && v > 0.5 && v < 1.6)) return null;
     return geneTint({ tone: g.t, mut: ['black', 'rust', 'albino', 'camo'].includes(g.m) ? g.m : null, traits: [] });
   }
   updateLabel(isWorm) {
     const text = this.name + (this.s && this.s.st === 'worm' ? `  ${bodyLength(this.s.L)} m` : '') + (this.s && this.s.pz ? '  (paused)' : '');
     if (!this.label || this.labelName !== text) {
-      if (this.label) { this.scene.remove(this.label); this.label.material.map.dispose(); this.label.material.dispose(); }
+      this.noLabel();
       const c = document.createElement('canvas'), g = c.getContext('2d');
       g.font = 'bold 30px system-ui, sans-serif';
       const w = Math.ceil(g.measureText(text).width) + 28; c.width = w; c.height = 46;
@@ -141,10 +141,10 @@ class Avatar {
   }
   get pos() { return this.worm ? this.worm.head : this.marker ? this.marker.position : this.target; }
   dispose() {
-    if (this.worm) this.worm.dispose();
+    this.noWorm();
     if (this.marker) { this.scene.remove(this.marker); this.marker.geometry.dispose(); this.marker.material.dispose(); }
-    if (this.label) { this.scene.remove(this.label); this.label.material.map.dispose(); this.label.material.dispose(); }
-    this.worm = this.marker = this.label = null;
+    this.noLabel();
+    this.marker = this.label = null;
   }
 }
 
@@ -304,7 +304,7 @@ export class Net {
     else if (m.k === 'wild') { if (R && Array.isArray(m.list)) R.remoteSee(m.list, from); }   // the wild worms their game runs, near you
     else if (m.k === 'give') { if (R) R.receive(from, m); }
     else if (m.k === 'want') { if (R) R.wanted(this, from, m.u); }
-    else if (['femWatch'].includes(m.k)) { if (this.world.mating) this.world.mating.toldWatching(from); }
+    else if (m.k === 'femWatch') { if (this.world.mating) this.world.mating.toldWatching(from); }
     else if (m.k === 'mate') { if (this.world.mating) this.world.mating.fromPlayer(from, m); }
     else if (['kids', 'claim', 'kidOK', 'kidNo'].includes(m.k)) { if (this.world.brood && this.world.brood.fromPlayer) this.world.brood.fromPlayer(from, m, this.avatars.get(from).name); }   // young shared by two player parents
     else if (['lands', 'siege', 'siegeEnd', 'siegeDone', 'landYours'].includes(m.k)) { if (this.world.lands && this.world.lands.fromPlayer) this.world.lands.fromPlayer(from, m); }   // the lands they hold (lands.js)
@@ -374,7 +374,7 @@ export class Net {
     let s = `<b style="color:#ffe9a8">${this.mode === 'host' ? 'Hosting' : 'In'} room ${esc(this.code)}</b> · ${this.count} player${this.count > 1 ? 's' : ''}`;
     const list = [...this.avatars.values()].filter((a) => a.s).map((a) => {
       const p = a.pos, d = Math.hypot(p.x - me.x, p.z - me.z);
-      return { a, d, text: `${esc(a.name)} ${a.s.sex === 'F' ? '<b style="color:#ff7fbf">F</b>' : '<b style="color:#6fa8ff">M</b>'} ${a.s.st === 'worm' ? bodyLength(a.s.L) + ' m' : a.s.st}${a.s.pz ? ' <span class="dim">(paused)</span>' : ''}, ${d >= 1000 ? (d / 1000).toFixed(1) + ' km' : Math.round(d) + ' m'} ${compass(p.x - me.x, p.z - me.z)}` };
+      return { a, d, text: `${esc(a.name)} ${a.s.sex === 'F' ? '<b style="color:#ff7fbf">F</b>' : '<b style="color:#6fa8ff">M</b>'} ${a.s.st === 'worm' ? bodyLength(a.s.L) + ' m' : a.s.st}${a.s.pz ? ' <span class="dim">(paused)</span>' : ''}, ${far(d)} ${compass(p.x - me.x, p.z - me.z)}` };
     }).sort((x, y) => x.d - y.d).slice(0, 4);
     if (list.length) s += ': ' + list.map((e) => e.text).join(' · ');
     else s += ' <span class="dim">(waiting for friends: share the code)</span>';

@@ -37,10 +37,19 @@ function stripes(b, x, y, z, w, h, n, ry = 0) {
   for (let i = 0; i < n; i++) b.add(box(w / n, h, 0.4), i % 2 ? M.rubber : M.hazard, x - w / 2 + (i + 0.5) * w / n, y, z, 0, ry, 0);
 }
 
+// Every harvester is the same shape, and so is every carrier and ornithopter:
+// each set of parts is built the first time it's needed, then shared.
+const built = new Map();
+function parts(name, parent, fill) {
+  if (!built.has(name)) { const b = new Builder(); fill(b); built.set(name, b.build(new THREE.Group()).children); }
+  for (const m of built.get(name)) parent.add(new THREE.Mesh(m.geometry, m.material));
+}
+const PODS_Z = [-44, -22, 0, 22, 44];
+let treadGeo = null;
+
 export function makeHarvester() {
   const group = new THREE.Group();
-  const b = new Builder();
-  const PODS_Z = [-44, -22, 0, 22, 44];
+  parts('harvester', group, (b) => {
 
   // --- running gear: five track units per side, each with road wheels and a housing
   for (const s of [-1, 1]) for (const z of PODS_Z) {
@@ -126,36 +135,33 @@ export function makeHarvester() {
     b.add(box(8, 2, 8), M.hullDark, x, 41.5, z);
     b.add(new THREE.TorusGeometry(2.4, 0.7, 6, 12), M.hazard, x, 44.2, z);
   }
-  b.build(group);
+  });
 
   // Track treads (one merged mesh, scrolling texture).
   const treadTex = treadTexture();
-  const treads = [];
-  for (const s of [-1, 1]) for (const z of PODS_Z) {
-    const g = box(15, 10, 19); g.translate(s * 23, 5, z); treads.push(g);
-  }
-  group.add(new THREE.Mesh(mergeGeometries(treads), new THREE.MeshStandardMaterial({ map: treadTex, roughness: 0.9, metalness: 0.3 })));
+  treadGeo ||= mergeGeometries([-1, 1].flatMap((s) => PODS_Z.map((z) => box(15, 10, 19).translate(s * 23, 5, z))));
+  group.add(new THREE.Mesh(treadGeo, new THREE.MeshStandardMaterial({ map: treadTex, roughness: 0.9, metalness: 0.3 })));
 
   // Spinning intake drum under the front lip, with helical cutter blades.
   const drum = new THREE.Group();
   drum.position.set(0, 6.5, 63);
-  const db = new Builder();
+  parts('drum', drum, (db) => {
   db.add(cyl(4.6, 4.6, 54, 14), M.steel, 0, 0, 0, 0, 0, Math.PI / 2);
   for (let i = 0; i < 10; i++) {
     const a = (i / 10) * Math.PI * 2;
     db.add(box(54, 1.3, 2.6), i % 2 ? M.hullDark : M.hazard, 0, Math.cos(a) * 5.2, Math.sin(a) * 5.2, a, 0.08, 0);
   }
   for (const s of [-1, 1]) db.add(cyl(5.8, 5.8, 1.4, 14), M.hullDark, s * 26.5, 0, 0, 0, 0, Math.PI / 2);
-  db.build(drum);
+  });
   group.add(drum);
 
   // Small rotating radar on the bridge roof.
   const radar = new THREE.Group();
   radar.position.set(0, 47.2, 34);
-  const rb = new Builder();
+  parts('radar', radar, (rb) => {
   rb.add(cyl(0.6, 0.6, 3, 6), M.steel, 0, 1.5, 0);
   rb.add(box(9, 1.8, 0.5), M.hullLight, 0, 3.4, 0.3, -0.25, 0, 0);
-  rb.build(radar);
+  });
   group.add(radar);
 
   return {
@@ -170,9 +176,11 @@ export function makeHarvester() {
 // arms hang from the frame. Origin at the frame (cables start at y = -3).
 export const CARRIER_FRAME = 3;
 
+const cableGeo = cyl(0.7, 0.7, 1, 6).translate(0, -0.5, 0);
+
 export function makeCarrier() {
   const group = new THREE.Group();
-  const b = new Builder();
+  parts('carrier', group, (b) => {
 
   for (const s of [-1, 1]) {
     b.add(box(6, 6, 108), M.steel, s * 36, 0, 0);
@@ -200,24 +208,19 @@ export function makeCarrier() {
     b.add(cyl(4.5, 4.5, 0.6, 10), M.engine, x, 53.6, z);
   }
   b.add(box(10, 2, 0.5), M.glow, 0, 36 + 70, 50.2);                   // running lights
-  b.build(group);
+  });
 
   // Clamp arms at the frame corners (rotate outward to release).
   const arms = [];
   for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
     const pivot = new THREE.Group();
     pivot.position.set(sx * 36, -3, sz * 44);
-    const ab = new Builder();
-    ab.add(box(4.5, 20, 7), M.hullDark, 0, -10, 0);
-    ab.add(box(8, 3.5, 7), M.steel, -sx * 3, -19, 0);
-    ab.build(pivot);
+    parts('arm' + sx, pivot, (b) => b.add(box(4.5, 20, 7), M.hullDark, 0, -10, 0).add(box(8, 3.5, 7), M.steel, -sx * 3, -19, 0));
     group.add(pivot);
     arms.push({ pivot, side: sx });
   }
 
   // Cables to the harvester's grapple lugs.
-  const cableGeo = cyl(0.7, 0.7, 1, 6);
-  cableGeo.translate(0, -0.5, 0);
   const cables = HARVESTER_LUGS.map(([x, z]) => {
     const mesh = new THREE.Mesh(cableGeo, M.cable);
     mesh.position.set(x, -CARRIER_FRAME, z);
@@ -271,15 +274,13 @@ function wingGeometry() {
 }
 
 // One wing blade: thin panel, leading-edge spar, cross ribs and a root cuff.
-function makeWing() {
-  const b = new Builder();
+function addWing(to) {
+  parts('wing', to, (b) => {
   b.add(wingGeometry(), M.wing);
   b.add(cyl(0.16, 0.1, 16, 6), M.wingFrame, 8.5, 0.04, 0.62, 0, 0, Math.PI / 2);
   for (const x of [4, 8, 12]) b.add(box(0.2, 0.22, 1.3), M.wingFrame, x, 0.05, 0);
   b.add(box(2.2, 0.5, 1.6), M.thopterDark, 1, 0, 0);
-  const g = new THREE.Group();
-  b.build(g);
-  return g;
+  });
 }
 
 export const WING_AMPLITUDE = 0.5;
@@ -295,9 +296,12 @@ for (const side of [-1, 1]) for (const [z, kz, fz] of [[5, 1.3, 2.6], [1, 0, 0.2
   });
 }
 
+const segGeo = cyl(1, 1, 1, 6).translate(0, 0.5, 0), footGeo = box(1.1, 0.28, 1.9);
+const fanGeo = new THREE.CircleGeometry(17, 14, -WING_AMPLITUDE + 0.08, WING_AMPLITUDE * 2);
+
 export function makeOrnithopter() {
   const group = new THREE.Group();
-  const b = new Builder();
+  parts('ornithopter', group, (b) => {
 
   // ---- faceted fuselage, nose to tail, with the cockpit glass built in
   const S = [
@@ -362,11 +366,9 @@ export function makeOrnithopter() {
   // ---- chin turret and gun
   b.add(new THREE.SphereGeometry(0.6, 10, 8), F, 0, -1.95, 10.8);
   b.add(cyl(0.16, 0.16, 2.6, 6), M.steel, 0, -2.05, 12.2, Math.PI / 2, 0, 0);
-  b.build(group);
+  });
 
   // ---- legs: two segments and a foot each, posed by setGear (0 tucked … 1 standing)
-  const segGeo = cyl(1, 1, 1, 6); segGeo.translate(0, 0.5, 0);
-  const footGeo = box(1.1, 0.28, 1.9);
   const legs = LEGS.map((L0) => {
     const upper = new THREE.Mesh(segGeo, M.thopterDark), lower = new THREE.Mesh(segGeo, M.thopterDark), foot = new THREE.Mesh(footGeo, M.thopterDark);
     group.add(upper, lower, foot);
@@ -404,12 +406,12 @@ export function makeOrnithopter() {
         const inner = new THREE.Group();
         inner.scale.x = side;
         inner.rotation.y = side * sweep;
-        inner.add(makeWing());
+        addWing(inner);
         pivot.add(inner);
         group.add(pivot);
         wings.push({ pivot, side, phase: stack * Math.PI + layer * 0.45 });
         if (layer === 0) {
-          const fan = new THREE.Mesh(new THREE.CircleGeometry(17, 14, -WING_AMPLITUDE + 0.08, WING_AMPLITUDE * 2), M.wingBlur);
+          const fan = new THREE.Mesh(fanGeo, M.wingBlur);
           fan.position.set(side * 3.0, y - 0.35, z);
           fan.scale.x = side;
           fan.rotation.y = side * sweep;

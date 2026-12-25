@@ -12,6 +12,7 @@
 import * as THREE from 'three';
 import { toneAt, surfaceInfo, WIND } from './terrain.js';
 import { groundBase, groundAt, setPitHooks } from './ecology.js';
+import { rnd, clamp, angleTo, r2 } from './util.js';
 
 export const DIG_TIME = 15;          // seconds of circling for a full pit
 const FORM_TIME = 1.2;               // the funnel starts to show after this much
@@ -26,11 +27,7 @@ const FILL_RATIO = 2.5;              // a worm this many times the digger's size
 const SINK_TIME = 16;                // seconds for a deep pit to swallow a harvester
 const TRAP = 0.3;                    // a pit this far dug (and not filled back) traps things
 
-const r2 = (v) => Math.round(v * 100) / 100;
-const rnd = (a, b) => a + Math.random() * (b - a);
-const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const smooth = THREE.MathUtils.smoothstep;
-const angleTo = (a, b) => Math.atan2(Math.sin(b - a), Math.cos(b - a));
 const cw = Math.cos(WIND), sw = Math.sin(WIND);
 const tn = new THREE.Vector3(), tm = new THREE.Vector3();
 const cSandLight = new THREE.Color('#f2a868'), cSand = new THREE.Color('#e38a4c'), cSandDark = new THREE.Color('#c46a35');
@@ -54,7 +51,7 @@ class Pit {
     this.stir = 0; this.trapped = 0;                      // plankton churned up / collected at the bottom
     this.nutr = 0.55 + 0.45 * smooth(L, 0.6, 12);         // small worms bring up less from below
     this.lurker = null;
-    this.built = -1; this.dirty = true;
+    this.built = -1; this.land = null;
     this.makeMesh();
   }
   get fill() { return this.digging ? 1 : clamp(1 - this.age / PIT_LIFE, 0, 1); }
@@ -96,6 +93,10 @@ class Pit {
 
   rebuild() {
     const { pos, col, uv } = this, c = new THREE.Color();
+    // The ground under it (colour, depth, slope), looked up again only when the pit has moved or grown.
+    let G = this.land;
+    const known = G && G.x === this.x && G.z === this.z && G.r === this.r;
+    if (!known) { const n = (RS + 1) * AS; G = this.land = { x: this.x, z: this.z, r: this.r, tone: new Float64Array(n), depth: new Float64Array(n), nor: new Float64Array(n * 3) }; }
     const fresh = 0.35 + 0.65 * this.fill;                 // freshly dug sand is darker; it pales as it settles
     const e = Math.max(0.03, this.r * 0.012);              // the outer edge tucks just under the sand
     for (let k = 0; k <= RS; k++) {
@@ -105,9 +106,10 @@ class Pit {
         const ang = (a / AS) * Math.PI * 2, x = this.x + Math.cos(ang) * rho * this.r, z = this.z + Math.sin(ang) * rho * this.r;
         const v = k * AS + a;
         pos[v * 3] = x; pos[v * 3 + 1] = groundAt(x, z) + tuck; pos[v * 3 + 2] = z;
-        const tone = toneAt(x, z);
+        if (!known) { G.tone[v] = toneAt(x, z); G.depth[v] = surfaceInfo(x, z).depth; }
+        const tone = G.tone[v];
         if (tone < 0.5) c.copy(cSandDark).lerp(cSand, tone * 2); else c.copy(cSand).lerp(cSandLight, (tone - 0.5) * 2);
-        const sd = surfaceInfo(x, z).depth;
+        const sd = G.depth[v];
         if (sd < 16) c.lerp(cShallow, (1 - Math.max(0, sd) / 16) * 0.35);   // thin sand over rock reads greyer, as on the terrain
         const churn = rho < 1 ? 1 : 1 - smooth(rho, 1, RIM * 0.95);
         c.lerp(cChurn, churn * 0.4 * fresh * Math.min(1, this.dig * 2));
@@ -126,7 +128,8 @@ class Pit {
         const v = k * AS + a, x = pos[v * 3], z = pos[v * 3 + 2];
         let ny = nor[v * 3 + 1];
         if (out > 0) {
-          tn.set(groundBase(x - E, z) - groundBase(x + E, z), 2 * E, groundBase(x, z - E) - groundBase(x, z + E)).normalize();
+          if (known) tn.fromArray(G.nor, v * 3);
+          else tn.set(groundBase(x - E, z) - groundBase(x + E, z), 2 * E, groundBase(x, z - E) - groundBase(x, z + E)).normalize().toArray(G.nor, v * 3);
           tm.set(nor[v * 3], nor[v * 3 + 1], nor[v * 3 + 2]).lerp(tn, out).normalize();
           nor[v * 3] = tm.x; nor[v * 3 + 1] = tm.y; nor[v * 3 + 2] = tm.z;
           ny = tm.y;

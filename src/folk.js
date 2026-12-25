@@ -30,12 +30,13 @@ import { groundAt, pocketAt } from './ecology.js';
 import { xpNeeded, cruiseSpeed, foodK } from './player.js';
 import { quickAt } from './gulp.js';
 import { glide, heard } from './share.js';
+import { rnd, clamp, r2, tally, folkMat, paint, limbs } from './util.js';
 
 export const EAT_LEN = 8;        // body length (m) from which you can swallow a person
 export const SMALL_LEN = 4;      // under this they'll attack you with spears
 export const RIDE_LEN = 30;      // worms this long or longer can be ridden
-const RIDE_CHANCE = 0.65;
-export const RIDE_GRACE = 20;    // seconds at the start of a ride before you begin to tire        // a worm charging a thumper with a party waiting gets ridden this often
+const RIDE_CHANCE = 0.65;        // a worm charging a thumper with a party waiting gets ridden this often
+export const RIDE_GRACE = 20;    // seconds at the start of a ride before you begin to tire
 const ropeMat = new THREE.LineBasicMaterial({ color: '#2a2018' });
 const CELL = 1100;               // one settlement at most per cell this size
 const NEAR = 3000, FAR = 3800;   // settlements are made within NEAR of the camera, dropped past FAR
@@ -45,11 +46,9 @@ const CAVE_W = 2.2, CAVE_H = 3.4;
 const WALK = 1.4, RUN = 4.6;
 const THUMP_SENSE = 3000;        // how far you can feel a thumper
 
-const rnd = (a, b) => a + Math.random() * (b - a);
-const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const angleTo = (a, b) => { let d = b - a; while (d > Math.PI) d -= Math.PI * 2; while (d < -Math.PI) d += Math.PI * 2; return d; };
 const cDust = new THREE.Color('#c99a6c');
-const r2 = (v) => Math.round(v * 100) / 100;
+const feel = (w) => ({ x: w.head.x, z: w.head.z, len: w.len, w });   // a worm, as they feel it coming (threats)
 
 function mulberry(seed) {
   let a = seed >>> 0;
@@ -188,19 +187,8 @@ const darkMat = new THREE.MeshStandardMaterial({ color: '#1d130c', roughness: 1,
 const capMat = new THREE.MeshStandardMaterial({ color: '#140d08', roughness: 1, metalness: 0 });
 const floorMat = new THREE.MeshStandardMaterial({ color: '#3d2a1d', roughness: 1, metalness: 0 });
 const clothMat = new THREE.MeshStandardMaterial({ color: '#6e5038', roughness: 1, metalness: 0, side: THREE.DoubleSide });
-const folkMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, metalness: 0.05, flatShading: true, side: THREE.DoubleSide });   // double-sided: the hood and robe are open
 
-// Geometry pieces painted one colour each, merged into one mesh.
 const tm = new THREE.Matrix4(), tq = new THREE.Quaternion(), te = new THREE.Euler(), tp = new THREE.Vector3(), ts = new THREE.Vector3();
-function paint(list, geo, color, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0, sx = 1, sy = 1, sz = 1) {
-  const g = geo.index ? geo.toNonIndexed() : geo.clone();
-  for (const n of Object.keys(g.attributes)) if (n !== 'position' && n !== 'normal') g.deleteAttribute(n);
-  g.applyMatrix4(tm.compose(tp.set(x, y, z), tq.setFromEuler(te.set(rx, ry, rz)), ts.set(sx, sy, sz)));
-  const c = new THREE.Color(color), n = g.attributes.position.count, a = new Float32Array(n * 3);
-  for (let i = 0; i < n; i++) { a[i * 3] = c.r; a[i * 3 + 1] = c.g; a[i * 3 + 2] = c.b; }
-  g.setAttribute('color', new THREE.BufferAttribute(a, 3));
-  list.push(g);
-}
 
 const CLOAK = ['#8a6a4c', '#766050', '#987858', '#6d5846'], SUIT = '#574a3e', MASK = '#2a2420', BOOT = '#2e2721', STRAP = '#3a2c20';
 const SKINS = ['#a87858', '#8c5f43', '#6e4a34'];
@@ -306,7 +294,6 @@ function caveMesh(s) {
 }
 
 // ---------------------------------------------------------------- people
-const tally = (P, k, n = 1) => { const s = P.stats || (P.stats = {}); s[k] = (s[k] || 0) + n; };   // life record (main.js cards)
 class Person {
   constructor(folk, home, lookout) {
     this.folk = folk; this.home = home; this.lookout = lookout;
@@ -319,36 +306,20 @@ class Person {
     const m = folk.parts, root = new THREE.Group(), sk = Math.floor(Math.random() * SKINS.length);
     const upper = new THREE.Group(); upper.position.y = HIP; root.add(upper);
     upper.add(new THREE.Mesh(m.body[Math.floor(Math.random() * CLOAK.length) * SKINS.length + sk], folkMat));
-    // Legs: thigh and shin (bending at the knee). Index 0 is the left (-x).
-    const legs = [-1, 1].map((s) => {
-      const hip = new THREE.Group(); hip.position.set(s * 0.092, HIP, 0); root.add(hip);
-      hip.add(new THREE.Mesh(m.leg.thigh, folkMat));
-      const knee = new THREE.Group(); knee.position.y = -0.44; hip.add(knee);
-      knee.add(new THREE.Mesh(m.leg.shin, folkMat));
-      return { hip, knee };
-    });
-    // Arms: upper arm and forearm (bending at the elbow).
-    const arms = [-1, 1].map((s) => {
-      const sh = new THREE.Group(); sh.position.set(s * SHOULDER[0], SHOULDER[1] - HIP, 0); upper.add(sh);
-      sh.add(new THREE.Mesh(m.arm[sk].upper, folkMat));
-      const el = new THREE.Group(); el.position.y = -0.29; sh.add(el);
-      el.add(new THREE.Mesh(m.arm[sk].fore, folkMat));
-      return { sh, el };
-    });
-    let spear = null;
-    if (this.spear) { spear = new THREE.Group(); spear.position.set(0, -0.3, 0.01); spear.add(new THREE.Mesh(m.spear, folkMat)); arms[1].el.add(spear); }   // in the right hand
-    const sc = rnd(0.9, 1.07); root.scale.setScalar(sc);
+    this.mesh = { root, upper, ...limbs(root, upper, m.leg, m.arm[sk], [0.092, HIP, 0.44], [...SHOULDER, 0.29]), spear: null };
+    this.setSpear(this.spear);
+    root.scale.setScalar(rnd(0.9, 1.07));
     root.visible = false;
     folk.group.add(root);
-    this.mesh = { root, upper, legs, arms, spear };
   }
 
   dispose() { this.folk.group.remove(this.mesh.root); }
   setSpear(on) {
-    if (on === !!this.mesh.spear) { this.spear = on; return; }
     this.spear = on;
-    if (on) { const g = this.mesh.spear = new THREE.Group(); g.position.set(0, -0.3, 0.01); g.add(new THREE.Mesh(this.folk.parts.spear, folkMat)); this.mesh.arms[1].el.add(g); }
-    else { this.mesh.arms[1].el.remove(this.mesh.spear); this.mesh.spear = null; }
+    if (on === !!this.mesh.spear) return;
+    if (on) {   // (in the right hand)
+      const g = this.mesh.spear = new THREE.Group(); g.position.set(0, -0.3, 0.01); g.add(new THREE.Mesh(this.folk.parts.spear, folkMat)); this.mesh.arms[1].el.add(g);
+    } else { this.mesh.arms[1].el.remove(this.mesh.spear); this.mesh.spear = null; }
   }
 
   // ---- multiplayer (share.js): someone another player's game runs
@@ -367,6 +338,12 @@ class Person {
     this.riding = f & 32 ? { net: true, on: e[8] === 'me' ? { player: from } : { uid: e[8] } } : null; this.rideRole = f & 64 ? 'hook' : 'tail';
     if (first) { this.x = e[1]; this.y = e[2]; this.z = e[3]; this.yaw = e[4]; }
   }
+  // On a worm's back, at ring i.
+  sitOn(w, i) {
+    const sp = w.spine, a = sp[Math.max(0, i - 1)], b = sp[Math.min(sp.length - 1, i + 1)];
+    this.x = sp[i].x; this.z = sp[i].z; this.y = sp[i].y + w.rad[i] * 0.95;
+    this.yaw = Math.atan2(a.x - b.x, a.z - b.z); this.moving = 0;
+  }
   netFollow(dt, F) {
     const n = this.net, R = this.riding;
     this.jab = Math.max(0, this.jab - dt * 3); this.lean = 0;
@@ -377,9 +354,8 @@ class Person {
       else { const r = F.world.rivals && F.world.rivals.list.find((q) => q.uid === R.on.uid && !q.removed); w = r && r.worm; }
     }
     if (w && w.spine && w.rad) {
-      const sp = w.spine, i = Math.round((this.rideRole === 'hook' ? 0.1 : 0.78) * (sp.length - 1)), a = sp[Math.max(0, i - 1)], b = sp[Math.min(sp.length - 1, i + 1)];
-      this.x = sp[i].x; this.z = sp[i].z; this.y = sp[i].y + w.rad[i] * 0.95; this.yaw = Math.atan2(a.x - b.x, a.z - b.z);
-      this.moving = 0; this.crouch = 0.3; this.lean = this.rideRole === 'hook' ? -0.4 : 0.15;
+      this.sitOn(w, Math.round((this.rideRole === 'hook' ? 0.1 : 0.78) * (w.spine.length - 1)));
+      this.crouch = 0.3; this.lean = this.rideRole === 'hook' ? -0.4 : 0.15;
       if (this.rideRole === 'tail' && this.jab <= 0 && Math.random() < dt) this.jab = 1;
     } else {
       glide(this, n, dt);
@@ -390,15 +366,18 @@ class Person {
     this.pose(dt);
   }
 
+  // Where they are in the tunnel: metres out from the mouth, and to the side.
+  fromMouth() {
+    const h = this.home, dx = this.x - h.x, dz = this.z - h.z, s = Math.sin(h.yaw), c = Math.cos(h.yaw);
+    return [dx * s + dz * c, dx * c - dz * s];
+  }
   inTunnel() {
     if (this.net) return false;   // (onRock says it)
-    const h = this.home, dx = this.x - h.x, dz = this.z - h.z;
-    const along = dx * Math.sin(h.yaw) + dz * Math.cos(h.yaw), lat = dx * Math.cos(h.yaw) - dz * Math.sin(h.yaw);
+    const [along, lat] = this.fromMouth();
     return along < 0.4 && along > -CAVE_LEN && Math.abs(lat) < CAVE_W;
   }
   groundY() {
-    const h = this.home, dx = this.x - h.x, dz = this.z - h.z;
-    const along = dx * Math.sin(h.yaw) + dz * Math.cos(h.yaw), lat = dx * Math.cos(h.yaw) - dz * Math.sin(h.yaw);
+    const h = this.home, [along, lat] = this.fromMouth();
     if (Math.abs(lat) < CAVE_W && along < 1.5 && along > -CAVE_LEN) {
       if (along <= 0) return h.y;
       return h.y + (groundAt(this.x, this.z) - h.y) * clamp(along / 1.5, 0, 1);
@@ -638,13 +617,13 @@ class Thumper {
     // Slowly wound up, then dropped: thump… thump… thump…
     const P = 1.15, prev = this.ph;
     this.ph = (this.ph + dt / P) % 1;
-    const c = this.ph;
-    if (prev < 0.86 && c >= 0.86) {   // the striker lands: a beat you hear from a long way off
+    const c = this.ph, beat = prev < 0.86 && c >= 0.86;
+    if (beat) {   // the striker lands: a beat you hear from a long way off
       const W = this.folk.world, pl = W.player, d = pl && pl.placed ? Math.hypot(pl.x - this.x, pl.z - this.z) : 1e9;
       if (W.sfx && d < 3000) W.sfx.play('thump', Math.pow(1 - d / 3000, 1.5));
     }
     this.striker.position.y = c < 0.78 ? 0.26 + 0.6 * (c / 0.78) : c < 0.86 ? 0.86 - 0.6 * ((c - 0.78) / 0.08) : 0.26;
-    if (prev < 0.86 && c >= 0.86 && this.mesh.visible) {
+    if (beat && this.mesh.visible) {
       const S = this.folk.world.sand;
       for (let k = 0; k < 7; k++) {
         const a = Math.random() * 6.28, v = rnd(0.6, 1.4);
@@ -667,6 +646,9 @@ export class SandFolk {
     this.eaten = 0; this.spearMsgT = 0;
     this.rides = [];
   }
+
+  sweep() { this.people = this.people.filter((p) => !p.dead); }
+  settled(h) { return !!h && this.homes.get(h.key) === h; }   // is that settlement still here?
 
   // Nearest rock to stand on (a few metres in from its edge).
   nearestRock(x, z) {
@@ -743,7 +725,6 @@ export class SandFolk {
     if (inside.length < 2) return;
     // Not with a big worm about.
     if (this.threats.some((t) => t.len >= EAT_LEN && !t.deep && Math.hypot(t.x - h.x, t.z - h.z) < 300)) return;
-    const dx = Math.sin(h.yaw), dz = Math.cos(h.yaw);
     let F = null;
     for (let n = 0; n < 12 && !F; n++) {
       const a = h.yaw + rnd(-0.7, 0.7), d = rnd(45, 200);
@@ -839,17 +820,13 @@ export class SandFolk {
     this.checkT -= dt;
     if (this.checkT <= 0) {
       this.checkT = 1;
-      for (const at of spots) {
-      const c0x = Math.floor((at.x - NEAR) / CELL), c1x = Math.floor((at.x + NEAR) / CELL);
-      const c0z = Math.floor((at.z - NEAR) / CELL), c1z = Math.floor((at.z + NEAR) / CELL);
-      for (let cx = c0x; cx <= c1x; cx++) for (let cz = c0z; cz <= c1z; cz++) {
-        const key = cx + ',' + cz;
+      const cell = (v) => Math.floor(v / CELL);
+      for (const at of spots) for (let cx = cell(at.x - NEAR); cx <= cell(at.x + NEAR); cx++) for (let cz = cell(at.z - NEAR); cz <= cell(at.z + NEAR); cz++) {
+        const key = cx + ',' + cz, s = this.sites.get(key);
         if (!this.sites.has(key) && !this.queue.includes(key)) this.queue.push(key);
-        else if (this.sites.get(key) && !this.homes.has(key)) {
-          const s = this.sites.get(key);
+        else if (s && !this.homes.has(key)) {
           if (Math.hypot(s.x - at.x, s.z - at.z) < NEAR && this.homes.size < MAX_CAVES * spots.length) this.homes.set(key, this.makeHome(key, s));
         }
-      }
       }
       for (const [key, h] of this.homes) if (away(h.x, h.z) > FAR) { this.dropHome(h); this.homes.delete(key); }
     }
@@ -893,7 +870,7 @@ export class SandFolk {
     }
     const showPeople = view.dist < 1500;
     // Riders whose settlement was left behind: once they're off the worm and out of sight, they're gone.
-    for (const p of this.people) if (!p.net && !p.riding && !p.dead && ![...this.homes.values()].includes(p.home) && away(p.x, p.z) > 900) { p.dead = true; p.dispose(); }
+    for (const p of this.people) if (!p.net && !p.riding && !p.dead && !this.settled(p.home) && away(p.x, p.z) > 900) { p.dead = true; p.dispose(); }
     for (const p of this.people) {
       p.update(dt, this);
       if (p.state !== 'inside') p.mesh.root.visible = showPeople && Math.hypot(p.x - view.x, p.z - view.z) < 800;
@@ -903,7 +880,7 @@ export class SandFolk {
       if (!t.on && t.spentT > 60 && !t.removed) t.dispose();   // left behind: buried by the sand
     }
     this.thumpers = this.thumpers.filter((t) => !t.removed);
-    this.people = this.people.filter((p) => !p.dead);
+    this.sweep();
     this.checkMounts(player);
     for (const r of this.rides) r.update(dt);
     this.rides = this.rides.filter((r) => !r.done);
@@ -939,7 +916,7 @@ export class SandFolk {
       p.keepT = 0; p.netHear(e, from);
     }
     for (const p of this.people) if (p.net && p.from === from && !seen.has(p.uid) && !(p.keepT > now)) { p.dead = true; p.dispose(); }
-    this.people = this.people.filter((p) => !p.dead);
+    this.sweep();
   }
   netSeeThumpers(list) {
     const S = this.world.share, seen = new Set();
@@ -967,7 +944,7 @@ export class SandFolk {
     if (!p) return false;
     this.lost(p); this.people = this.people.filter((q) => q !== p);
     const w = foe && foe.worm;
-    if (w) for (const q of this.people) if (!q.dead && q.state === 'out' && q.mode !== 'flee' && !q.onRock && !q.riding && Math.hypot(q.x - p.x, q.z - p.z) < 200) q.startFlee(this, { x: w.head.x, z: w.head.z, len: w.len, w });
+    if (w) for (const q of this.people) if (!q.dead && q.state === 'out' && q.mode !== 'flee' && !q.onRock && !q.riding && Math.hypot(q.x - p.x, q.z - p.z) < 200) q.startFlee(this, feel(w));
     return true;
   }
   // Two of them have leapt onto a worm in a friend's game: that game has them now.
@@ -975,7 +952,7 @@ export class SandFolk {
     const t = this.thumpers.find((q) => !q.net && !q.removed && q.uid === tu), o = t && t.outing;
     const two = this.people.filter((p) => !p.net && (p.uid === h || p.uid === g));
     for (const p of two) this.lost(p);
-    this.people = this.people.filter((p) => !p.dead);
+    this.sweep();
     if (o) { o.aborted = true; for (const p of o.members) if (!p.dead && p.state === 'out') p.goHome(); }
     if (t) this.smash(t);
   }
@@ -985,7 +962,7 @@ export class SandFolk {
     if (!t || t.rolled) return;
     const ready = this.party(t); t.rolled = true;
     if (t.outing) t.outing.aborted = true;
-    if (w) for (const p of ready) p.startFlee(this, { x: w.head.x, z: w.head.z, len: w.len, w });
+    if (w) for (const p of ready) p.startFlee(this, feel(w));
   }
   // A guest: riders who've got off go back to the host's game.
   netGiveBack(send) {
@@ -996,22 +973,22 @@ export class SandFolk {
       send({ a: 'back', p: [p.uid, r2(p.x), r2(p.z), p.spear ? 1 : 0, p.home ? p.home.key : ''], fl: p.mode === 'flee' ? 1 : 0 });
       p.net = heard(null, p.x, p.y, p.z); p.net.yaw = p.yaw; p.net.crouch = 0; p.from = 'host'; p.keepT = performance.now() + 2000;
     }
-    this.people = this.people.filter((p) => !p.dead);
+    this.sweep();
   }
   netBack(e, fl, foe) {
     const h = this.homes.get(e[4]) || [...this.homes.values()].sort((a, b) => Math.hypot(a.x - e[1], a.z - e[2]) - Math.hypot(b.x - e[1], b.z - e[2]))[0];
     if (!h || typeof e[0] !== 'string' || !Number.isFinite(e[1]) || !Number.isFinite(e[2])) return;
     for (const q of this.people) if (q.uid === e[0]) { if (!q.net) return; q.dead = true; q.dispose(); }   // (how they were drawn while riding)
-    this.people = this.people.filter((q) => !q.dead);
+    this.sweep();
     const p = new Person(this, h, false); p.setSpear(!!e[3]); p.uid = e[0];
     p.x = e[1]; p.z = e[2]; p.y = groundAt(p.x, p.z); p.state = 'out'; p.wentOut = true; p.onRock = surfaceInfo(p.x, p.z).rock; p.mesh.root.visible = true;
     h.people.push(p); this.people.push(p);
     const w = foe && foe.worm;
-    if (fl && w) p.startFlee(this, { x: w.head.x, z: w.head.z, len: w.len, w }); else p.goHome(true);
+    if (fl && w) p.startFlee(this, feel(w)); else p.goHome(true);
   }
   netDropPuppets() {
     for (const p of this.people) if (p.net) { p.dead = true; p.dispose(); }
-    this.people = this.people.filter((p) => !p.dead);
+    this.sweep();
   }
   // Start afresh: the host's people take over from yours, or yours come back.
   netReset() {
@@ -1054,9 +1031,9 @@ export class SandFolk {
         else {
           // Missed: they scatter.
           if (t.net) this.world.share.toHost({ a: 'scatter', t: t.uid }); else o.aborted = true;
-          for (const p of ready) p.startFlee(this, { x: h.x, z: h.z, len: c.w.len, w: c.w });
+          for (const p of ready) p.startFlee(this, feel(c.w));
           if (!c.player) this.smash(t);
-          if (c.player) P.say('Sand folk were waiting by the thumper! They scatter as you burst through.', 3);
+          else P.say('Sand folk were waiting by the thumper! They scatter as you burst through.', 3);
         }
         break;
       }
@@ -1078,15 +1055,12 @@ export class SandFolk {
     for (const p of o.members) if (!p.dead && p.state === 'out') p.goHome();
     this.smash(t);
     const ride = new Ride(this, c.who, c.player, hook, tail);
-    this.rides.push(ride);
+    this.rides.push(ride); c.who.ridden = ride;
+    const RV = this.world.rivals;
     if (c.player) {
-      c.who.ridden = ride;
-      const RV = this.world.rivals;
       if (RV && RV.engaged) { RV.engaged.setState('roam'); RV.engaged.cooldown = 40; RV.release(RV.engaged); }
       c.who.say('Sand folk leapt onto your back! One has hooked a plate of your armour open, so you can\'t dive; another is beating your tail to drive you on. They\'ll only get off once you\'re worn out. (A/D: pull against them. It tires you faster.)', 9);
     } else {
-      c.who.ridden = ride;
-      const RV = this.world.rivals;
       if (RV && RV.engaged === c.who) RV.release(c.who);
       if (c.who.setState) c.who.setState('roam');
       c.who.lurkPit = null;
@@ -1102,8 +1076,7 @@ export class SandFolk {
     for (let k = 0; k < 18; k++) S.emit(t.x + rnd(-0.3, 0.3), t.y + 0.3, t.z + rnd(-0.3, 0.3), rnd(-2, 2), rnd(1, 3), rnd(-2, 2), rnd(0.6, 1.2), 0.06, 0.3, 0.6, cDust, 1.5, -6);
   }
 
-  // Somewhere for the riders to go: another settlement, or on across the sand.
-  // Another settlement, one the worm can reach before it tires (range: how far
+  // Somewhere for the riders to go: another settlement, one the worm can reach before it tires (range: how far
   // it should get, in metres). Failing that, the nearest beyond; failing that,
   // straight on across the sand.
   // They know the way: a settlement they can reach by a route over open sand.
@@ -1121,7 +1094,6 @@ export class SandFolk {
     return { x: x + Math.sin(yaw) * 1500, z: z + Math.cos(yaw) * 1500 };
   }
 
-
   // Your worm: swallowing people caught on the sand; smashing thumpers.
   worm(P) {
     const w = P.worm;
@@ -1131,10 +1103,7 @@ export class SandFolk {
     for (const t of this.thumpers) {
       if (t.removed || Math.hypot(t.x - mx, t.z - mz) > R * 1.2 + 0.5 || !low(t.y, 1.2)) continue;
       const xp = Math.round(xpNeeded(w.L) / 10);
-      P.xp += xp; t.dispose();
-      if (t.net) this.world.share.ate(t);
-      const S = this.world.sand;
-      for (let k = 0; k < 18; k++) S.emit(t.x + rnd(-0.3, 0.3), t.y + 0.3, t.z + rnd(-0.3, 0.3), rnd(-2, 2), rnd(1, 3), rnd(-2, 2), rnd(0.6, 1.2), 0.06, 0.3, 0.6, cDust, 1.5, -6);
+      P.xp += xp; this.smash(t);
       this.world.sparks.emit(t.x, t.y + 0.5, t.z, 0, 1, 0, 0.3, 0.3, 0.05, 0.8, new THREE.Color('#ffd08f'), 1);
       P.say(`You smashed the thumper! +${xp} growth.`, 3);
     }
@@ -1144,9 +1113,7 @@ export class SandFolk {
       if (p.state === 'inside' || p.dead || p.riding || p.onRock || p.inTunnel()) continue;
       if (Math.hypot(p.x - mx, p.z - mz) > (G ? G.r : R * 1.3) + 0.4 || !low(p.y, 1.8)) continue;
       // Swallowed.
-      p.dead = true; p.state = 'inside'; p.mesh.root.visible = false; p.dispose();
-      if (p.outing) p.outing.left(p);
-      if (p.home) p.home.people = p.home.people.filter((q) => q !== p);
+      this.lost(p);
       if (p.net) this.world.share.ate(p);   // (the host's: tell it)
       const xp = Math.max(1, Math.round(xpNeeded(w.L) / 6 * foodK(w)));
       P.xp += xp; this.eaten++;
@@ -1154,12 +1121,12 @@ export class SandFolk {
       const S = this.world.sand;
       for (let k = 0; k < 12; k++) S.emit(p.x + rnd(-0.3, 0.3), p.y + 0.1, p.z + rnd(-0.3, 0.3), rnd(-0.8, 0.8), rnd(0.4, 1.4), rnd(-0.8, 0.8), rnd(0.5, 1), 0.06, 0.3, 0.5, cDust, 2, -3);
       // Everyone else nearby runs for it.
-      for (const q of this.people) if (!q.dead && q.state === 'out' && q.mode !== 'flee' && !q.onRock && Math.hypot(q.x - p.x, q.z - p.z) < 200) q.startFlee(this, { x: w.head.x, z: w.head.z, len: w.len, w });
+      for (const q of this.people) if (!q.dead && q.state === 'out' && q.mode !== 'flee' && !q.onRock && Math.hypot(q.x - p.x, q.z - p.z) < 200) q.startFlee(this, feel(w));
       tally(P, 'people');
       P.say(`You swallowed one of the sand folk! +${xp} growth${this.eaten > 1 ? ` (${this.eaten} so far)` : ''}.`, 3);
       if (this.world.sfx) this.world.sfx.play('gulp', 0.8);
     }
-    this.people = this.people.filter((p) => !p.dead);
+    this.sweep();
   }
 }
 
@@ -1194,7 +1161,7 @@ class Ride {
     // Steering for where they're going. A settlement: they stop by its cave and
     // get off there. Open sand: on past it, once there.
     const dd = Math.hypot(this.dest.x - h.x, this.dest.z - h.z);
-    if (this.dest.home && ![...F.homes.values()].includes(this.dest.home)) this.dest = F.rideDest(h.x, h.z, who.yaw, 1500, this.hook.home);
+    if (this.dest.home && !F.settled(this.dest.home)) this.dest = F.rideDest(h.x, h.z, who.yaw, 1500, this.hook.home);
     if (this.dest.home && this.phase === 'ride' && dd < w.R * 4 + 100) {   // pull up short of the cave: they walk the last bit
       this.phase = 'stop'; this.arrived = true;
       if (this.player) who.say('The riders have reached their settlement! The tail rider stops beating you and you slow down…', 4);
@@ -1263,11 +1230,8 @@ class Ride {
     // the ropes; the tail rider far back, striking down at the tail.
     const sp = w.spine, n = sp.length, hi = Math.round(0.1 * (n - 1)), ti = Math.round(0.78 * (n - 1));
     const place = (p, i) => {
-      const a = sp[Math.max(0, i - 1)], b = sp[Math.min(n - 1, i + 1)];
-      p.x = sp[i].x; p.z = sp[i].z; p.y = sp[i].y + w.rad[i] * 0.95;
-      p.yaw = Math.atan2(a.x - b.x, a.z - b.z);
+      p.sitOn(w, i);
       p.mesh.root.position.set(p.x, p.y, p.z); p.mesh.root.rotation.y = p.yaw;
-      p.moving = 0;
     };
     place(this.hook, hi); place(this.tail, ti);
     this.hook.crouch = 0.35; this.hook.lean = -0.4;
@@ -1298,7 +1262,7 @@ class Ride {
     const sp = w.spine, n = sp.length;
     // Arrived, or close enough to walk the rest of the way: they're going home.
     const left = this.dest.home ? Math.hypot(this.dest.x - w.head.x, this.dest.z - w.head.z) : Infinity;
-    const there = this.dest.home && [...F.homes.values()].includes(this.dest.home) && (this.arrived || left < 800) ? this.dest.home : null;
+    const there = F.settled(this.dest.home) && (this.arrived || left < 800) ? this.dest.home : null;
     for (const [p, i, side] of [[this.hook, Math.round(0.1 * (n - 1)), 1], [this.tail, Math.round(0.78 * (n - 1)), -1]]) {
       const a = sp[Math.max(0, i - 1)], b = sp[Math.min(n - 1, i + 1)];
       let sx = -(a.z - b.z), sz = a.x - b.x; const sl = Math.hypot(sx, sz) || 1;
@@ -1309,7 +1273,7 @@ class Ride {
         const old = p.home; if (old && old.people) old.people = old.people.filter((q) => q !== p);
         p.home = there; there.people.push(p);
         p.mode = null; p.plan = []; p.goHome(true);
-      } else p.startFlee(F, { x: w.head.x, z: w.head.z, len: w.len, w });
+      } else p.startFlee(F, feel(w));
     }
     if (this.player) {
       who.ridden = null; who.unriddenT = 4;

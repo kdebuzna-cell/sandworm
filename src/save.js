@@ -5,7 +5,6 @@ import { bodyLength } from './player.js';
 
 const KEY = 'sandworm-save-v1';
 // Five save slots: slot 1 keeps the old key (so an older save shows up there).
-const SLOTS = 5;
 const keyOf = (slot) => (!slot || slot === 1 ? KEY : `${KEY}-s${slot}`);
 // Test pages (address ending ?nosave) never write a save, so testing can't overwrite yours.
 const NOSAVE = /[?&]nosave\b/.test(location.search);

@@ -9,18 +9,9 @@
 // Also the rocket itself (makeRocket).
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { paint } from './util.js';
 
 const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, metalness: 0.1, flatShading: true });
-const tm = new THREE.Matrix4(), tq = new THREE.Quaternion(), te = new THREE.Euler(), tp = new THREE.Vector3(), ts = new THREE.Vector3();
-function paint(list, geo, color, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0, sx = 1, sy = 1, sz = 1) {
-  const g = geo.index ? geo.toNonIndexed() : geo.clone();
-  for (const n of Object.keys(g.attributes)) if (n !== 'position' && n !== 'normal') g.deleteAttribute(n);
-  g.applyMatrix4(tm.compose(tp.set(x, y, z), tq.setFromEuler(te.set(rx, ry, rz)), ts.set(sx, sy, sz)));
-  const c = new THREE.Color(color), n = g.attributes.position.count, a = new Float32Array(n * 3);
-  for (let i = 0; i < n; i++) { a[i * 3] = c.r; a[i * 3 + 1] = c.g; a[i * 3 + 2] = c.b; }
-  g.setAttribute('color', new THREE.BufferAttribute(a, 3));
-  list.push(g);
-}
 const box = (L, c, w, h, d, x, y, z, rx = 0, ry = 0, rz = 0) => paint(L, new THREE.BoxGeometry(w, h, d), c, x, y, z, rx, ry, rz);
 const cyl = (L, c, r0, r1, h, seg, x, y, z, rx = 0, ry = 0, rz = 0) => paint(L, new THREE.CylinderGeometry(r0, r1, h, seg), c, x, y, z, rx, ry, rz);
 

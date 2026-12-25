@@ -76,9 +76,9 @@ export class ScalePanel {
     }
     const size = p.size || 0.24;
     if (p.stage === 'plankton' || p.stage === 'morph') {
-      return { len: size, h: size * 0.28, text: `${Math.round(size * 100)} cm`, draw: (g, x, s) => drawLarva(g, x, s, size) };
+      return { len: size, h: size * 0.28, text: `${Math.round(size * 100)} cm`, draw: (g, x, s) => drawSmall(g, x, s, size, 0.28, '#c98a3a') };
     }
-    return { len: size, h: size * 0.32, text: `${Math.round(size * 100)} cm`, draw: (g, x, s) => drawMaker(g, x, s, size) };
+    return { len: size, h: size * 0.32, text: `${Math.round(size * 100)} cm`, draw: (g, x, s) => drawSmall(g, x, s, size, 0.32, '#7a6150') };
   }
 
   update(p) {
@@ -225,15 +225,9 @@ function drawWorm(g, x, s, len, D) {
   g.fillRect(x + L - Math.max(1, h * 0.18), -h, Math.max(1, h * 0.18), h);   // the mouth end
 }
 
-function drawLarva(g, x, s, size) {
-  const L = Math.max(size * s, 1.5), h = Math.max(size * 0.28 * s, 1);
-  g.fillStyle = '#c98a3a';
-  g.beginPath(); g.ellipse(x + L / 2, -h / 2, L / 2, h / 2, 0, 0, Math.PI * 2); g.fill();
-}
-
-function drawMaker(g, x, s, size) {
-  const L = Math.max(size * s, 1.5), h = Math.max(size * 0.32 * s, 1);
-  g.fillStyle = '#7a6150';
+function drawSmall(g, x, s, size, k, color) {   // a larva or a sandling
+  const L = Math.max(size * s, 1.5), h = Math.max(size * k * s, 1);
+  g.fillStyle = color;
   g.beginPath(); g.ellipse(x + L / 2, -h / 2, L / 2, h / 2, 0, 0, Math.PI * 2); g.fill();
 }
 

@@ -54,7 +54,9 @@ export class Minimap {
     const now = performance.now();
     const pad = 1.25;   // a bit wider than the view, so turning never shows an edge
     if (!this.local || now - this.localT > 2500 || Math.hypot(cx - this.localX, cz - this.localZ) > span * 0.08) {
-      this.local = senseLocal(cx, cz, span * pad); this.localT = now; this.localX = cx; this.localZ = cz;
+      // Worked out a few rows a frame (all at once the first time), then swapped in.
+      const j = this.job || (this.job = { x: cx, z: cz, span: span * pad }), pic = senseLocal(j.x, j.z, j.span, 72, j, this.local ? 12 : 72);
+      if (pic) { this.local = pic; this.localT = now; this.localX = j.x; this.localZ = j.z; this.job = null; }
     }
     const k = SIZE / span, ox = (this.localX - cx) * k, oz = (this.localZ - cz) * k;
     const turn = yaw - Math.PI;   // facing north (−z) needs no turn
@@ -148,7 +150,7 @@ export class Minimap {
     const g = this.ctx, w = this.world;
     const round = !!(this.sense && this.player && this.player.placed);
     this.canvas.style.borderRadius = round ? '50%' : '8px';
-    if (this.sense && this.player && this.player.placed) { this.drawSense(this.player.x, this.player.z, this.player.yaw); return; }
+    if (round) { this.drawSense(this.player.x, this.player.z, this.player.yaw); return; }
     g.imageSmoothingEnabled = true;
     g.drawImage(this.bg, 0, 0, SIZE, SIZE);
 

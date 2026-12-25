@@ -11,11 +11,10 @@
 import * as THREE from 'three';
 import { groundAt } from './ecology.js';
 import { surfaceInfo } from './terrain.js';
+import { rnd, clamp } from './util.js';
 
 export const SURF_CD = 4;        // seconds before your worm can do it again
 export const SURF_TOP = 0.8;     // how far the head comes up out of the sand (in worm radii)
-const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
-const rnd = (a, b) => a + Math.random() * (b - a);
 const cDust = new THREE.Color('#c99a6c'), cDustDark = new THREE.Color('#a8774c');
 
 // Where it comes up: just ahead of the head. Deep enough sand needed for the curl.

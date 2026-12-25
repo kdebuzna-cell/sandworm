@@ -14,14 +14,12 @@ import { seisDepth } from './seisdepth.js';
 import { Builder } from './kit.js';
 import { food, graze } from './ecology.js';
 import { wormStorm } from './storm.js';
+import { rnd, clamp, angleTo, tubeGeo, wrapTube } from './util.js';
 
 const RINGS = 160, RAD = 24, HIST = 240;
 const UP = new THREE.Vector3(0, 1, 0), ZAXIS = new THREE.Vector3(0, 0, 1);
-const v1 = new THREE.Vector3(), v2 = new THREE.Vector3(), N = new THREE.Vector3(), B = new THREE.Vector3();
+const v1 = new THREE.Vector3(), v2 = new THREE.Vector3();
 const cw = Math.cos(WIND), sw = Math.sin(WIND);
-const rnd = (a, b) => a + Math.random() * (b - a);
-const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
-const angleTo = (a, b) => Math.atan2(Math.sin(b - a), Math.cos(b - a));
 const ground = (x, z) => surfaceInfo(x, z).surface;
 
 // A breach follows a smooth S-curve: pitch = P·sin(2π·d/T) over the climb
@@ -226,7 +224,7 @@ export function hideRidgeTilt(ang, segPhase, fade) {
 export const ridgeFade = (u) => THREE.MathUtils.smoothstep(u, 0.03, 0.1) * (1 - THREE.MathUtils.smoothstep(u, 0.7, 0.95));
 
 export const skinA = new THREE.Color('#a28d78'), skinB = new THREE.Color('#857463'), skinGroove = new THREE.Color('#4a3d33'), skinHead = new THREE.Color('#77685a');
-const cSandDark = new THREE.Color('#c46a35'), cSand = new THREE.Color('#e38a4c'), cSandLight = new THREE.Color('#f2a868'), cChurn = new THREE.Color('#a4572c');
+const cSandDark = new THREE.Color('#c46a35'), cSand = new THREE.Color('#e38a4c'), cSandLight = new THREE.Color('#f2a868'), cChurn = new THREE.Color('#a4572c'), cSheet = new THREE.Color();
 const dustA = new THREE.Color('#b8814f'), dustB = new THREE.Color('#8f6040'), dustPale = new THREE.Color('#e2b585');
 
 // ---------------------------------------------------------------- mouth
@@ -388,39 +386,59 @@ function buildMouth() {
 }
 
 // ---------------------------------------------------------------- sand heave
-// A patch of sand, draped on the terrain, that bulges up over a worm swimming
-// just under the surface. Uses the terrain's own material so it blends in.
+// A sheet of sand draped over the terrain, coloured and lit just as the ground
+// is (it uses the terrain's own material), so it blends in.
+class SandSheet {
+  constructor(scene, n, idx, material) {
+    const g = this.geo = new THREE.BufferGeometry();
+    const attr = (name, size) => { const a = new Float32Array(n * size); g.setAttribute(name, new THREE.BufferAttribute(a, size)); return a; };
+    this.pos = attr('position', 3); this.nor = attr('normal', 3); this.col = attr('color', 3); this.uv = attr('uv', 2); this.depth = attr('sandDepth', 1);
+    attr('rockness', 1);   // (none)
+    g.setIndex(idx);
+    this.mesh = new THREE.Mesh(g, material);
+    this.mesh.frustumCulled = false;
+    this.mesh.visible = false;
+    if (material) scene.add(this.mesh);
+  }
+  // Point k, on sand `depth` deep; churn: how freshly turned over it looks.
+  put(k, x, y, z, depth, churn) {
+    this.pos[k * 3] = x; this.pos[k * 3 + 1] = y; this.pos[k * 3 + 2] = z;
+    const tone = toneAt(x, z), c = cSheet;
+    if (tone < 0.5) c.copy(cSandDark).lerp(cSand, tone * 2); else c.copy(cSand).lerp(cSandLight, (tone - 0.5) * 2);
+    c.lerp(cChurn, churn).toArray(this.col, k * 3);
+    this.uv[k * 2] = (x * cw + z * sw) / 7; this.uv[k * 2 + 1] = (-x * sw + z * cw) / 7;
+    this.depth[k] = seisDepth(x, z, depth);
+  }
+  // All points put: work out the light, matching the terrain's slope shading.
+  finish() {
+    this.geo.computeVertexNormals();
+    const { nor, col } = this;
+    for (let k = 0; k < col.length; k += 3) {
+      const f = clamp((1 - nor[k + 1]) * 0.5, 0, 1);
+      col[k] += (cSandDark.r - col[k]) * f; col[k + 1] += (cSandDark.g - col[k + 1]) * f; col[k + 2] += (cSandDark.b - col[k + 2]) * f;
+    }
+    for (const n of ['position', 'color', 'uv', 'sandDepth']) this.geo.attributes[n].needsUpdate = true;
+  }
+}
+
+// A patch of sand that bulges up over a worm swimming just under the surface.
 const NA = 58, NW = 19;
-class Heave {
+class Heave extends SandSheet {
   constructor(scene, material) {
-    const n = NA * NW;
-    const g = new THREE.BufferGeometry();
-    this.pos = new Float32Array(n * 3); this.col = new Float32Array(n * 3);
-    this.uv = new Float32Array(n * 2); this.depth = new Float32Array(n); this.rock = new Float32Array(n);
-    g.setAttribute('position', new THREE.BufferAttribute(this.pos, 3));
-    g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(n * 3), 3));
-    g.setAttribute('color', new THREE.BufferAttribute(this.col, 3));
-    g.setAttribute('uv', new THREE.BufferAttribute(this.uv, 2));
-    g.setAttribute('sandDepth', new THREE.BufferAttribute(this.depth, 1));
-    g.setAttribute('rockness', new THREE.BufferAttribute(this.rock, 1));
     const idx = [];
     for (let a = 0; a < NA - 1; a++) for (let w = 0; w < NW - 1; w++) {
       const i = a * NW + w;
       idx.push(i, i + 1, i + NW, i + 1, i + NW + 1, i + NW);
     }
-    g.setIndex(idx);
-    this.geo = g;
-    this.mesh = new THREE.Mesh(g, material);
-    this.mesh.frustumCulled = false;
-    this.mesh.visible = false;
-    scene.add(this.mesh);
+    super(scene, NA * NW, idx, material);
   }
 
   update(worm, amount) {
     const D = worm.D, L = worm.L, H = D * 0.2 * amount;
     const s0 = -0.9 * D, s1 = Math.min(0.6 * L, 520);
     const fx = Math.sin(worm.yaw), fz = Math.cos(worm.yaw);
-    const c = new THREE.Color();
+    // With the head up out of the sand, the mound sits behind it, round the neck.
+    const sr = worm.surfaceRide(), back = (sr.ride + 0.5 * (sr.sink - sr.ride)) * (worm.emerge || 0);
     for (let a = 0; a < NA; a++) {
       const s = s0 + (a / (NA - 1)) * (s1 - s0);
       let px, pz, tx, tz;
@@ -430,39 +448,21 @@ class Heave {
         px = v1.x; pz = v1.z; tx = v2.x - v1.x; tz = v2.z - v1.z;
         const l = Math.hypot(tx, tz) || 1; tx /= l; tz /= l;
       }
-      // With the head up out of the sand, the mound sits behind it, round the neck.
-      const sr = worm.surfaceRide(), back = (sr.ride + 0.5 * (sr.sink - sr.ride)) * (worm.emerge || 0);
+      const endFade = THREE.MathUtils.smoothstep(a, 0, 4) * THREE.MathUtils.smoothstep(NA - 1 - a, 0, 10);
       const env = (s - back) < 0 ? Math.exp(-(((s - back) / (0.45 * D)) ** 2)) : Math.exp(-(s - back) / (0.22 * L)) + 0.5 * Math.exp(-(((s - back - 0.1 * D) / (0.35 * D)) ** 2));
       for (let w = 0; w < NW; w++) {
         const wv = ((w / (NW - 1)) * 2 - 1) * 1.5 * D;
         const x = px + tz * wv, z = pz - tx * wv;
         const info = surfaceInfo(x, z);
         const across = Math.exp(-((wv / (0.72 * D)) ** 2));
-        const k = a * NW + w;
         // Smooth mound whose margins dip 3 m under the real terrain, so it has no visible edge.
-        const endFade = THREE.MathUtils.smoothstep(a, 0, 4) * THREE.MathUtils.smoothstep(NA - 1 - a, 0, 10);
         // Over rock or thin sand the mound stays under the real ground, so rock is never covered.
         const sandFac = THREE.MathUtils.smoothstep(info.depth, 3, 30);
         const h = (H * env + 3) * across * endFade * sandFac - 3;
-        this.pos[k * 3] = x; this.pos[k * 3 + 1] = info.surface + h; this.pos[k * 3 + 2] = z;
-        const tone = toneAt(x, z);
-        if (tone < 0.5) c.copy(cSandDark).lerp(cSand, tone * 2); else c.copy(cSand).lerp(cSandLight, (tone - 0.5) * 2);
-        c.lerp(cChurn, clamp(env * across * amount * endFade, 0, 1) * 0.6);
-        this.col[k * 3] = c.r; this.col[k * 3 + 1] = c.g; this.col[k * 3 + 2] = c.b;
-        this.uv[k * 2] = (x * cw + z * sw) / 7; this.uv[k * 2 + 1] = (-x * sw + z * cw) / 7;
-        this.depth[k] = seisDepth(x, z, info.depth); this.rock[k] = 0;
+        this.put(a * NW + w, x, info.surface + h, z, info.depth, clamp(env * across * amount * endFade, 0, 1) * 0.6);
       }
     }
-    this.geo.computeVertexNormals();
-    // Match the terrain's slope shading.
-    const nor = this.geo.attributes.normal.array;
-    for (let k = 0; k < NA * NW; k++) {
-      const f = clamp((1 - nor[k * 3 + 1]) * 0.5, 0, 1);
-      this.col[k * 3] += (cSandDark.r - this.col[k * 3]) * f;
-      this.col[k * 3 + 1] += (cSandDark.g - this.col[k * 3 + 1]) * f;
-      this.col[k * 3 + 2] += (cSandDark.b - this.col[k * 3 + 2]) * f;
-    }
-    for (const n of ['position', 'color', 'uv', 'sandDepth']) this.geo.attributes[n].needsUpdate = true;
+    this.finish();
   }
 }
 
@@ -470,49 +470,31 @@ class Heave {
 // Sand banked up against the flanks of a worm swimming at the surface (yours
 // and the wild ones your size): a low ridge each side that climbs part way up
 // the body and slopes off into the dunes, so the worm looks like it's
-// ploughing through the sand rather than lying on it. Uses the terrain's own
-// material so it blends in; its outer edge dips just under the real ground,
+// ploughing through the sand rather than lying on it. Its outer edge dips just under the real ground,
 // and over rock or thin sand it stays under, so rock is never covered.
-let bermMaterial = null;
-export function setBermMaterial(m) { bermMaterial = m; }
+let bermMaterial = null;   // the terrain's (set by WormManager)
 const BERM_OFF = [0.5, 0.8, 1.1, 1.45, 1.9, 2.5];      // across: distance from the body's centre line, in radii
 const BERM_UP = [1, 0.97, 0.72, 0.36, 0.1, 0];          // how high the sand is there, as a share of the peak
 const BW = BERM_OFF.length;
 
-export class SideBerm {
+export class SideBerm extends SandSheet {
   constructor(scene, rings) {
-    this.scene = scene;
-    this.rows = Math.ceil(rings / 2);
-    const n = 2 * this.rows * BW;
-    const g = new THREE.BufferGeometry();
-    this.pos = new Float32Array(n * 3); this.col = new Float32Array(n * 3);
-    this.uv = new Float32Array(n * 2); this.depth = new Float32Array(n); this.rock = new Float32Array(n);
-    g.setAttribute('position', new THREE.BufferAttribute(this.pos, 3));
-    g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(n * 3), 3));
-    g.setAttribute('color', new THREE.BufferAttribute(this.col, 3));
-    g.setAttribute('uv', new THREE.BufferAttribute(this.uv, 2));
-    g.setAttribute('sandDepth', new THREE.BufferAttribute(this.depth, 1));
-    g.setAttribute('rockness', new THREE.BufferAttribute(this.rock, 1));
+    const rows = Math.ceil(rings / 2);
     const idx = [];
     for (let side = 0; side < 2; side++) {
-      const o = side * this.rows * BW;
-      for (let a = 0; a < this.rows - 1; a++) for (let w = 0; w < BW - 1; w++) {
+      const o = side * rows * BW;
+      for (let a = 0; a < rows - 1; a++) for (let w = 0; w < BW - 1; w++) {
         const i = o + a * BW + w;
         // wind both sides so the faces point up
         if (side === 1) idx.push(i, i + BW, i + 1, i + 1, i + BW, i + BW + 1);
         else idx.push(i, i + 1, i + BW, i + 1, i + BW + 1, i + BW);
       }
     }
-    g.setIndex(idx);
-    this.geo = g;
-    this.mesh = new THREE.Mesh(g, bermMaterial);
-    this.mesh.frustumCulled = false;
-    this.mesh.visible = false;
-    this.amount = 0;
-    if (bermMaterial) scene.add(this.mesh);
+    super(scene, 2 * rows * BW, idx, bermMaterial);
+    this.rows = rows; this.amount = 0;
   }
 
-  dispose() { this.scene.remove(this.mesh); this.geo.dispose(); }
+  dispose() { this.mesh.removeFromParent(); this.geo.dispose(); }
 
   // worm: { spine, rad, R }; on: at the surface (not deep, not flying).
   update(worm, on, dt) {
@@ -520,7 +502,7 @@ export class SideBerm {
     const show = this.amount > 0.01 && !!bermMaterial;
     this.mesh.visible = show;
     if (!show) return;
-    const sp = worm.spine, rad = worm.rad, N = sp.length, c = new THREE.Color();
+    const sp = worm.spine, rad = worm.rad, N = sp.length;
     for (let a = 0; a < this.rows; a++) {
       const i = Math.min(N - 1, a * 2), p = sp[i];
       const q = sp[Math.min(N - 1, i + 1)], o = sp[Math.max(0, i - 1)];
@@ -542,26 +524,11 @@ export class SideBerm {
           const e = Math.max(0.15, r * 0.12);
           const base = w < 2 ? Math.max(info.surface, gc) : info.surface;   // the inner edge sits on the sand under the body
           const h = (peak * BERM_UP[w] + e) * sandFac - e;
-          const k = (side * this.rows + a) * BW + w;
-          this.pos[k * 3] = x; this.pos[k * 3 + 1] = base + h; this.pos[k * 3 + 2] = z;
-          const tone = toneAt(x, z);
-          if (tone < 0.5) c.copy(cSandDark).lerp(cSand, tone * 2); else c.copy(cSand).lerp(cSandLight, (tone - 0.5) * 2);
-          c.lerp(cChurn, clamp(BERM_UP[w] * this.amount * along, 0, 1) * 0.35);
-          this.col[k * 3] = c.r; this.col[k * 3 + 1] = c.g; this.col[k * 3 + 2] = c.b;
-          this.uv[k * 2] = (x * cw + z * sw) / 7; this.uv[k * 2 + 1] = (-x * sw + z * cw) / 7;
-          this.depth[k] = seisDepth(x, z, info.depth); this.rock[k] = 0;
+          this.put((side * this.rows + a) * BW + w, x, base + h, z, info.depth, clamp(BERM_UP[w] * this.amount * along, 0, 1) * 0.35);
         }
       }
     }
-    this.geo.computeVertexNormals();
-    const nor = this.geo.attributes.normal.array, n = 2 * this.rows * BW;
-    for (let k = 0; k < n; k++) {
-      const f = clamp((1 - nor[k * 3 + 1]) * 0.5, 0, 1);
-      this.col[k * 3] += (cSandDark.r - this.col[k * 3]) * f;
-      this.col[k * 3 + 1] += (cSandDark.g - this.col[k * 3 + 1]) * f;
-      this.col[k * 3 + 2] += (cSandDark.b - this.col[k * 3 + 2]) * f;
-    }
-    for (const nm of ['position', 'color', 'uv', 'sandDepth']) this.geo.attributes[nm].needsUpdate = true;
+    this.finish();
   }
 }
 
@@ -586,11 +553,9 @@ export class Worm {
     this.phase = null; this.heave = 0; this.sinceBreach = 999;
     this.hunt = null; this.goal = null; this.huntTime = 0; this.retreat = 0; this.cooldown = rnd(10, 40);
     this.above = new Uint8Array(RINGS); this.ringGround = new Float32Array(RINGS);
-    this.emitAcc = 0;
 
     // Body tube.
     const n = RINGS * (RAD + 1);
-    const g = new THREE.BufferGeometry();
     this.bpos = new Float32Array(n * 3); this.bnor = new Float32Array(n * 3);
     const col = new Float32Array(n * 3), uv = new Float32Array(n * 2);
     this.rad = new Float32Array(RINGS);
@@ -621,17 +586,7 @@ export class Worm {
         this.tilt[k] = hideRidgeTilt(ang, ph, fade);
       }
     }
-    const idx = [];
-    for (let i = 0; i < RINGS - 1; i++) for (let j = 0; j < RAD; j++) {
-      const a = i * (RAD + 1) + j, b2 = a + RAD + 1;
-      idx.push(a, b2, a + 1, a + 1, b2, b2 + 1);
-    }
-    g.setIndex(idx);
-    g.setAttribute('position', new THREE.BufferAttribute(this.bpos, 3).setUsage(THREE.DynamicDrawUsage));
-    g.setAttribute('normal', new THREE.BufferAttribute(this.bnor, 3).setUsage(THREE.DynamicDrawUsage));
-    g.setAttribute('color', new THREE.BufferAttribute(col, 3));
-    g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
-    this.geo = g;
+    const g = this.geo = tubeGeo(RINGS, RAD, this.bpos, this.bnor, col, uv);
     this.body = new THREE.Mesh(g, skinMat);
     this.ghost = new THREE.Mesh(g, ghostMat);
     this.ghost.renderOrder = 20;
@@ -648,17 +603,18 @@ export class Worm {
   // ---- threat interface (gunships shoot at worms that are near the surface)
   get alive() { return !this.dormant && (this.state === 'surface' || this.state === 'breach') && this.retreat <= 0; }
 
-  // While you're a grown worm, each giant lives as a rival worm like you
-  // (rivals.js), and this body sleeps, hidden. It wakes, out of sight, only to
-  // go for a working harvester, then hands back.
+  get meshes() { return [this.body, this.ghost, this.mouth, this.heaveMesh.mesh, this.berm.mesh]; }
   // Gone for good (multiplayer: a friend's giants, once they leave).
   remove() {
     this.sleep();
-    for (const m of [this.body, this.ghost, this.mouth, this.heaveMesh.mesh, this.berm.mesh]) if (m.parent) m.parent.remove(m);
+    for (const m of this.meshes) m.removeFromParent();
   }
+  // While you're a grown worm, each giant lives as a rival worm like you
+  // (rivals.js), and this body sleeps, hidden. It wakes, out of sight, only to
+  // go for a working harvester, then hands back.
   sleep() {
     this.dormant = true; this.hunt = null; this.goal = null;
-    for (const m of [this.body, this.ghost, this.mouth, this.heaveMesh.mesh, this.berm.mesh]) m.visible = false;
+    for (const m of this.meshes) m.visible = false;
   }
   wake(x, z, yaw) {
     const hunt = this.hunt, aim = this.aimOff;
@@ -797,14 +753,13 @@ export class Worm {
 
     // ---- decide where to go
     let wantYaw = this.yaw, wantSpeed = 22 + D * 0.08;
-    const target = this.hunt ? this.hunt.hvPos : this.goal;
     if (this.hunt) {
       const c = this.hunt;
       this.huntTime += dt;
       const valid = !c.removed && !c.lost && !c.attached && (c.harvesterMode === 'harvest' || c.harvesterMode === 'ground');
       const dist = Math.hypot(c.hvPos.x - this.head.x, c.hvPos.z - this.head.z);
       if (!valid || this.huntTime > 80) {
-        if (valid === false && dist < 450 && this.state !== 'breach') this.startBreach();   // lunges at the empty spot
+        if (!valid && dist < 450 && this.state !== 'breach') this.startBreach();   // lunges at the empty spot
         this.hunt = null; this.cooldown = rnd(40, 90);
       }
     }
@@ -820,9 +775,8 @@ export class Worm {
         this.attackShape = this.attackShape || this.breachShape(!!this.hunt || Math.random() < 0.5);
         const { lead } = this.planClimb(this.attackShape);
         if (dist <= lead + this.speed * 0.1 && Math.abs(angleTo(this.yaw, wantYaw)) < 0.35) {
-          if (this.startBreach(this.hunt, this.attackShape)) this.goal = null;
-          else if (this.goal) this.goal = null;
-          this.attackShape = null;
+          this.startBreach(this.hunt, this.attackShape);
+          this.goal = this.attackShape = null;
         } else if (dist < lead * 0.6) {
           // Overshot or too close to line up: swing round for another pass.
           this.attackShape = null;
@@ -1050,33 +1004,11 @@ export class Worm {
         for (let i = 1; i <= last; i++) { const cur = sp[i].y; sp[i].y = (prev + 2 * cur + sp[i + 1].y) * 0.25; prev = cur; }
       }
     }
-    N.copy(UP);
+    wrapTube(this, RAD, this.yaw, 1e-8);
+    // Which rings are above the sand.
     for (let i = 0; i < RINGS; i++) {
-      const T = v1.subVectors(sp[Math.max(i - 1, 0)], sp[Math.min(i + 1, RINGS - 1)]);
-      if (T.lengthSq() < 1e-8) T.set(Math.sin(this.yaw), 0, Math.cos(this.yaw)); else T.normalize();
-      N.addScaledVector(T, -N.dot(T));
-      if (N.lengthSq() < 1e-6) N.set(1, 0, 0).addScaledVector(T, -T.x);
-      N.normalize();
-      B.crossVectors(T, N);
-      const r = this.rad[i], p = sp[i];
-      for (let j = 0; j <= RAD; j++) {
-        const a = (j / RAD) * Math.PI * 2, c = Math.cos(a), s = Math.sin(a);
-        const nx = c * N.x + s * B.x, ny = c * N.y + s * B.y, nz = c * N.z + s * B.z;
-        const kk = i * (RAD + 1) + j, k = kk * 3, rr = r * this.rough[kk];
-        this.bpos[k] = p.x + nx * rr; this.bpos[k + 1] = p.y + ny * rr; this.bpos[k + 2] = p.z + nz * rr;
-        // the ridge's flanks face a little sideways, so light picks it out
-        const tl = this.tilt[kk], mx = nx + tl * (c * B.x - s * N.x), my = ny + tl * (c * B.y - s * N.y), mz = nz + tl * (c * B.z - s * N.z);
-        const ml = 1 / Math.hypot(mx, my, mz);
-        this.bnor[k] = mx * ml; this.bnor[k + 1] = my * ml; this.bnor[k + 2] = mz * ml;
-      }
-      if (trackGround) {
-        const gy = ground(p.x, p.z);
-        this.ringGround[i] = gy;
-        this.above[i] = p.y + r * 0.6 > gy ? 1 : 0;
-      } else this.above[i] = 0;
+      this.above[i] = trackGround && sp[i].y + this.rad[i] * 0.6 > (this.ringGround[i] = ground(sp[i].x, sp[i].z)) ? 1 : 0;
     }
-    this.geo.attributes.position.needsUpdate = true;
-    this.geo.attributes.normal.needsUpdate = true;
   }
 
   // Big burst of sand where the head breaks the surface or dives back in.
@@ -1149,7 +1081,7 @@ export class WormManager {
   constructor(world, terrainMaterial, sizes = GIANT_SIZES) {
     this.world = world;
     this.terrainMaterial = terrainMaterial;
-    setBermMaterial(terrainMaterial);
+    bermMaterial = terrainMaterial;
     this.sand = world.sand;
     this.list = sizes.map((D) => new Worm(this, D));
     this.checkTimer = 0;

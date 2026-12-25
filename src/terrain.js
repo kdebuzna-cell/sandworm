@@ -8,7 +8,7 @@
 
 import { makeNoise2D, fbm, ridged } from './noise.js';
 
-export const WORLD_SIZE = 46592;          // 46.6 km square (8x the original 16.4 km map)
+const WORLD_SIZE = 46592;          // 46.6 km square (8x the original 16.4 km map)
 export const HALF = WORLD_SIZE / 2;
 export const CHUNK = 256;                 // metres per terrain chunk
 export const WIND = 0.42;                 // prevailing wind direction (radians)
@@ -17,13 +17,15 @@ export const WIND = 0.42;                 // prevailing wind direction (radians)
 // BASE.h; around it the rock drops away in cliffs and the dunes are kept low.
 export const BASE = { x: 3200, z: -2600, r: 1600, h: 62 };   // r was 640: made 2.5x wider for more harvester pads
 const baseDist = (x, z) => Math.hypot(x - BASE.x, z - BASE.z);
+const nearBase = (x, z, r) => Math.abs(x - BASE.x) < r && Math.abs(z - BASE.z) < r;   // (a quick first look, before the exact distance)
 
 const query = typeof location !== 'undefined' ? new URLSearchParams(location.search) : null;
 export const SEED = parseInt((query && query.get('seed')) || '1337', 10);
 
 let s = SEED;
 const n = () => makeNoise2D(s++);
-const nReg = n(), nWarp = n(), nAmp = n(), nAlong = n(), nWarp2 = n(), nSm = n();
+const nReg = n(), nWarp = n(), nAmp = n();
+s += 3;   // (three seeds no longer used: skipped, so the noises after them keep theirs)
 const nBed = n(), nProv = n(), nRidge = n(), nIns = n(), nDet = n(), nTone = n();
 const nRidgeA = n(), nRidgeB = n(), nWarpA = n(), nWarpB = n(), nTone2 = n();
 const nVal1 = n(), nVal2 = n(), nValW = n();   // (added last, so the older noises keep their seeds)
@@ -75,7 +77,7 @@ export function sandHeight(x, z) {
   let h = regional + A * r1 + arms + corridor - 15;
 
   // Keep dunes below the stronghold's cliff tops so they don't bury it.
-  const bd = baseDist(x, z);
+  const bd = nearBase(x, z, BASE.r + 500) ? baseDist(x, z) : Infinity;
   if (bd < BASE.r + 500) {
     const w = smoothstep(BASE.r + 500, BASE.r + 80, bd);
     h += (Math.min(h, BASE.h - 30) - h) * w;
@@ -92,19 +94,22 @@ function terrace(h, step, flat) {
 }
 
 const DEEP_FROM = -30;   // rock deeper than this (m) gets pushed further down…
-const DEEPEN = 2.5;
+const DEEPEN = 2.5;      // …by this many times how far below DEEP_FROM it was
 const V3S = 300, V3A = 0.08, V3B = 0.16;   // spacing and width of the third network of passes
-const VALLEY_FLOOR = -60;   // the rock floor of the valleys cut through rock (m): well under the sand      // …by this many times how far below DEEP_FROM it was
+const VALLEY_FLOOR = -60;   // the rock floor of the valleys cut through rock (m): well under the sand
 
 let lastBig = -100;
 export function bedrockHeight(x, z) {
+  // The stronghold's mesa: perfectly flat on top.
+  const bd = nearBase(x, z, BASE.r + 220) ? baseDist(x, z) : Infinity;
+  if (bd <= BASE.r) { lastBig = -100; return BASE.h; }
+
   // Deep basement: ~110–190 m below the dune field (before deepening, below).
   let b = -140 + 40 * fbm(nBed, x / 2600, z / 2600, 3);
 
   // Rock provinces: regions where buried ridges climb toward the surface.
   const prov = smoothstep(-0.2, 0.3, fbm(nProv, x / 4600, z / 4600, 3));
-  const r = ridged(nRidge, x / 950, z / 950, 4);
-  b += prov * Math.pow(r, 1.8) * 290;
+  if (prov > 0) b += prov * Math.pow(ridged(nRidge, x / 950, z / 950, 4), 1.8) * 290;
 
   // Scattered inselbergs: lone rock towers, some buried, some breaking the surface.
   const ins = clamp((nIns(x / 560, z / 560) - 0.3) / 0.7, 0, 1);
@@ -117,16 +122,20 @@ export function bedrockHeight(x, z) {
   // Valleys: two networks of winding sand-floored passes (where a noise field
   // crosses zero) cut through the rock, so a ridge or a cluster of
   // inselbergs rarely walls you off for long: there's a way through nearby.
-  const vw = 260 * nValW(x / 1500, z / 1500);
-  const v1 = Math.abs(nVal1((x + vw) / 950, (z - vw) / 950));
-  const v2 = Math.abs(nVal2((x - vw) / 650 + 17, (z + vw) / 650 - 9));
-  // A third, closer-set network of narrower passes breaks up the long walls
-  // the first two miss: solid rock rarely runs more than a few hundred metres.
-  const vw3 = 120 * nVal3W(x / 700, z / 700);
-  const v3 = Math.abs(nVal3((x + vw3) / V3S - 31, (z - vw3) / V3S + 5));
-  const cut = Math.max(1 - smoothstep(0.05, 0.14, v1), 1 - smoothstep(0.04, 0.11, v2), 1 - smoothstep(V3A, V3B, v3));
-  if (cut > 0 && b > VALLEY_FLOOR) b -= (b - VALLEY_FLOOR) * cut;
-  if (cut > 0 && big > VALLEY_FLOOR) big -= (big - VALLEY_FLOOR) * cut;
+  // (Only rock higher than the valley floor can be cut, so most of the deep
+  // sand needs none of this worked out.)
+  if (b > VALLEY_FLOOR || big > VALLEY_FLOOR) {
+    const vw = 260 * nValW(x / 1500, z / 1500);
+    const v1 = Math.abs(nVal1((x + vw) / 950, (z - vw) / 950));
+    const v2 = Math.abs(nVal2((x - vw) / 650 + 17, (z + vw) / 650 - 9));
+    // A third, closer-set network of narrower passes breaks up the long walls
+    // the first two miss: solid rock rarely runs more than a few hundred metres.
+    const vw3 = 120 * nVal3W(x / 700, z / 700);
+    const v3 = Math.abs(nVal3((x + vw3) / V3S - 31, (z - vw3) / V3S + 5));
+    const cut = Math.max(1 - smoothstep(0.05, 0.14, v1), 1 - smoothstep(0.04, 0.11, v2), 1 - smoothstep(V3A, V3B, v3));
+    if (b > VALLEY_FLOOR) b -= (b - VALLEY_FLOOR) * cut;
+    if (big > VALLEY_FLOOR) big -= (big - VALLEY_FLOOR) * cut;
+  }
   lastBig = big;
 
   // Deepen the sand sea so the biggest worms can still dive: rock that lies
@@ -136,11 +145,8 @@ export function bedrockHeight(x, z) {
   const under = DEEP_FROM - b;
   if (under > 0) b -= DEEPEN * under * smoothstep(0, 60, under);
 
-  // Stronghold mesa: perfectly flat top, steep stepped cliffs.
-  const bd = baseDist(x, z);
-  if (bd < BASE.r + 220) lastBig = -100;   // (the mesa keeps whatever sand it has)
-  if (bd <= BASE.r) return BASE.h;
-  if (bd < BASE.r + 220) b = Math.max(b, terrace(BASE.h - (bd - BASE.r) * 1.6, 8, 0.55));
+  // Round the mesa: steep stepped cliffs (and it keeps whatever sand it has).
+  if (bd < BASE.r + 220) { lastBig = -100; b = Math.max(b, terrace(BASE.h - (bd - BASE.r) * 1.6, 8, 0.55)); }
   return b;
 }
 
@@ -158,7 +164,6 @@ export function toneAt(x, z) {
 // crags: as they rise from -10 to 15 m the rock comes up through the sand, and
 // above that it's bare rock. Returns the rock height to use.
 const RU = { lo: -10, hi: 15 };
-bedrockHeight.RU = RU;
 const rockUnder = (sand, bed) => {
   if (sand <= bed) return bed;
   const t = Math.min(1, Math.max(0, (lastBig - RU.lo) / (RU.hi - RU.lo))), w = t * t * (3 - 2 * t);

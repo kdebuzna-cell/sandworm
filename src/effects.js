@@ -205,6 +205,7 @@ export class Shadows {
   }
   update() {
     for (const s of this.list) {
+      if (!(s.mesh.visible = s.object.visible)) continue;
       const p = s.object.position;
       const ground = surfaceInfo(p.x, p.z).surface;
       const h = Math.max(0, p.y - ground);
@@ -213,7 +214,6 @@ export class Shadows {
       s.mesh.scale.set(r, 1, r * 1.1);
       s.mesh.rotation.y = s.object.rotation.y;
       s.mesh.material.opacity = s.strength * THREE.MathUtils.clamp(1 - h / 900, 0.12, 1);
-      s.mesh.visible = s.object.visible;
     }
   }
 }
