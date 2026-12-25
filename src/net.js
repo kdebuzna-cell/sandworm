@@ -7,28 +7,25 @@
 // sends everyone the whole list. Everyone draws the others' worms, with a
 // name tag, and shows them on the map.
 //
-// The wild worms (giants too) live in the host's game: the host keeps them
-// living round every player and sends each guest the ones near them five
-// times a second; the guest draws those instead of making its own. (Each
-// player's own mate and young stay in their own game. For now guests can't
-// fight, eat or court the host's worms, and harvesters aren't shared yet.)
+// Every player's game runs the wild worms (giants too) nearest that player,
+// just as when playing alone, and sends the others the ones near them five
+// times a second to draw. A worm nearer another player, or one another
+// player goes for, is handed to their game (rivals.js netStep). So everyone
+// can do everything, whoever hosts. (Harvesters, folk and pits aren't
+// shared: each player has their own.)
 // Two players of opposite sexes can court each other: both dance (K) close
 // together and they mate, as with a wild worm (see Mating.playerPair).
-// Everyone gets what one player gets alone: the same number of wild worms
-// round them, and their own set of giants out in the desert.
 import * as THREE from 'three';
 import { SmallWorm, bodyLength, paintScars } from './player.js';
 import { groundAt } from './ecology.js';
 import { geneTint } from './genes.js';
 
 const PEER_LIB = 'https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js';
-const PREFIX = 'sndwrm-v1-';
+const PREFIX = 'sndwrm-v2-';   // (v2: every player's game runs the wild worms near them; older versions can't join)
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const SEND_EVERY = 0.1;     // seconds between updates
 const MAX_PLAYERS = 8;
 const STALE = 12;           // seconds without news before a player is dropped
-const WILD_EVERY = 0.2;     // host: seconds between wild-worm updates to each guest
-const WILD_RANGE = 3200;    // host: how far round a guest it sends wild worms
 
 const r2 = (v) => Math.round(v * 100) / 100;
 export const cleanName = (s) => String(s || '').replace(/[^\p{L}\p{N} _\-]/gu, '').trim().slice(0, 14) || 'Worm';
@@ -159,7 +156,7 @@ export class Net {
     this.hostConn = null;                        // guest: the connection to the host
     this.players = new Map();                    // host: id -> { name, s, t }
     this.avatars = new Map();                    // id -> Avatar (everyone but you)
-    this.sendT = 0; this.wildT = 0; this.status = ''; this.onChange = null;
+    this.sendT = 0; this.status = ''; this.onChange = null;
     // If this tab stops drawing frames (it's in the background), keep the
     // messages flowing anyway, so a host in another tab doesn't freeze everyone.
     this.lastFrame = 0;
@@ -205,7 +202,7 @@ export class Net {
       const fail = (why) => { if (done) return; done = true; this.leave(); this.changed(why); resolve(false); };
       const timer = setTimeout(() => fail(`No answer from room ${code}. Check the code, and that the host is still in the game.`), 15000);
       peer.on('error', (e) => {
-        if (e.type === 'peer-unavailable') { clearTimeout(timer); fail(`There's no room ${code} right now. Check the code with the host.`); }
+        if (e.type === 'peer-unavailable') { clearTimeout(timer); fail(`There's no room ${code} right now. Check the code, and that you and the host both have the newest version (reload the page).`); }
         else if (!done) { clearTimeout(timer); fail(`Couldn't connect: ${e.type || e.message}`); }
         else this.peerError(e);
       });
@@ -234,7 +231,7 @@ export class Net {
     for (const a of this.avatars.values()) a.dispose();
     this.avatars.clear(); this.players.clear();
     const R = this.world.rivals;
-    if (R) { R.exitRemote(); for (const id of R.seededFor) R.dropGiantsOf(id); R.others = null; R.seededFor.clear(); }
+    if (R && R.netLeft) R.netLeft();
     this.changed('');
   }
 
@@ -272,7 +269,6 @@ export class Net {
     const p = this.players.get(id), c = this.conns.get(id);
     if (c) try { c.close(); } catch (e) { /* gone */ }
     this.conns.delete(id); this.players.delete(id);
-    if (this.world.rivals) { this.world.rivals.seededFor.delete(id); this.world.rivals.dropGiantsOf(id); }
     const a = this.avatars.get(id); if (a) { a.dispose(); this.avatars.delete(id); }
     if (p) this.player.say(`${p.name} left your desert.`, 4);
     this.changed();
@@ -284,7 +280,6 @@ export class Net {
     if (m.t === 'welcome') this.myId = m.id;
     else if (m.t === 'full') { this.leave(); this.changed(`That room is full (${MAX_PLAYERS} players).`); }
     else if (m.t === 'msg' && m.m && typeof m.m === 'object') this.fromPlayer(String(m.from), m.m);
-    else if (m.t === 'wild' && Array.isArray(m.list) && this.world.rivals) { this.world.rivals.enterRemote(); this.world.rivals.remoteSee(m.list); }
     else if (m.t === 'all' && Array.isArray(m.list)) {
       const now = performance.now() / 1000, seen = new Set();
       for (const e of m.list) {
@@ -302,7 +297,12 @@ export class Net {
   }
   fromPlayer(from, m) {
     if (!this.avatars.has(from)) return;   // only players you can see
-    if (m.k === 'mate') { if (this.world.mating) this.world.mating.fromPlayer(from, m); }
+    const R = this.world.rivals;
+    if (m.k === 'wild') { if (R && Array.isArray(m.list)) R.remoteSee(m.list, from); }   // the wild worms their game runs, near you
+    else if (m.k === 'give') { if (R) R.receive(from, m); }
+    else if (m.k === 'want') { if (R) R.wanted(this, from, m.u); }
+    else if (['femWatch'].includes(m.k)) { if (this.world.mating) this.world.mating.toldWatching(from); }
+    else if (m.k === 'mate') { if (this.world.mating) this.world.mating.fromPlayer(from, m); }
     else if (['kids', 'claim', 'kidOK', 'kidNo'].includes(m.k)) { if (this.world.brood && this.world.brood.fromPlayer) this.world.brood.fromPlayer(from, m, this.avatars.get(from).name); }   // young shared by two player parents
     else if (['lands', 'siege', 'siegeEnd', 'siegeDone', 'landYours'].includes(m.k)) { if (this.world.lands && this.world.lands.fromPlayer) this.world.lands.fromPlayer(from, m); }   // the lands they hold (lands.js)
     else if (this.world.pvp) this.world.pvp.fromPlayer(from, m);
@@ -358,36 +358,9 @@ export class Net {
         for (const c of this.conns.values()) if (c.open) c.send({ t: 'all', list });
       }
     }
-    // Hosting: the wild worms live round your guests too, and each guest gets the ones near them.
-    const R = this.world.rivals;
-    if (this.mode === 'host' && R) {
-      if (!R.others) R.others = () => this.guestWorms();
-      this.wildT -= dt;
-      if (this.wildT <= 0) {
-        this.wildT = WILD_EVERY;
-        for (const [id, c] of this.conns) {
-          const p = this.players.get(id);
-          if (!c.open || !p) continue;
-          const s = p.s, sent = p.sent || (p.sent = new Map());
-          const list = s && s.st === 'worm' && s.h ? R.wildNear(s.h[0], s.h[2], WILD_RANGE, sent) : [];
-          // (Forget what they no longer see, so its colour and scars go again when it's back.)
-          const ids = new Set(list.map((e) => e.i));
-          for (const k of sent.keys()) if (!ids.has(k)) sent.delete(k);
-          c.send({ t: 'wild', list });
-        }
-      }
-    }
+    // The wild worms: yours near them, theirs near you.
+    if (this.world.rivals) this.world.rivals.netStep(dt, this);
     for (const a of this.avatars.values()) a.update(dt, now);
-  }
-
-  // Hosting: your guests' worms (wild worms live round them too).
-  guestWorms() {
-    const out = [];
-    for (const [id, p] of this.players) {
-      const s = p.s;
-      if (s && s.st === 'worm' && s.h && s.L > 0 && Number.isFinite(s.h[0]) && Number.isFinite(s.h[2])) out.push({ id, x: s.h[0], z: s.h[2], L: s.L });
-    }
-    return out;
   }
 
   // A line for the HUD: who's here, and where.

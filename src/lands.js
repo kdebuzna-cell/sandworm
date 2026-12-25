@@ -176,7 +176,7 @@ export class Lands {
     this.tell(dt);
     if (!this.on) { this.holder = null; this.inv = null; this.siege = null; return; }
     if (this.online) this.takeOver(dt); else { this.siege = null; this.sieges.clear(); }
-    if (!this.guest) this.invasion(dt); else this.inv = null;
+    this.invasion(dt);
     if ((this.t -= dt) > 0) return;
     this.t = 1;
     const P = this.player, R = this.world.rivals, h = P.worm.head, k = this.at(h.x, h.z), e = R.engaged;
