@@ -99,7 +99,7 @@ export class PvP {
   send(o, f, kind, n, yaw, kick) {
     const h = this.player.worm.head;
     f.lastHit = this.t; if (!f.log) f.log = { taken: 0, hits: [] };
-    this.net.sendTo(o.id, { k: 'hit', kind, n, yaw, kick, hx: h.x, hz: h.z });
+    this.net.sendTo(o.id, { k: 'hit', kind, n: n * this.player.tk('strong'), yaw, kick, hx: h.x, hz: h.z });
   }
 
   // A blow on your worm, from player `id`.
