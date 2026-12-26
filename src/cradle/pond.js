@@ -50,7 +50,17 @@ function waterMaterial(env, uLevel, flow) {
     s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\n' + (flow ? 'uniform float uTime;' : GLSL + BANK + 'attribute float aOut, aFill;') + (flow ? 'attribute float aRise, aCut; ' : '') + 'varying float vCut; attribute float aBed; attribute vec2 aFlow; uniform float uFlow; varying float vDeep; varying vec2 vP; uniform float uLevel;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nfloat top = ' + (flow ? 'max(uLevel, aRise)' : 'uLevel') + '; vCut = ' + (flow ? 'aCut' : '1.4 - 1.5 * smoothstep(0.3, 0.9, aFill) - aOut') + '; vDeep = top - ' + (flow ? 'aBed' : 'bankAt(aBed, aOut, aFill, position.xz)') + '; vP = aFlow - vec2(0.0, uTime * uFlow); transformed.y = top - 0.02 * step(0.01, uFlow);');
     s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\n' + GLSL + `varying float vDeep, vCut; varying vec2 vP;
-      float wv(vec2 p) { return vnoise(p * 1.6 + uTime * vec2(0.35, 0.2)) * 0.5 + vnoise(p * 3.7 - uTime * vec2(0.3, 0.5)) * 0.3 + vnoise(p * 9.0 + uTime * 0.8) * 0.12; }`)
+      float wv(vec2 p) { return vnoise(p * 1.6 + uTime * vec2(0.35, 0.2)) * 0.5 + vnoise(p * 3.7 - uTime * vec2(0.3, 0.5)) * 0.3 + vnoise(p * 9.0 + uTime * 0.8) * 0.12; }
+      // The small life that shines at night: soft threads that curl and drift (x), and round sparks among them that come and go (y). Every layer is turned and bent, so the noise's own squares never show.
+      const mat2 TURN = mat2(0.8, 0.6, -0.6, 0.8);
+      float soft(vec2 p) { float s = 0.0, a = 0.53; for (int i = 0; i < 3; i++) { s += a * vnoise(p); p = TURN * p * 2.03 + 17.0; a *= 0.5; } return s; }
+      vec2 shine(vec2 p) {
+        vec2 q = p + 0.9 * vec2(vnoise(p * 0.9 + uTime * 0.06), vnoise(TURN * p * 0.9 - uTime * 0.05 + 40.0));
+        float n = soft(q * 1.1 + uTime * vec2(0.05, 0.03)), th = 1.0 - abs(2.0 * n - 0.93) * 3.2, wide = smoothstep(0.3, 0.75, vnoise(p * 0.45 - uTime * 0.04 + 9.0));
+        vec2 c = TURN * p * 3.4 + 0.5 * vec2(vnoise(p * 1.7), vnoise(p * 1.7 + 50.0)), i = floor(c), o = fract(c) - 0.5; float h = hash2(i), a = h * 6.283 + uTime * 0.4, px = max(fwidth(c.x), fwidth(c.y));
+        float d = length(o - 0.62 * (vec2(fract(h * 91.7), fract(h * 57.3)) - 0.5) - 0.05 * vec2(cos(a), sin(a))), r = 0.06 + 0.08 * fract(h * 37.0);
+        float sp = smoothstep(r, 0.0, d) * step(0.4, h) * pow(0.5 + 0.5 * sin(uTime * (0.6 + h) + h * 50.0), 2.0) * smoothstep(0.7, 0.25, px);
+        return vec2(pow(max(th, 0.0), 2.0) * (0.25 + 0.75 * wide), sp * (0.35 + 0.65 * wide)); }`)
       .replace('#include <color_fragment>', `
         if (vDeep < 0.0 || vCut < 0.0) discard;
         vec3 deep = mix(vec3(0.10, 0.17, 0.07), vec3(0.012, 0.055, 0.045), smoothstep(0.1, 1.6, vDeep));
@@ -60,8 +70,8 @@ function waterMaterial(env, uLevel, flow) {
         { float e = 0.06, h = wv(vP), calm = 0.75 / (1.0 + pow(length(vViewPosition) * 0.035, 2.0)); vec3 wn = normalize(vec3((h - wv(vP + vec2(e, 0.0))) * calm, 1.0, (h - wv(vP + vec2(0.0, e))) * calm));
           normal = normalize((viewMatrix * vec4(wn, 0.0)).xyz); }`)
       .replace('#include <emissivemap_fragment>', `
-        if (uNight > 0.0) { float k = vnoise(vP * 1.9 + uTime * vec2(0.25, 0.1)), sp = pow(vnoise(vP * 6.5 - uTime * 0.35), 5.0);   // small life shimmering along the edge
-          totalEmissiveRadiance += mix(vec3(0.02, 0.45, 1.0), vec3(0.05, 1.0, 0.6), k) * uNight * (smoothstep(0.7, 0.0, vDeep) * (0.12 + 0.8 * k * k) + sp * 1.3 * smoothstep(2.2, 0.2, vDeep)); }`);
+        if (uNight > 0.0) { float k = vnoise(vP * 0.8 + uTime * vec2(0.08, 0.03)), rim = smoothstep(0.7, 0.0, vDeep); vec2 g = vDeep < 2.4 ? shine(vP) : vec2(0.0);   // brightest along the edge, none far out
+          totalEmissiveRadiance += mix(vec3(0.02, 0.45, 1.0), vec3(0.05, 1.0, 0.6), smoothstep(0.25, 0.75, k)) * uNight * (rim * (0.1 + 0.45 * k * k) + (g.x * 0.42 + g.y * 1.5) * smoothstep(2.2, 0.2, vDeep)); }`);
   };
   mat.customProgramCacheKey = () => 'water' + (flow ? 1 : 0);
   return mat;
