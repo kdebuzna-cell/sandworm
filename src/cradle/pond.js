@@ -185,8 +185,12 @@ export class Friends {
   }
   add(x, z, mine) { if (this.list.length >= MOST) return null; for (let i = 0, p = { x, z }; i < 12 && atBank(p) && bank.rd < EDGE; i++) { x = p.x += bank.x * 0.5; z = p.z += bank.z * 0.5; }   // (never hatched in the water)
     const f = { x, z, hx: x, hz: z, yaw: rnd(0, TAU), v: 0, s: rnd(0.42, 0.62), ph: rnd(0, 9), with: mine, off: rnd(0, TAU), far: rnd(1, 2.6), t: rnd(0, 4), tx: x, tz: z, seg: -1, pop: mine ? 0 : 1 }; this.list.push(f); return f; }
-  // They crawl together into you (binding into a worm): how many are still on their way.
-  gather(you, t) { this.list = this.list.filter((f) => !f.with || (Math.hypot(f.x - you.x, f.z - you.z) > 0.9 && t < 1)); while (this.list.length < this.wild) this.add(1e6, 1e6, false); return this.list.filter((f) => f.with).length; }
+  // Binding into a worm: everyone with you gets a place in her body, those nearest the head end the ones nearest the head. at(s, side): that place on the ground, u: how far back along her it is (0 … 1).
+  lineUp(at, n) {
+    const l = this.list.filter((f) => f.with), a = at(0, 0), b = at(1, 0), dx = b.x - a.x, dz = b.z - a.z; l.sort((p, q) => (p.x - q.x) * dx + (p.z - q.z) * dz);
+    l.forEach((f, i) => { const u = Math.min(0.97, (i + 0.5) / l.length), p = at(u, [0, 0.75, -0.75, 0.38, -0.38][i % 5] * (1 - 0.7 * ss(0.55, 1, u))); f.slot = { x: p.x, z: p.z, u, yaw: Math.atan2(a.x - b.x, a.z - b.z) }; f.seg = -1; });
+  }
+  bound() { this.list = this.list.filter((f) => !f.slot); while (this.list.length < this.wild) this.add(1e6, 1e6, false); }   // they're part of her now
   update(dt, you, walk) {
     this.count = 0; const P = this.pond, w = P.near, small = you.kind === 'sand', ring = 1 + Math.sqrt(this.list.length) * 0.14;
     if (small && P.nearD < 4.5 && !w.done) this.job = w; else if (this.job && (this.job.done || !small || this.job.rim(you.x, you.z) > 40)) this.job = null;
@@ -197,7 +201,7 @@ export class Friends {
     let seek = 12;   // looking for a gap takes a while: a few of them each frame
     for (const f of this.list) {
       const d = Math.hypot(you.x - f.x, you.z - f.z); let want = 0, tx = f.tx, tz = f.tz;
-      if (small && !f.with && d < 6.5) f.with = true;
+      if (small && !you.binding && !f.with && d < 6.5) f.with = true;
       if (f.with && d > (f.seg >= 0 ? 1200 : 160)) f.with = false;
       if (!f.with && d > 75) {   // the wild ones wait by the next water you come to
         if (P.nearD > 60 || P.nearD < 25 || w.done) continue;
@@ -208,7 +212,13 @@ export class Friends {
       if (yr && f.with) f.ford = yr; else if (f.ford && (!f.with || (Math.random() < dt * 4 && !between(f.ford, f, you)))) f.ford = null;
       if (f.with && job && f.seg < 0 && seek > 0 && Math.abs(job.rim(f.x, f.z)) < 9) { seek--; f.seg = P.gap(job, f.x, f.z, taken); if (f.seg >= 0) taken.add(f.seg); }
       f.busy = f.with && job && f.seg >= 0;
-      if (you.binding) { if (f.with) { tx = you.x; tz = you.z; want = 7; } }
+      let swell = 1;
+      if (you.binding) { if (f.slot) {   // to its place, then pressed close until her skin closes over it
+        const b = you.binding, s = f.slot, e = Math.hypot(s.x - f.x, s.z - f.z); tx = s.x; tz = s.z; want = e > 0.25 ? clamp(e / Math.max(0.5, b.tGather * 0.8 - b.t), Math.min(3, 1 + e), 20) : 0;
+        if (e < 1.5) { const k = Math.min(1, dt * 3); f.x += (s.x - f.x) * k; f.z += (s.z - f.z) * k; f.yaw += clamp(angleTo(f.yaw, s.yaw), -6 * dt, 6 * dt); if (e < 0.6) want = 0; }
+        const near = ss(s.u + 0.45, s.u + 0.05, b.from); swell = 1 + (clamp(b.press / f.s, 1, 2.6) - 1) * near; f.ph += dt * near * 9; if (b.from < s.u - 0.06) f.pop = Math.max(0, f.pop - dt * 4.6);
+      } }
+      else if (f.loose && you.split != null) { tx = f.hx; tz = f.hz; want = Math.hypot(tx - f.x, tz - f.z) > 0.3 ? 1.7 : 0; }   // just come out of her: it wriggles free
       else if (f.busy) { const g = P.spot(job, f.seg); tx = g.x; tz = g.z; const e = Math.hypot(tx - f.x, tz - f.z); want = e > 0.35 ? Math.min(8, 2.2 + e * 0.6) : 0;
         if (e > 5) { const a = Math.atan2(f.z - job.z, f.x - job.x), b = Math.atan2(g.z - job.z, g.x - job.x), q = a + Math.sign(angleTo(a, b)) * Math.min(3.5 / job.r, 0.4), r = job.R(q) + 0.3 + (f.far - 1) * 0.8; tx = job.x + Math.cos(q) * r; tz = job.z + Math.sin(q) * r; }   // round along the shore
         if (e < 1.6) P.work(f.x, f.z, dt * 0.2); }
@@ -217,12 +227,12 @@ export class Friends {
       const shy = !you.binding && atBank(f), rd = bank.rd, nx = bank.x, nz = bank.z, x0 = f.x, z0 = f.z;
       if (shy && rd < 0) { tx = f.x + nx * 2; tz = f.z + nz * 2; want = Math.max(want, 2.4); }   // in it all the same: swim out
       else if (shy && want) { const e = Math.hypot(tx - f.x, tz - f.z) || 1; let ux = (tx - f.x) / e, uz = (tz - f.z) / e; const to = -(ux * nx + uz * nz); if (to > 0) { const k = to * (1 - ss(EDGE, 1.6, rd)); ux += nx * k; uz += nz * k; want *= Math.min(1, Math.hypot(ux, uz)); if (want > 0.15) { tx = f.x + ux * e; tz = f.z + uz * e; } else want = 0; } }   // bend along the shore; stop if there's only water ahead
-      if (want) f.yaw += clamp(angleTo(f.yaw, Math.atan2(tx - f.x, tz - f.z)), -5 * dt, 5 * dt);
+      if (want && !(you.binding && Math.hypot(tx - f.x, tz - f.z) < 1.5)) f.yaw += clamp(angleTo(f.yaw, Math.atan2(tx - f.x, tz - f.z)), -5 * dt, 5 * dt);
       if (!you.binding) { const ci = Math.floor(f.x), cj = Math.floor(f.z); for (let i = ci - 1; i <= ci + 1; i++) for (let j = cj - 1; j <= cj + 1; j++) for (const o of cells.get(i * 65536 + j) || []) if (o !== f) { const dx = f.x - o.x, dz = f.z - o.z, e = dx * dx + dz * dz; if (e < 0.3 && e > 1e-6) { const k = (0.55 - Math.sqrt(e)) * dt * 2 / Math.sqrt(e); f.x += dx * k; f.z += dz * k; } } }
-      f.v += clamp(want - f.v, -8 * dt, 6 * dt); f.ph += dt * (1.5 + f.v * 6);
+      f.v += clamp(want - f.v, -8 * dt, (you.binding ? 22 : 6) * dt); f.ph += dt * (1.5 + f.v * 6);
       if (f.v > 0.01) walk(f, f.v * dt);
       if (shy) { const k = -((f.x - x0) * nx + (f.z - z0) * nz) - Math.max(0, rd - EDGE); if (k > 0) { f.x += nx * k; f.z += nz * k; } }   // no step takes it further in
-      if (d < 130) this.herd.pose(n++, f.x, f.z, f.yaw, f.s * f.pop, f.ph, waterLift(f.x, f.z) + (1 - f.pop) * f.pop * 2.4, d > 35 ? UP : null);
+      if (d < 130) this.herd.pose(n++, f.x, f.z, f.yaw, f.s * f.pop * swell, f.ph, waterLift(f.x, f.z) + (1 - f.pop) * f.pop * 2.4, d > 35 ? UP : null);
     }
     this.herd.m.count = n; this.herd.done();
   }
