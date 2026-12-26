@@ -126,7 +126,7 @@ export const sand0At = (x, z) => 1 - ss(START.r - 4, START.r + 2.5, Math.hypot(x
 // under the plants, A the trail. It moves along with you in steps.
 const N = 512, CELL = 1.25, WIN = N * CELL, STEP = 64, LO = -12, SPAN = 40;
 let win = { i: 0, j: 0 };      // the window's corner, in cells
-const make = () => ({ rd: new Float32Array(N * N), rw: new Array(N * N).fill(null), edge: new Float32Array(N * N), dry: new Float32Array(N * N).fill(LO), sand: new Float32Array(N * N), shade: new Float32Array(N * N), trail: new Uint8Array(N * N) });
+const make = () => ({ rd: new Float32Array(N * N), rw: new Array(N * N).fill(null), edge: new Float32Array(N * N), wob: new Float32Array(N * N), dry: new Float32Array(N * N).fill(LO), sand: new Float32Array(N * N), shade: new Float32Array(N * N), trail: new Uint8Array(N * N) });
 let F = make(), G = make();
 const data = new Uint8Array(N * N * 4);
 export const map = new THREE.DataTexture(data, N, N, THREE.RGBAFormat);
@@ -135,9 +135,10 @@ export const U = { uMap: { value: map }, uWin: { value: new THREE.Vector2() }, u
 const X = (i) => (i + 0.5) * CELL;
 // Between sealed waters the land dries too, so their deserts grow together: wherever the two nearest waters are both sealed, once the dryness has crept that far (w.far) from each. With every water sealed that's everywhere.
 export function joined(x, z) {
+  { const u = x, v = z; x += 50 * nEdge(u * 0.0052, v * 0.0052) + 34 * nEdge(u * 0.0125 + 31, v * 0.0125) + 13 * nEdge(u * 0.031, v * 0.031 + 17); z += 50 * nEdge(u * 0.0052 + 77, v * 0.0052 - 40) + 34 * nEdge(u * 0.0125, v * 0.0125 - 63) + 13 * nEdge(u * 0.031 - 29, v * 0.031); }   // (bays and tongues, or its edges would be ruled lines)
   let a = 1e9, b = 1e9, u = 1e9, p = null, q = null;
   for (const w of waters) { const dx = x - w.x, dz = z - w.z, d = Math.sqrt(dx * dx + dz * dz) - w.r; if (!w.done) { if (d < u) u = d; } else if (d < a) { b = a; q = p; a = d; p = w; } else if (d < b) { b = d; q = w; } }
-  return q ? Math.min(u - b, p.far - a, q.far - b) : LO;
+  return q ? Math.min((u - b) * 0.6, p.far - a, q.far - b) : LO;
 }
 // The same over a whole window, worked out every 20 m.
 const JS = 16, JN = N / JS + 1;
@@ -147,9 +148,11 @@ function joinGrid(wi, wj) {
   g.any = any; return g;
 }
 const joinAt = (g, i, j) => { if (!g.any) return LO; const a = i / JS | 0, b = j / JS | 0, f = i / JS - a, h = j / JS - b, k = b * JN + a; return (g[k] * (1 - f) + g[k + 1] * f) * (1 - h) + (g[k + JN] * (1 - f) + g[k + JN + 1] * f) * h; };
+// The rim of a water's own circle bends in and out as well (o: how far from the water; close to it, hardly).
+const wob = (x, z) => 24 * nEdge(x * 0.0125 + 5, z * 0.0125 - 11) + 11 * nEdge(x * 0.031 - 8, z * 0.031 + 3), bend = (o, b) => b * ss(35, 100, o);
 // How far past (x, z) the dryness has come. Every sealed water spreads its own; jn: what joined() says here.
-function margin(ws, x, z, e, rd, rw, jn) {
-  let m = Math.max(LO, jn - e); for (const w of ws) { const d = Math.hypot(x - w.x, z - w.z) - w.max; if (w.front - d - 3 - e < m) continue; m = Math.max(m, w.front - Math.max(0, w.rim(x, z) + 5) - e); }
+function margin(ws, x, z, e, rd, rw, jn, wb) {
+  let m = Math.max(LO, jn - e); for (const w of ws) { const d = Math.hypot(x - w.x, z - w.z) - w.max; if (w.front - d - 3 - e + Math.max(0, wb) < m) continue; const o = Math.max(0, w.rim(x, z) + 5); m = Math.max(m, w.front - o - e + bend(o, wb)); }
   // A river that has run dry spreads a little of its own; one that still flows, or a lake that isn't sealed, keeps its banks green.
   if (rw) { if (rw.done) { if (rw.river) { if (rw.front > 0) m = Math.max(m, rw.front - Math.max(0, rd + 5) - e * 0.5); for (const q of [rw.from, rw.to]) if (!q.done) m = Math.min(m, q.rim(x, z) * 6 - 6); } }   // (its sand stops at the edge of a lake that's still full)
     else m = Math.min(m, rd - 8 + e * 0.3); }
@@ -157,12 +160,12 @@ function margin(ws, x, z, e, rd, rw, jn) {
 }
 // The same, roughly, for places outside the window: is it desert there?
 export function isDesert(x, z) {
-  let m = -99; for (const w of waters) if (w.front > 0) { const d = Math.hypot(x - w.x, z - w.z) - w.max; if (w.front - d > m) m = Math.max(m, w.front - Math.max(0, w.rim(x, z) + 5) - 3); }
+  let m = -99, wb = null; for (const w of waters) if (w.front > 0) { const d = Math.hypot(x - w.x, z - w.z) - w.max; if (w.front - d + 35 > m && w.front - d > -40) { wb ??= wob(x, z); const o = Math.max(0, w.rim(x, z) + 5); m = Math.max(m, w.front - o - 3 + bend(o, wb)); } }
   if (m <= 14) m = Math.max(m, joined(x, z) - 3);
   const rd = rimDist(x, z), w = rimWater; if (w) { if (w.done) { if (w.river) m = Math.max(m, w.front - Math.max(0, rd + 5)); } else m = Math.min(m, rd - 8); }
   return m > 14 || Math.hypot(x - START.x, z - START.z) < START.r - 5;
 }
-const live = (i0, j0) => waters.filter((w) => w.front > 0 && Math.abs(w.x - (i0 + N / 2) * CELL) < WIN / 2 + w.max + w.front + 20 && Math.abs(w.z - (j0 + N / 2) * CELL) < WIN / 2 + w.max + w.front + 20);
+const live = (i0, j0) => waters.filter((w) => w.front > 0 && Math.abs(w.x - (i0 + N / 2) * CELL) < WIN / 2 + w.max + w.front + 55 && Math.abs(w.z - (j0 + N / 2) * CELL) < WIN / 2 + w.max + w.front + 55);
 function pack(f, j0 = 0, j1 = N) {
   for (let k = j0 * N, e = j1 * N; k < e; k++) { const q = k * 4; data[q] = 255 * (f.dry[k] - LO) / SPAN; data[q + 1] = 255 * f.sand[k]; data[q + 2] = 255 * Math.min(1, f.shade[k]); data[q + 3] = f.trail[k]; }
 }
@@ -174,9 +177,9 @@ function* fill(ni, nj, old) {
     for (let i = 0; i < N; i++) {
       const k = j * N + i, oi = i + ni - win.i, oj = j + nj - win.j;
       f.shade[k] = 0;
-      if (old && oi >= 0 && oj >= 0 && oi < N && oj < N) { const o = oj * N + oi; f.edge[k] = F.edge[o]; f.sand[k] = F.sand[o]; f.trail[k] = F.trail[o]; f.dry[k] = F.dry[o]; f.rd[k] = F.rd[o]; f.rw[k] = F.rw[o]; continue; }
+      if (old && oi >= 0 && oj >= 0 && oi < N && oj < N) { const o = oj * N + oi; f.edge[k] = F.edge[o]; f.wob[k] = F.wob[o]; f.sand[k] = F.sand[o]; f.trail[k] = F.trail[o]; f.dry[k] = F.dry[o]; f.rd[k] = F.rd[o]; f.rw[k] = F.rw[o]; continue; }
       const x = X(i + ni), z = X(j + nj);
-      f.edge[k] = 9 * nEdge(x * 0.03, z * 0.03) + 4 * nEdge(x * 0.11, z * 0.11) + 3; f.sand[k] = Math.hypot(x - START.x, z - START.z) < 20 ? sand0At(x, z) : 0; f.trail[k] = 255 * (1 - ss(0.7, 1.9, trailDist(x, z))); f.rd[k] = rimDist(x, z); f.rw[k] = rimWater; f.dry[k] = margin(ws, x, z, f.edge[k], f.rd[k], f.rw[k], joinAt(jg, i, j));
+      f.wob[k] = wob(x, z); f.edge[k] = 9 * nEdge(x * 0.03, z * 0.03) + 4 * nEdge(x * 0.11, z * 0.11) + 3; f.sand[k] = Math.hypot(x - START.x, z - START.z) < 20 ? sand0At(x, z) : 0; f.trail[k] = 255 * (1 - ss(0.7, 1.9, trailDist(x, z))); f.rd[k] = rimDist(x, z); f.rw[k] = rimWater; f.dry[k] = margin(ws, x, z, f.edge[k], f.rd[k], f.rw[k], joinAt(jg, i, j), f.wob[k]);
     }
     if (j % 4 === 3) yield;
   }
@@ -199,7 +202,7 @@ export function moveWindow(x, z, now = false) {
   if (creep && !sweep) { creep = false; const g = joinGrid(win.i, win.j); if (!JG || JG.i !== win.i || JG.j !== win.j || g.some((v, k) => Math.abs(v - JG[k]) > 0.2)) redo = true; }
   if (redo || sweep) {   // the spreading fronts, a strip per frame
     const ws = live(win.i, win.j), j1 = Math.min(N, sweep + 48); if (!sweep) { redo = false; JG = joinGrid(win.i, win.j); JG.i = win.i; JG.j = win.j; }
-    if (ws.length || JG.any || rivers.some((r) => r.front > 0)) for (let j = sweep; j < j1; j++) { const z0 = X(j + win.j); for (let i = 0; i < N; i++) { const k = j * N + i; if (F.dry[k] < LO + SPAN) F.dry[k] = margin(ws, X(i + win.i), z0, F.edge[k], F.rd[k], F.rw[k], joinAt(JG, i, j)); } }
+    if (ws.length || JG.any || rivers.some((r) => r.front > 0)) for (let j = sweep; j < j1; j++) { const z0 = X(j + win.j); for (let i = 0; i < N; i++) { const k = j * N + i; if (F.dry[k] < LO + SPAN) F.dry[k] = margin(ws, X(i + win.i), z0, F.edge[k], F.rd[k], F.rw[k], joinAt(JG, i, j), F.wob[k]); } }
     sweep = j1 >= N ? 0 : j1;
     if (!sweep) { pack(F); map.needsUpdate = true; shadeDirty = false; }
   } else if (shadeDirty) { shadeDirty = false; pack(F); map.needsUpdate = true; }
