@@ -52,6 +52,9 @@ export function living({ map = null, sway = 0.02, wilt = 0, shed = false, rough 
     pars: shed ? 'attribute float aR;\n' : '',
     main: `float hgt = max(position.y, 0.0);
       float gust = sin(uTime * 1.3 + org.x * 0.21 + org.z * 0.17) * 0.6 + sin(uTime * 2.9 + org.x * 0.9 + position.y * 1.4 + position.x) * 0.4;
+      #ifdef USE_INSTANCING
+        gust *= smoothstep(0.3, 0.95, normalize(instanceMatrix[1].xyz).y);   // (once it's knocked over, the wind lets it lie)
+      #endif
       transformed.xz += vec2(gust, gust * 0.6) * ${sway.toFixed(4)} * hgt;
       ${wilt ? `float wl = smoothstep(0.3, 1.0, vDry) * ${wilt.toFixed(2)}; transformed.y *= 1.0 - wl; transformed.xz *= 1.0 - wl * 0.35;` : ''}
       ${shed ? 'if (vDry * 1.12 > 0.12 + aR) transformed = vec3(0.0);' : ''}`,

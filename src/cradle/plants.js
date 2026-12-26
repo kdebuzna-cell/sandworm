@@ -280,11 +280,13 @@ export class Jungle {
   fall(dt, thud) {
     if (!this.falling.length) return;
     this.falling = this.falling.filter((f) => {
-      f.t += dt; const { b } = f, rock = b.kind === 'rock', T = rock ? 1.6 : b.kind === 'cane' ? 1 : 1.9, q = Math.min(1, f.t / T), a = rock ? 0 : 1.5 * q * q * q + (q >= 1 ? 0 : 0.04 * q), sink = rock ? b.tall * q * q : 0.9 * ss(T + 2, T + 10, f.t);
-      fm.makeTranslation(b.x, f.y - sink, b.z).multiply(fr.makeRotationAxis(axis.set(f.ax, 0, f.az), a)).multiply(fr.makeTranslation(-b.x, -f.y, -b.z));
+      f.t += dt; const { b } = f, rock = b.kind === 'rock', T = rock ? 1.6 : b.kind === 'cane' ? 1 : 1.9, slow = rock ? 0 : b.kind === 'cane' ? 45 : 80, q = Math.min(1, f.t / T); if (b.cell && b.cell.gone) return false;
+      if (q >= 1 && f.hit && f.t < (f.next || 0)) return true; f.next = f.t + 0.1;   // (once it's down it sinks so slowly that ten steps a second will do)
+      const end = f.t >= T + 4 + slow, a = rock ? 0 : 1.5 * q * q * q + (q >= 1 ? 0 : 0.04 * q), sink = rock ? b.tall * q * q : (b.kind === 'cane' ? 1.8 : 0.18 * b.tall + 4.5 * b.r) * Math.max(0, Math.min(1, (f.t - T - 4) / slow)) ** 1.3;   // the sand slowly takes it
+      fm.makeTranslation(b.x, f.y - sink, b.z).multiply(fr.makeRotationAxis(axis.set(f.ax, 0, f.az), a)).multiply(fr.makeTranslation(-b.x, -f.y, -b.z)); if (end) fm.makeScale(0, 0, 0);
       for (const p of b.parts) { p.im.setMatrixAt(p.i, fr.multiplyMatrices(fm, p.m)); p.im.instanceMatrix.needsUpdate = true; }
       if (q >= 1 && !f.hit) { f.hit = true; thud(b, -f.az, f.ax); }
-      return f.t < T + 10;
+      return !end;
     });
   }
   drop(map, k, tag) {

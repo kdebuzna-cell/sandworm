@@ -73,7 +73,7 @@ function drift(dt, dry) {
 
 // ---------- you ----------
 let deepT = 0, edgeT = 0;
-const you = { x: START.x + 1, z: START.z + 2, y: 0, yaw: Math.PI - 0.12, v: 0, ph: 0, s: 0.66, stam: 1, kind: 'sand', len: 0, mass: 10, hp: 1, o: 0, vo: 0, deep: false, air: false, next: 60 }, me = new Herd(scene, 1), friends = new Friends(scene, pond);
+const you = { x: START.x + 1, z: START.z + 2, y: 0, yaw: Math.PI - 0.12, v: 0, ph: 0, s: 0.66, stam: 1, kind: 'sand', len: 0, mass: 10, hp: 1, o: 0, vo: 0, hy: 0, deep: false, air: false, next: 60 }, me = new Herd(scene, 1), friends = new Friends(scene, pond);
 const halo = new THREE.Mesh(new THREE.RingGeometry(0.62, 0.7, 40).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#ffe2a0', transparent: true, opacity: 0.5, depthWrite: false })); scene.add(halo);
 const worm = new Worm(scene, groundM), puffs = new Puffs(scene), larder = new Larder();
 // Move a sandling `step` metres the way it faces, sliding round trunks and stones and staying out of deep water.
@@ -96,7 +96,7 @@ addEventListener('keydown', (e) => {
   if (e.repeat) return;
   if (k === 'h') $('help').classList.toggle('hidden');
   if (k === 't') change();
-  if (k === 'z' && you.kind === 'worm' && !you.air) { you.deep = !you.deep; if (you.deep && dryAt(you.x, you.z) < 0.6) { you.deep = false; say('The ground is too wet here to dive.', 2); } }
+  if (k === 'z' && you.kind === 'worm' && !you.air) { you.deep = !you.deep; if (you.deep && !sandAhead()) { you.deep = false; say(dryAt(you.x, you.z) < 0.7 ? 'The ground is too wet here to dive.' : 'Too close to the edge of the sand to dive.', 2); } }
   if (k === ' ') { e.preventDefault(); launch(); }
   if (k === 'g') setQuality((quality + 1) % 3, true);
   if (k === 'm') sound.mute();
@@ -148,9 +148,26 @@ function slither(dt, f, r, fast) {
   if (you.split == null) you.yaw += clamp(angleTo(you.yaw, to), -turn * dt, turn * dt);
   if (you.split != null) go = 0;
   const top = cruise(L) * (fast ? 1.8 : 1) * (you.deep ? 1.2 : 1) * (1 - 0.6 * wet);
-  if (!you.air) { you.v += clamp(go * top - you.v, -2 * top * dt, 1.2 * top * dt); if (you.split == null && Math.abs((you.deep ? -2.6 * R - 0.5 : 0.35 * R) - you.o) > R) you.v = Math.max(you.v, Math.min(0.45 * top, you.v + 2 * top * dt)); }   // (diving or coming up, she keeps moving forward)
+  // Up and down, just as in the deep desert (player.js updateWorm): in the sand the head eases to where it wants to be, always moving forward so it makes a slope the body can follow; a leap is one hard push, then a heavy arc.
+  if (you.deep && !you.air && !sandAhead()) { you.deep = false; say('The sand ends ahead. You come up.', 2.5); }
+  const sx = Math.sin(you.yaw), sz = Math.cos(you.yaw), base = cruise(L);
+  if (you.air) {
+    if (you.push > 0) {
+      const k = Math.min(dt, you.push) / PUSH; you.v = Math.min(you.v + (you.leapV - you.v0) * k, Math.max(you.v, you.leapV));
+      const pitch = Math.atan2(you.vo, Math.max(you.v, 0.01)) + you.v / (R * 4 + 0.5) * dt; you.vo = Math.min(you.vo + you.up * k, you.up, you.v * Math.tan(clamp(pitch, -1.45, 1.45)));   // (a body can't bend tighter than a few of its own widths)
+      you.push -= dt; if (you.push <= 0 && you.vo < you.up * 0.99 && you.more < 1.2) { you.push = dt; you.more += dt; }
+    } else you.vo -= (you.vo > 0 ? you.gUp : you.gDown) * dt;
+  } else {
+    const err = groundAt(you.x, you.z) + (you.deep ? -3 * R - 0.5 : 0.35 * R) - you.hy, thr = R * 0.6 + 0.15, tb = ss(thr * 0.5, thr * 1.5, Math.abs(err)), still = you.split != null, low = still ? 0 : base * 0.45 * ss(0.03, thr, Math.abs(err)), was = you.v;
+    you.v = Math.max(you.v, Math.min(you.v + base * 2 * dt, low));
+    const lk = Math.max(R, 0.5), ff = (groundAt(you.x + sx * lk, you.z + sz * lk) - groundAt(you.x - sx * lk, you.z - sz * lk)) / (2 * lk) * you.v, flat = you.v * 1.2 + 0.05, vm = flat + (Math.max(you.v, base * 0.45) * 0.8 - flat) * tb, acc = (9 - 6.8 * tb) * Math.max(vm, 1);
+    if (Math.abs(you.vo) > vm * 1.2) you.vo *= Math.exp(-5 * dt);   // plunging back in, the sand brakes her hard
+    you.vo += clamp(ff + clamp(err * (6 - 4 * tb), -vm, vm) - you.vo, -acc * dt, acc * dt);
+    if (!(tb > 0.5 && go * top < you.v)) you.v += clamp(go * top - you.v, -2 * top * dt, 1.2 * top * dt);
+    you.v = Math.max(you.v, Math.min(was, low));   // don't stop mid-dive
+  }
   you.ph += dt * (0.6 + Math.abs(you.v) / L * 7);
-  let x = you.x + Math.sin(you.yaw) * you.v * dt, z = you.z + Math.cos(you.yaw) * you.v * dt;
+  let x = you.x + sx * you.v * dt, z = you.z + sz * you.v * dt;
   // Dead trees and loose rocks give way to a big enough worm; what still has roots doesn't.
   if (you.o > -2 * R && you.o < 3 * R) {
     const c = Math.ceil((R + 3) / 6), ci = Math.floor(x / 6), cj = Math.floor(z / 6), hit = new Set(); for (let i = ci - c; i <= ci + c; i++) for (let j = cj - c; j <= cj + c; j++) for (const b of jungle.blockCells.get(i + ',' + j) || []) hit.add(b);
@@ -163,21 +180,32 @@ function slither(dt, f, r, fast) {
   else { hurtT -= dt; if (hurtT < 0) you.hp = Math.min(1, you.hp + 0.035 * dt); }
   if (!inside(x, z, 60)) { x = you.x; z = you.z; edgeT = 2; }
   you.x = x; you.z = z;
-  // Up and down: under the sand, riding on it, or through the air.
-  if (you.deep && wet > 0.4) you.deep = false;
-  if (you.air) { you.vo -= 9.8 * dt; you.o += you.vo * dt; if (you.vo < 0 && you.o < -0.6 * R) { you.air = false; you.deep = dry > 0.6; boom(R); } }
-  else { const h = you.deep ? -2.6 * R - 0.5 : 0.35 * R; you.vo = 0; you.o += clamp(h - you.o, -(1 + R * 2) * dt, (1 + R * 2) * dt); }
-  you.y += (groundAt(you.x, you.z) + Math.max(0, you.o) * (you.air ? 0.6 : 1) - you.y) * Math.min(1, dt * 10);
+  const g = groundAt(x, z), under = you.o < 0; you.hy += you.vo * dt; you.o = you.hy - g;
+  if (you.air) {
+    if (under && you.o >= 0) splash(R, 0.8);   // bursting out
+    const soft = dry > 0.6, low = soft ? -0.3 * R : 0.35 * R;
+    if (you.push <= 0 && you.vo < 0 && you.o <= low) { you.air = false; you.deep = soft && sandAhead(); if (!soft) { you.o = low; you.hy = g + low; you.vo = 0; } splash(R, 1); }   // back into the sand, and under again if there's enough of it ahead
+  }
+  you.y += (groundAt(you.x, you.z) + Math.max(0, you.o) * (you.air ? 0.5 : 1) - you.y) * Math.min(1, dt * 10);
   // Feeding, and the dust she raises.
   if (!you.air && !you.deep && you.split == null && Math.abs(you.v) > 0.5) { const n = larder.graze(you.x, you.z, 5 + 2 * R); if (n) { you.len = Math.min(LONGEST, you.len + n * 0.3 / (1 + you.len / 12)); you.hp = Math.min(1, you.hp + 0.004 * n); } }
   if (dry > 0.5 && !you.air) for (let k = Math.abs(you.v) * dt * (fast ? 5 : 2.4) * (you.deep ? 0.4 : 1); k > Math.random(); k--) { const s = Math.random() < 0.5 ? -1 : 1, q = Math.random() ** 2, p = worm.spine[(q * 60) | 0], c = Math.cos(you.yaw) * s, e = -Math.sin(you.yaw) * s; puffs.add(p.x + c * R, groundAt(p.x, p.z) + 0.3 * R, p.z + e * R, c * R * 1.2, rnd(0.2, 1) * R, e * R * 1.2, R * rnd(0.7, 1.7), rnd(0.8, 2)); }
 }
 function hurt(h, why) { if (you.split != null) return; you.hp = Math.max(0, you.hp - h); hurtT = 2.5; if (msgT < 0) say(why, 2.5); if (you.hp <= 0) { you.air = you.deep = false; startSplit(true); } }
 function boom(R) { puffs.burst(you.x, you.z, R * 2.4, 50); shake = Math.min(1, 0.25 + R * 0.25); sound.thud(R); }
+function splash(R, k) { boom(R * (0.6 + 0.4 * k)); const n = Math.min(60, 24 + R * 10), v = 6 * Math.sqrt(R * 2 + 0.5) * k; for (let i = 0; i < n; i++) { const a = i / n * 6.283 + rnd(-0.1, 0.1), c = Math.cos(a), s = Math.sin(a); puffs.add(you.x + c * R * 1.3, groundAt(you.x, you.z) + R * 0.2, you.z + s * R * 1.3, c * v, rnd(0.3, 1), s * v, R * rnd(1, 2), rnd(1.4, 2.4)); } }   // a wave of sand rolling out
+// Is there still sand far enough ahead to stay under? (Room to come up, with a bit of her length to spare.)
+function sandAhead() { const R = girth(you.len), d = 5 * R + 1 + Math.abs(you.v) * 0.7 + you.len * 0.15, s = Math.sin(you.yaw), c = Math.cos(you.yaw); for (const f of [0, 0.35, 0.7, 1]) if (dryAt(you.x + s * d * f, you.z + c * d * f) < 0.7) return false; return true; }
+// The deep desert's leap (player.js launch): a low, rolling arch that keeps part of her in the sand.
+const PUSH = 0.3;
 function launch() {
   if (you.kind !== 'worm' || you.air || you.split != null) return;
-  if (!you.deep || you.o > -1.2 * girth(you.len)) { say('To launch, dive first (Z), then press Space.', 2.5); return; }
-  const R = girth(you.len); you.air = true; you.deep = false; you.vo = Math.sqrt(2 * 9.8 * (3 + you.len * 0.22 + 2.6 * R)); you.v = Math.max(you.v, cruise(you.len) * 1.2); puffs.burst(you.x, you.z, R * 2, 40); sound.thud(R * 0.7);
+  const R = girth(you.len), g = groundAt(you.x, you.z), depth = g - you.hy; if (!you.deep) return say('To launch, dive first (Z), then press Space.', 2.5);
+  if (depth < 1.1 * R) return say('Dive deeper first to build up a launch.', 2); if (you.stam < 0.1) return say('Too tired to launch: rest for a moment.', 2);
+  const apex = clamp(you.len * 0.12, 0.5, 32), v = Math.max(you.v, cruise(you.len) * 1.3), heavy = ss(8, 55, you.len * 0.6), ratio = (1 + 2.5 * heavy) / (1 + 0.8 * heavy), S = you.len * 0.75, run = (S + Math.sqrt(Math.max(0, S * S - 32 / 3 * apex * apex))) / 2;
+  const gUp = clamp(2 * apex * ((1 + 1 / Math.sqrt(ratio)) * v / run) ** 2, 9.8 * (1 + 0.8 * heavy), 39.2), gDown = gUp * ratio, b = PUSH / 2, up = gUp * (-b + Math.sqrt(b * b + 2 * (apex + depth) / gUp)), peak = b * up + up * up / (2 * gUp), T = PUSH + up / gUp + Math.sqrt(2 * Math.max(0, peak - depth + R * 0.3) / gDown);
+  for (const f of [0.85, 1, 1.15]) { const x = you.x + Math.sin(you.yaw) * v * T * f, z = you.z + Math.cos(you.yaw) * v * T * f; if (rimDist(x, z) < R + 0.5 && rimWater.level > -1.5) return say('No room to launch that way: you would land in the water.', 2.5); }
+  Object.assign(you, { air: true, deep: false, push: PUSH, more: 0, up, gUp, gDown, v0: you.v, leapV: v, stam: you.stam - 0.1 }); sound.thud(R * 0.7);
 }
 // T: your sandlings bind into a worm, or the worm comes apart into sandlings.
 const LONGEST = 115, NEED = 12, partsOf = (len) => Math.round(clamp(20 + len * 2.2, 26, 214));
@@ -191,7 +219,7 @@ function change() {
 function bind(dt) {
   const b = you.binding; b.t += dt; const left = friends.gather(you, b.t / 3.2); if (Math.random() < dt * 25) puffs.burst(you.x, you.z, 0.8, 1); shake = Math.max(shake, 0.12);
   if (left && b.t < 3.2 || b.t < 1.6) return;
-  you.binding = null; you.kind = 'worm'; you.len = Math.max(6, you.mass * clamp(b.n / partsOf(you.mass), 0.45, 1)); you.hp = 1; you.stam = 1; you.o = -2 * girth(you.len); you.vo = 0; you.deep = you.air = false; you.v = 0;
+  you.binding = null; you.kind = 'worm'; you.len = Math.max(6, you.mass * clamp(b.n / partsOf(you.mass), 0.45, 1)); you.hp = 1; you.stam = 1; you.o = -2 * girth(you.len); you.hy = groundAt(you.x, you.z) + you.o; you.vo = 0; you.deep = you.air = false; you.v = 0;
   worm.lay(you.x, you.z, you.yaw, you.o); worm.show(true); rig.dist = 3 + you.len * 1.1; boom(girth(you.len)); say(`You are a worm, ${size1(you.len)} long.`, 4); save();
 }
 function startSplit(broken) { you.split = 0; you.broken = broken; you.parts = Math.max(NEED + 4, Math.round(partsOf(you.len) * (broken ? 0.6 : 1))); you.born = 0; you.mass = you.len * (broken ? 0.4 : 0.6); if (broken) say('You break apart. But your sandlings live on…', 5); sound.thud(1); }
@@ -284,18 +312,24 @@ function tell(dt) {
 
 // ---------- the map (N): green jungle turning to sand ----------
 let mapOn = false, mapT = 0;
-function showMap(on) { mapOn = on; mapT = 0; $('map').classList.toggle('hidden', !on); if (on) drawMap(); }
+function showMap(on) { mapOn = on; mapT = 0; $('map').classList.toggle('hidden', !on); if (on) { drawMap(); drawYou(); } }
+const mapBase = document.createElement('canvas');
 function drawMap() {
-  const c = $('mapc'), g = c.getContext('2d'), S = c.width, k = S / SIZE, px = (x) => (x - MID.x) * k + S / 2, pz = (z) => (z - MID.z) * k + S / 2, dot = (x, z, r, col) => { g.fillStyle = col; g.beginPath(); g.arc(px(x), pz(z), r, 0, 7); g.fill(); };
+  const c = mapBase, g = c.getContext('2d'); c.width = c.height = $('mapc').width; const S = c.width, k = S / SIZE, px = (x) => (x - MID.x) * k + S / 2, pz = (z) => (z - MID.z) * k + S / 2, dot = (x, z, r, col) => { g.fillStyle = col; g.beginPath(); g.arc(px(x), pz(z), r, 0, 7); g.fill(); };
   g.fillStyle = '#3d6428'; g.fillRect(0, 0, S, S); g.fillStyle = 'rgba(20,45,14,0.35)'; for (let i = 0; i < 1400; i++) { g.beginPath(); g.arc((i * 7919) % S, (i * 6151 + (i >> 3) * 97) % S, 2 + (i % 5), 0, 7); g.fill(); }
   g.strokeStyle = 'rgba(214,178,120,0.55)'; g.lineWidth = 1.4; for (const l of trails) { g.beginPath(); l.forEach(([x, z], i) => g[i ? 'lineTo' : 'moveTo'](px(x), pz(z))); g.stroke(); }
   for (const w of waters) if (w.front > 4) dot(w.x, w.z, (w.max + w.front) * k + 1, '#e2a45f'); dot(START.x, START.z, 2.5, '#e2a45f');
   g.lineCap = 'round'; for (const r of rivers) { const wet = r.level > -1.5; if (!wet && r.front < 4) continue; g.strokeStyle = wet ? '#4aa3c8' : '#e2a45f'; g.lineWidth = wet ? 2 : 3; g.beginPath(); r.line.forEach(([x, z], i) => g[i ? 'lineTo' : 'moveTo'](px(x), pz(z))); g.stroke(); }
   g.fillStyle = 'rgba(120,66,28,0.6)'; for (const id of larder.eaten) g.fillRect(px((Math.floor(id / 2048) - 1024) * CELL), pz((id % 2048 - 1024) * CELL), CELL * k + 0.3, CELL * k + 0.3);
   for (const w of waters) { if (w.done && w.level < -3) { dot(w.x, w.z, 2, '#b8763a'); continue; } dot(w.x, w.z, Math.max(2.6, w.r * k), '#4aa3c8'); if (w.sealed > 0) { g.strokeStyle = '#ffd9a0'; g.lineWidth = 2; g.beginPath(); g.arc(px(w.x), pz(w.z), Math.max(2.6, w.r * k) + 2, 0, 6.284 * w.sealed); g.stroke(); } }
-  g.save(); g.translate(px(you.x), pz(you.z)); g.rotate(Math.PI - you.yaw); g.fillStyle = '#fff'; g.strokeStyle = '#222'; g.lineWidth = 1.5; g.beginPath(); g.moveTo(0, -9); g.lineTo(6, 7); g.lineTo(0, 3); g.lineTo(-6, 7); g.closePath(); g.fill(); g.stroke(); g.restore();
   let sand = 0; const n = 100; for (let i = 0; i < n * n; i++) { const x = MID.x + ((i % n + 0.5) / n - 0.5) * SIZE, z = MID.z + (((i / n | 0) + 0.5) / n - 0.5) * SIZE; if (waters.some((w) => w.front > 4 && Math.hypot(x - w.x, z - w.z) < w.max + w.front - 9)) sand++; }
-  $('mapt').textContent = `${(sand / n / n * 100).toFixed(sand < 1000 ? 1 : 0)}% desert · ${pond.sealed} of ${waters.length} waters sealed${larder.eaten.size ? ' · dark sand: eaten' : ''}`;
+  $('mapt').textContent = `${(sand / n / n * 100).toFixed(sand < 1000 ? 1 : 0)}% desert · ${pond.sealed} of ${waters.length} waters sealed${larder.eaten.size ? ' · dark patches: already fed on' : ''}`;
+}
+
+// You on it: every frame, so the arrow turns with you.
+function drawYou() {
+  const c = $('mapc'), g = c.getContext('2d'), S = c.width, k = S / SIZE; g.drawImage(mapBase, 0, 0);
+  g.save(); g.translate((you.x - MID.x) * k + S / 2, (you.z - MID.z) * k + S / 2); g.rotate(Math.PI - you.yaw); g.fillStyle = '#fff'; g.strokeStyle = '#222'; g.lineWidth = 1.5; g.beginPath(); g.moveTo(0, -9); g.lineTo(6, 7); g.lineTo(0, 3); g.lineTo(-6, 7); g.closePath(); g.fill(); g.stroke(); g.restore();
 }
 
 // ---------- your progress, kept in this browser (test pages, ?nosave, only remember it until the tab is closed) ----------
@@ -334,7 +368,7 @@ export function step(dt, draw = true) {
   pond.update(dt, you); friends.update(dt, you, walk); grow(slack); jungle.fall(dt, (b, dx, dz) => { if (b.kind !== 'rock') for (let i = 0; i < (b.kind === 'cane' ? 2 : 8); i++) { const k = Math.random() * b.tall; puffs.add(b.x + dx * k, groundAt(b.x + dx * k, b.z + dz * k) + 0.3, b.z + dz * k, rnd(-1.5, 1.5), rnd(0.4, 1.6), rnd(-1.5, 1.5), rnd(0.8, 2), rnd(1, 2)); } if (b.kind === 'tree') sound.thud(0.4); }); puffs.step(dt, renderer.domElement.height);
   dryness += (dryRound() - dryness) * Math.min(1, dt * 0.5); const dry = dryness, lift = waterLift(you.x, you.z); groundM.userData.u.uLevel.value = pond.near.level;
   if ((saveT -= dt) < 0) { saveT = 10; save(); }
-  if (mapOn && (mapT += dt) > 1) { mapT = 0; drawMap(); }
+  if (mapOn) { if ((mapT += dt) > 1) { mapT = 0; drawMap(); } drawYou(); }
   const big = you.kind === 'worm'; me.m.visible = halo.visible = !big; if (big) worm.update(dt, you); else { me.pose(0, you.x, you.z, you.yaw, you.s, you.ph, lift + 0.02); me.done(); }
   puffs.u.uSun.value.copy(AIR.sandLit);
   halo.position.set(you.x, you.y + 0.05, you.z); halo.material.opacity = 0.28 + 0.1 * Math.sin(U.uTime.value * 3);
@@ -368,7 +402,7 @@ async function begin() {
   if (you.saved) for (let i = 0; !you.saved.worm && i < you.saved.n; i++) { const a = rnd(0, 6.28), r = rnd(1, 2 + Math.sqrt(you.saved.n) * 0.4); friends.add(you.x + Math.cos(a) * r, you.z + Math.sin(a) * r, true); }
   pond.update(0.01, you); moveWindow(you.x, you.z, true);
   let most = 0; for (let left = 1; left;) { left = grow(60); most = Math.max(most, left); $('loading').textContent = `GROWING THE JUNGLE… ${Math.round(100 * (1 - left / most))}%`; await new Promise((r) => { const c = new MessageChannel(); c.port1.onmessage = r; c.port2.postMessage(0); }); }
-  if (you.kind === 'worm') { you.o = 0.35 * girth(you.len); worm.lay(you.x, you.z, you.yaw, you.o); worm.show(true); rig.dist = 3 + you.len * 1.1; }
+  if (you.kind === 'worm') { you.o = 0.35 * girth(you.len); you.hy = groundAt(you.x, you.z) + you.o; worm.lay(you.x, you.z, you.yaw, you.o); worm.show(true); rig.dist = 3 + you.len * 1.1; }
   setQuality(2); you.y = groundAt(you.x, you.z); dryness = dryRound(); aim(1); camera.position.copy(cam);
   step(0.016); $('loading').classList.add('gone'); say(back ? 'Back in the jungle.' : 'Hatched. Somewhere past the trees there is water.', back ? 3 : 7);
   last = performance.now(); window.__cradle.ready = true; requestAnimationFrame(loop);

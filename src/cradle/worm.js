@@ -15,7 +15,7 @@ export const cruise = (len) => { const L = len * 0.6; return 1.25 * (2.2 + 0.35 
 
 export class Worm {
   constructor(scene, groundMat) {
-    this.scene = scene; this.path = Array.from({ length: PTS }, () => ({ x: 0, z: 0, o: 0 })); this.spine = Array.from({ length: RINGS }, () => new THREE.Vector3());
+    this.scene = scene; this.path = Array.from({ length: PTS }, () => ({ x: 0, y: 0, z: 0, o: 0 })); this.spine = Array.from({ length: RINGS }, () => new THREE.Vector3());
     const n = RINGS * (RAD + 1), col = new Float32Array(n * 3), uv = new Float32Array(n * 2), c = new THREE.Color(); this.bpos = new Float32Array(n * 3); this.bnor = new Float32Array(n * 3); this.rad = new Float32Array(RINGS); this.thick = new Float32Array(RINGS); this.rough = new Float32Array(n); this.tilt = new Float32Array(n);
     for (let i = 0; i < RINGS; i++) {
       const u = i / (RINGS - 1), s = u * 30, seg = Math.floor(s), ph = s - seg, fade = ridgeFade(u);
@@ -38,20 +38,20 @@ export class Worm {
   }
   show(on) { this.on = on; for (const m of [this.body, this.mouth, this.heap]) m.visible = on; this.ghost.visible = false; }
   // Lie down behind (x, z), o above the sand.
-  lay(x, z, yaw, o) { this.path.forEach((p, i) => { p.x = x - Math.sin(yaw) * SP * i; p.z = z - Math.cos(yaw) * SP * i; p.o = o; }); this.cut = 1; this.amount = 0; }
-  sample(s, out) {   // the spot s metres back along the path; its height above the sand in this.off
-    const H = this.path, k = Math.max(0, (s - this.d0) / SP) , j = Math.min(PTS - 2, k | 0), t = s < this.d0 ? 0 : Math.min(1, k - j), a = H[j], b = H[j + 1]; let x = a.x + (b.x - a.x) * t, z = a.z + (b.z - a.z) * t, o = a.o + (b.o - a.o) * t;
-    if (s < this.d0) { const q = s / this.d0; x = this.hx + (a.x - this.hx) * q; z = this.hz + (a.z - this.hz) * q; o = this.ho + (a.o - this.ho) * q; }
-    this.off = o; return out.set(x, 0, z);
+  lay(x, z, yaw, o) { this.path.forEach((p, i) => { p.x = x - Math.sin(yaw) * SP * i; p.z = z - Math.cos(yaw) * SP * i; p.o = o; p.y = groundAt(p.x, p.z) + o; }); this.cut = 1; this.amount = 0; }
+  sample(s, out) {   // the spot s metres back along the path her head took, up and down included; its height above the sand then in this.off
+    const H = this.path, k = Math.max(0, (s - this.d0) / SP), j = Math.min(PTS - 2, k | 0), t = s < this.d0 ? s / this.d0 : Math.min(1, k - j), a = s < this.d0 ? this.at : H[j], b = s < this.d0 ? H[0] : H[j + 1];
+    this.off = a.o + (b.o - a.o) * t; return out.set(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t);
   }
-  // you: { x, z, yaw, o (how far the head is above the sand), len }
+  // you: { x, hy, z: the head; yaw, len, o: how far the head is above the sand }
   update(dt, you) {
     const R = girth(you.len), H = this.path, sp = this.spine; this.R = R;
-    for (let g = 0; g < 40; g++) { const dx = you.x - H[0].x, dz = you.z - H[0].z, d = Math.hypot(dx, dz); if (d < SP) break; const p = H.pop(), q = H[0], t = SP / d; p.x = q.x + dx * t; p.z = q.z + dz * t; p.o = q.o + (you.o - q.o) * t; H.unshift(p); }
-    this.d0 = Math.hypot(you.x - H[0].x, you.z - H[0].z); this.hx = you.x; this.hz = you.z; this.ho = you.o; const flat = this.gnd || (this.gnd = new Float32Array(RINGS));
+    const far = () => Math.hypot(you.x - H[0].x, you.hy - H[0].y, you.z - H[0].z);
+    for (let n = 0, d; n < 60 && (d = far()) >= SP; n++) { const p = H.pop(), q = H[0], t = SP / d; p.x = q.x + (you.x - q.x) * t; p.y = q.y + (you.hy - q.y) * t; p.z = q.z + (you.z - q.z) * t; p.o = p.y - groundAt(p.x, p.z); H.unshift(p); }
+    this.d0 = far(); this.at = { x: you.x, y: you.hy, z: you.z, o: you.o }; const flat = this.gnd || (this.gnd = new Float32Array(RINGS));
     for (let i = 0; i < RINGS; i++) {
       const u = i / (RINGS - 1); this.sample(u * you.len, sp[i]); this.rad[i] = R * this.thick[i] * (this.cut >= 1 ? 1 : 1 - ss(this.cut - 0.06, this.cut, u));
-      const g = flat[i] = groundAt(sp[i].x, sp[i].z), o = this.off; sp[i].y = g + o + (1 - ss(R * 0.6, R * 1.6, Math.abs(o))) * 0.3 * (R - this.rad[i]);
+      const g = flat[i] = groundAt(sp[i].x, sp[i].z), o = this.off; sp[i].y += (1 - ss(0, R * 1.2 + 0.2, Math.abs(o - 0.35 * R))) * (g + o - sp[i].y + 0.3 * (R - this.rad[i]));   // (at the surface she hugs the sand; deeper down or in the air she follows the head's own path)
     }
     for (let pass = 0; pass < 3; pass++) for (let i = 1, prev = sp[0].y; i < RINGS - 1; i++) { const cur = sp[i].y; sp[i].y = (prev + 2 * cur + sp[i + 1].y) * 0.25; prev = cur; }
     wrapTube(this, RAD, you.yaw, 1e-10);
