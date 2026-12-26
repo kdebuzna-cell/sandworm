@@ -24,7 +24,7 @@ export class Herd {
 }
 
 // How each water stands: how much of its shore is sealed, how far it has sunk, how far the dryness has come.
-for (const w of waters) { w.seg = Math.max(72, Math.round(TAU * w.r / 1.27)); w.fill = null; w.sealed = 0; w.done = false; w.t = 0; w.level = WATER; w.front = 0; w.slow = Math.sqrt(w.r / 14.5); }
+for (const w of waters) { w.seg = Math.max(72, Math.round(TAU * w.r / 1.27)); w.fill = null; w.sealed = 0; w.done = false; w.t = 0; w.level = WATER; w.front = w.far = 0; w.slow = Math.sqrt(w.r / 14.5); w.full = w.slow * (18 + (w.range / w.slow - 10.25) / 1.7); }   // (full: the second its own circle is dry. From then on only the land between sealed waters goes on drying: w.far)
 
 // Where the shore is sealed it rises out of the water as a bank of drying mud, and the water draws back from it. o: metres outside the water's edge, f: how sealed it is here. The bank's height (the bed's own where there's no bank); the shaders do the same.
 const BANK = `
@@ -166,12 +166,14 @@ export class Waters {
   }
   spot(w, i) { const a = ((i + 0.5) / w.seg) * TAU, r = w.R(a) + 0.1; return { x: w.x + Math.cos(a) * r, z: w.z + Math.sin(a) * r }; }
   update(dt, you) {
-    let spread = false; this.sealed = 0;
+    let spread = false, creep = false; this.sealed = 0;
     for (const w of waters) {
       if (w.moved) { w.moved = false; let sum = 0; for (const f of w.fill) sum += f; w.sealed = sum / w.seg; if (w.sealed > 0.999) { w.done = true; w.sealed = 1; w.t = 0; this.just = w; } }
       if (w.done) {
         this.sealed++; const top = w.range;
         if (w.front < top || w.level > -3.6) { w.t += dt; const t = w.t / w.slow; w.level = WATER - 3.5 * ss(3, 48, t); w.front = Math.min(top, w.slow * (t < 3 ? 2 * t / 3 : 2 + 0.55 * (t - 3) + 1.15 * Math.max(0, t - 18))); spread = true; }
+        else if (w.far < 6000) { w.t += dt; creep = true; }
+        const s = Math.max(0, w.t - w.full); w.far = w.front + 2.5 * s + 10 * Math.max(0, s - 200);
       } else w.level = WATER - 0.05 * w.sealed;
       const d = Math.hypot(w.x - you.x, w.z - you.z) - w.max, l = this.looks.get(w);
       if (!l && d < 270) this.looks.set(w, new Look(this.scene, this.env, w)); else if (l && d > 340) { l.drop(this.scene); this.looks.delete(w); }
@@ -183,6 +185,7 @@ export class Waters {
       if (!l && d < 270) this.looks.set(r, new RiverLook(this.scene, this.env, r)); else if (l && d > 340) { l.drop(this.scene); this.looks.delete(r); }
     }
     if (spread && (this.dryT -= dt) < 0) { this.dryT = 0.12; touchDry(); }
+    if (creep && (this.creepT = (this.creepT || 0) - dt) < 0) { this.creepT = 0.7; touchDry(true); }
     for (const l of this.looks.values()) l.update();
     // The linked sandlings nearest you.
     const near = nearestWater(you.x, you.z), w = near.w; this.near = w; this.nearD = near.d; let n = 0;

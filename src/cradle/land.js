@@ -133,9 +133,23 @@ export const map = new THREE.DataTexture(data, N, N, THREE.RGBAFormat);
 map.magFilter = map.minFilter = THREE.LinearFilter;
 export const U = { uMap: { value: map }, uWin: { value: new THREE.Vector2() }, uTime: { value: 0 }, uYou: { value: new THREE.Vector3() } };
 const X = (i) => (i + 0.5) * CELL;
-// How far past (x, z) the dryness has come. Every sealed water spreads its own.
-function margin(ws, x, z, e, rd, rw) {
-  let m = LO; for (const w of ws) { const d = Math.hypot(x - w.x, z - w.z) - w.max; if (w.front - d - 3 - e < m) continue; m = Math.max(m, w.front - Math.max(0, w.rim(x, z) + 5) - e); }
+// Between sealed waters the land dries too, so their deserts grow together: wherever the two nearest waters are both sealed, once the dryness has crept that far (w.far) from each. With every water sealed that's everywhere.
+export function joined(x, z) {
+  let a = 1e9, b = 1e9, u = 1e9, p = null, q = null;
+  for (const w of waters) { const dx = x - w.x, dz = z - w.z, d = Math.sqrt(dx * dx + dz * dz) - w.r; if (!w.done) { if (d < u) u = d; } else if (d < a) { b = a; q = p; a = d; p = w; } else if (d < b) { b = d; q = w; } }
+  return q ? Math.min(u - b, p.far - a, q.far - b) : LO;
+}
+// The same over a whole window, worked out every 20 m.
+const JS = 16, JN = N / JS + 1;
+function joinGrid(wi, wj) {
+  const g = new Float32Array(JN * JN); let any = false;
+  for (let j = 0; j < JN; j++) for (let i = 0; i < JN; i++) { const v = clamp(joined(X(i * JS + wi), X(j * JS + wj)), LO, LO + SPAN + 20); g[j * JN + i] = v; if (v > LO) any = true; }
+  g.any = any; return g;
+}
+const joinAt = (g, i, j) => { if (!g.any) return LO; const a = i / JS | 0, b = j / JS | 0, f = i / JS - a, h = j / JS - b, k = b * JN + a; return (g[k] * (1 - f) + g[k + 1] * f) * (1 - h) + (g[k + JN] * (1 - f) + g[k + JN + 1] * f) * h; };
+// How far past (x, z) the dryness has come. Every sealed water spreads its own; jn: what joined() says here.
+function margin(ws, x, z, e, rd, rw, jn) {
+  let m = Math.max(LO, jn - e); for (const w of ws) { const d = Math.hypot(x - w.x, z - w.z) - w.max; if (w.front - d - 3 - e < m) continue; m = Math.max(m, w.front - Math.max(0, w.rim(x, z) + 5) - e); }
   // A river that has run dry spreads a little of its own; one that still flows, or a lake that isn't sealed, keeps its banks green.
   if (rw) { if (rw.done) { if (rw.river) { if (rw.front > 0) m = Math.max(m, rw.front - Math.max(0, rd + 5) - e * 0.5); for (const q of [rw.from, rw.to]) if (!q.done) m = Math.min(m, q.rim(x, z) * 6 - 6); } }   // (its sand stops at the edge of a lake that's still full)
     else m = Math.min(m, rd - 8 + e * 0.3); }
@@ -144,6 +158,7 @@ function margin(ws, x, z, e, rd, rw) {
 // The same, roughly, for places outside the window: is it desert there?
 export function isDesert(x, z) {
   let m = -99; for (const w of waters) if (w.front > 0) { const d = Math.hypot(x - w.x, z - w.z) - w.max; if (w.front - d > m) m = Math.max(m, w.front - Math.max(0, w.rim(x, z) + 5) - 3); }
+  if (m <= 14) m = Math.max(m, joined(x, z) - 3);
   const rd = rimDist(x, z), w = rimWater; if (w) { if (w.done) { if (w.river) m = Math.max(m, w.front - Math.max(0, rd + 5)); } else m = Math.min(m, rd - 8); }
   return m > 14 || Math.hypot(x - START.x, z - START.z) < START.r - 5;
 }
@@ -154,14 +169,14 @@ function pack(f, j0 = 0, j1 = N) {
 // Moves the window so (x, z) is in the middle; does it a few rows at a time.
 export let shades = new Map();   // plant square → [[x, z, r, amount], …], kept so the shade can be redrawn
 function* fill(ni, nj, old) {
-  const f = G, ws = live(ni, nj);
+  const f = G, ws = live(ni, nj), jg = joinGrid(ni, nj);
   for (let j = 0; j < N; j++) {
     for (let i = 0; i < N; i++) {
       const k = j * N + i, oi = i + ni - win.i, oj = j + nj - win.j;
       f.shade[k] = 0;
       if (old && oi >= 0 && oj >= 0 && oi < N && oj < N) { const o = oj * N + oi; f.edge[k] = F.edge[o]; f.sand[k] = F.sand[o]; f.trail[k] = F.trail[o]; f.dry[k] = F.dry[o]; f.rd[k] = F.rd[o]; f.rw[k] = F.rw[o]; continue; }
       const x = X(i + ni), z = X(j + nj);
-      f.edge[k] = 9 * nEdge(x * 0.03, z * 0.03) + 4 * nEdge(x * 0.11, z * 0.11) + 3; f.sand[k] = Math.hypot(x - START.x, z - START.z) < 20 ? sand0At(x, z) : 0; f.trail[k] = 255 * (1 - ss(0.7, 1.9, trailDist(x, z))); f.rd[k] = rimDist(x, z); f.rw[k] = rimWater; f.dry[k] = margin(ws, x, z, f.edge[k], f.rd[k], f.rw[k]);
+      f.edge[k] = 9 * nEdge(x * 0.03, z * 0.03) + 4 * nEdge(x * 0.11, z * 0.11) + 3; f.sand[k] = Math.hypot(x - START.x, z - START.z) < 20 ? sand0At(x, z) : 0; f.trail[k] = 255 * (1 - ss(0.7, 1.9, trailDist(x, z))); f.rd[k] = rimDist(x, z); f.rw[k] = rimWater; f.dry[k] = margin(ws, x, z, f.edge[k], f.rd[k], f.rw[k], joinAt(jg, i, j));
     }
     if (j % 4 === 3) yield;
   }
@@ -174,16 +189,17 @@ function splat(f, wi, wj, [x, z, r, amt]) {
   for (let j = Math.max(0, Math.ceil(cj - rr)); j <= Math.min(N - 1, cj + rr); j++) for (let i = Math.max(0, Math.ceil(ci - rr)); i <= Math.min(N - 1, ci + rr); i++) { const d = Math.hypot(i - ci, j - cj) / Math.max(rr, 0.01); if (d < 1) f.shade[j * N + i] += amt * (1 - d * d); }
 }
 export function addShade(key, list) { shades.set(key, list); for (const s of list) splat(F, win.i, win.j, s); shadeDirty = true; }
-let shadeDirty = false, job = null, sweep = 0, redo = false;
-export function touchDry() { redo = true; }   // a water's dryness has spread
+let shadeDirty = false, job = null, sweep = 0, redo = false, creep = false, JG = null;
+export function touchDry(slow) { if (slow) creep = true; else redo = true; }   // a water's dryness has spread (slow: only the land between them)
 const corner = (v) => Math.round(v / CELL / STEP) * STEP - N / 2;
 export function moveWindow(x, z, now = false) {
   if (now) { for (const _ of fill(corner(x), corner(z), false)); return; }
   if (!job && (Math.abs(x / CELL - win.i - N / 2) > STEP * 0.75 || Math.abs(z / CELL - win.j - N / 2) > STEP * 0.75)) job = fill(corner(x), corner(z), true);
   if (job) { const t = performance.now(); while (performance.now() - t < 2.5) if (job.next().done) { job = null; redo = true; break; } return; }
+  if (creep && !sweep) { creep = false; const g = joinGrid(win.i, win.j); if (!JG || JG.i !== win.i || JG.j !== win.j || g.some((v, k) => Math.abs(v - JG[k]) > 0.2)) redo = true; }
   if (redo || sweep) {   // the spreading fronts, a strip per frame
-    const ws = live(win.i, win.j), j1 = Math.min(N, sweep + 48); if (!sweep) redo = false;
-    if (ws.length || rivers.some((r) => r.front > 0)) for (let j = sweep; j < j1; j++) { const z0 = X(j + win.j); for (let i = 0; i < N; i++) { const k = j * N + i; if (F.dry[k] < LO + SPAN) F.dry[k] = margin(ws, X(i + win.i), z0, F.edge[k], F.rd[k], F.rw[k]); } }
+    const ws = live(win.i, win.j), j1 = Math.min(N, sweep + 48); if (!sweep) { redo = false; JG = joinGrid(win.i, win.j); JG.i = win.i; JG.j = win.j; }
+    if (ws.length || JG.any || rivers.some((r) => r.front > 0)) for (let j = sweep; j < j1; j++) { const z0 = X(j + win.j); for (let i = 0; i < N; i++) { const k = j * N + i; if (F.dry[k] < LO + SPAN) F.dry[k] = margin(ws, X(i + win.i), z0, F.edge[k], F.rd[k], F.rw[k], joinAt(JG, i, j)); } }
     sweep = j1 >= N ? 0 : j1;
     if (!sweep) { pack(F); map.needsUpdate = true; shadeDirty = false; }
   } else if (shadeDirty) { shadeDirty = false; pack(F); map.needsUpdate = true; }

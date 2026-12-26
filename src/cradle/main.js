@@ -9,7 +9,7 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { critterTime } from '../critters.js';
 import { rnd, clamp, angleTo } from '../util.js';
-import { U, SIZE, MID, START, waters, rivers, trails, soil, rimDist, rimWater, nearestWater, groundAt, dryAt, moveWindow, touchDry, inside, ss } from './land.js';
+import { U, SIZE, MID, START, waters, rivers, trails, soil, rimDist, rimWater, nearestWater, groundAt, dryAt, moveWindow, touchDry, joined, inside, ss } from './land.js';
 import { ray, dot, broad } from './textures.js';
 import { groundMaterial } from './materials.js';
 import { Jungle } from './plants.js';
@@ -350,7 +350,7 @@ function tell(dt) {
     if (rd > 30) shortOf = null; else if (rd < 5 && !w.done && shortOf !== w && friends.count < needed(w)) { shortOf = w; say(`The wall won't hold: ${w.name.replace(/^a /, 'this ')} needs ${needed(w)} sandlings, and you have ${friends.count}. Find wild ones, or split a longer worm.`, 8); }
     if (pc >= 50) tip(3, 'Half the pond is walled off. The jungle is starting to feel it…', 5);
   }
-  if (pond.just) { const s = pond.just, n = pond.sealed; pond.just = null; you.mass += 1.5 + s.r * 0.035; if (n > 1) say(waters.every((q) => q.done) ? 'The last water is gone. All of Arakkis is desert.' : pond.cut ? 'Sealed! The river that ran out of it is drying up: its bed will be a road of sand.' : `Sealed! ${n} of ${waters.length} waters are walled off.`, 7); pond.cut = null; save(); }
+  if (pond.just) { const s = pond.just, n = pond.sealed; pond.just = null; you.mass += 1.5 + s.r * 0.035; if (n > 1) say(waters.every((q) => q.done) ? 'The last water is gone. All of Arakkis is desert.' : pond.cut ? 'Sealed! The river that ran out of it is drying up: its bed will be a road of sand.' : `Sealed! ${n} of ${waters.length} waters are walled off.${n === 2 ? ' Between sealed waters the land dries out too: your deserts will grow together.' : ''}`, 7); pond.cut = null; save(); }
   if (waters[0].done) tip(4, 'The water is sealed! Without it, the jungle begins to die.', 7);
   if (waters[0].done && waters[0].level < -1.7) tip(5, 'Something was lying under the water all along…', 7);
   if (you.kind === 'sand' && step1 < 7 && waters[0].front > 62 && friends.count >= NEED && dryAt(you.x, you.z) > 0.9 && !you.binding) { step1 = 7; say('The sand is deep enough now. Press T: you and your sandlings bind together into a worm.', 10); }
@@ -379,16 +379,26 @@ function tell(dt) {
 let mapOn = false, mapT = 0;
 // Very small in the corner; N makes it big and small again.
 function showMap(big) { mapOn = big; mapT = 0; $('map').className = big ? '' : 'small'; $('mapc').width = $('mapc').height = big ? 720 : 300; drawMap(); drawYou(); }
-const mapBase = document.createElement('canvas');
+const mapBase = document.createElement('canvas'), joins = document.createElement('canvas'), JM = 160; let joinV = null, joinRow = 0, joinIm = null;
+// Where the land between sealed waters has dried, as a small picture: worked out a few rows at a time (n), over and over.
+function drawJoins(n) {
+  if (!joinV) { joins.width = joins.height = JM; joinV = new Float32Array(JM * JM); joinIm = joins.getContext('2d').createImageData(JM, JM); }
+  if (pond.sealed < 2) return;
+  for (; n > 0; n--) {
+    for (let i = 0, j = joinRow; i < JM; i++) { const k = j * JM + i, v = joinV[k] = joined(MID.x + ((i + 0.5) / JM - 0.5) * SIZE, MID.z + ((j + 0.5) / JM - 0.5) * SIZE); joinIm.data.set([226, 164, 95, 255 * ss(-10, 28, v)], k * 4); }
+    if (++joinRow === JM) { joinRow = 0; joins.getContext('2d').putImageData(joinIm, 0, 0); }
+  }
+}
 function drawMap() {
   const c = mapBase, g = c.getContext('2d'); c.width = c.height = 720; const S = c.width, k = S / SIZE, px = (x) => (x - MID.x) * k + S / 2, pz = (z) => (z - MID.z) * k + S / 2, dot = (x, z, r, col) => { g.fillStyle = col; g.beginPath(); g.arc(px(x), pz(z), r, 0, 7); g.fill(); };
   g.fillStyle = '#3d6428'; g.fillRect(0, 0, S, S); g.fillStyle = 'rgba(20,45,14,0.35)'; for (let i = 0; i < 1400; i++) { g.beginPath(); g.arc((i * 7919) % S, (i * 6151 + (i >> 3) * 97) % S, 2 + (i % 5), 0, 7); g.fill(); }
   g.strokeStyle = 'rgba(214,178,120,0.55)'; g.lineWidth = 1.4; for (const l of trails) { g.beginPath(); l.forEach(([x, z], i) => g[i ? 'lineTo' : 'moveTo'](px(x), pz(z))); g.stroke(); }
+  if (!joinV) drawJoins(JM); g.imageSmoothingQuality = 'high'; g.drawImage(joins, 0, 0, S, S);
   for (const w of waters) if (w.front > 4) dot(w.x, w.z, (w.max + w.front) * k + 1, '#e2a45f'); dot(START.x, START.z, 2.5, '#e2a45f');
   g.lineCap = 'round'; for (const r of rivers) { const wet = r.level > -1.5; if (!wet && r.front < 4) continue; g.strokeStyle = wet ? '#4aa3c8' : '#e2a45f'; g.lineWidth = wet ? 2 : 3; g.beginPath(); r.line.forEach(([x, z], i) => g[i ? 'lineTo' : 'moveTo'](px(x), pz(z))); g.stroke(); }
   g.fillStyle = 'rgba(120,66,28,0.6)'; for (const id of larder.eaten) g.fillRect(px((Math.floor(id / 2048) - 1024) * CELL), pz((id % 2048 - 1024) * CELL), CELL * k + 0.3, CELL * k + 0.3);
   for (const w of waters) { if (w.done && w.level < -3) { dot(w.x, w.z, 2, '#b8763a'); continue; } dot(w.x, w.z, Math.max(2.6, w.r * k), '#4aa3c8'); if (w.sealed > 0) { g.strokeStyle = '#ffd9a0'; g.lineWidth = 2; g.beginPath(); g.arc(px(w.x), pz(w.z), Math.max(2.6, w.r * k) + 2, 0, 6.284 * w.sealed); g.stroke(); } }
-  let sand = 0; const n = 100; for (let i = 0; i < n * n; i++) { const x = MID.x + ((i % n + 0.5) / n - 0.5) * SIZE, z = MID.z + (((i / n | 0) + 0.5) / n - 0.5) * SIZE; if (waters.some((w) => w.front > 4 && Math.hypot(x - w.x, z - w.z) < w.max + w.front - 9)) sand++; }
+  let sand = 0; const n = 100; for (let i = 0; i < n * n; i++) { const x = MID.x + ((i % n + 0.5) / n - 0.5) * SIZE, z = MID.z + (((i / n | 0) + 0.5) / n - 0.5) * SIZE; if (joinV[(((z - MID.z) / SIZE + 0.5) * JM * 0.99999 | 0) * JM + (((x - MID.x) / SIZE + 0.5) * JM | 0)] > 9 || waters.some((w) => w.front > 4 && Math.hypot(x - w.x, z - w.z) < w.max + w.front - 9)) sand++; }
   $('mapt').textContent = `${(sand / n / n * 100).toFixed(sand < 1000 ? 1 : 0)}% desert · ${pond.sealed} of ${waters.length} waters sealed${larder.eaten.size ? ' · dark patches: already fed on' : ''}`;
 }
 
@@ -435,7 +445,7 @@ export function step(dt, draw = true) {
   pond.update(dt, you); you.family = partsOf(you.mass); friends.update(dt, you, walk); grow(slack); jungle.fall(dt, (b, dx, dz) => { if (b.kind !== 'rock') for (let i = 0; i < (b.kind === 'cane' ? 2 : 8); i++) { const k = Math.random() * b.tall; puffs.add(b.x + dx * k, groundAt(b.x + dx * k, b.z + dz * k) + 0.3, b.z + dz * k, rnd(-1.5, 1.5), rnd(0.4, 1.6), rnd(-1.5, 1.5), rnd(0.8, 2), rnd(1, 2)); } if (b.kind === 'tree') sound.thud(0.4); }); jungle.sink(dt); puffs.step(dt, renderer.domElement.height);
   dryness += (dryRound() - dryness) * Math.min(1, dt * 0.5); const dry = dryness, lift = waterLift(you.x, you.z); groundM.userData.u.uLevel.value = pond.near.level;
   if ((saveT -= dt) < 0) { saveT = 10; save(); }
-  if ((mapT += dt) > (mapOn ? 1 : 5)) { mapT = 0; drawMap(); } if (mapOn || frame % 3 === 0) drawYou();
+  drawJoins(1); if ((mapT += dt) > (mapOn ? 1 : 5)) { mapT = 0; drawMap(); } if (mapOn || frame % 3 === 0) drawYou();
   const big = you.kind === 'worm'; me.m.visible = halo.visible = !big; const form = you.binding && you.binding.body; if (form) worm.update(dt, form); if (big) worm.update(dt, you); else { if (you.binding) halo.visible = false; me.pose(0, you.x, you.z, you.yaw, you.s * (form ? ss(-0.1, 0.02, you.binding.from) * (1 + ss(0.4, 0.05, you.binding.from) * (clamp(you.binding.press / you.s, 1, 2.4) - 1)) : 1), you.ph, lift + 0.02); me.done(); }
   puffs.u.uSun.value.copy(AIR.sandLit);
   halo.position.set(you.x, you.y + 0.05, you.z); halo.material.opacity = 0.28 + 0.1 * Math.sin(U.uTime.value * 3);
