@@ -106,10 +106,17 @@ export function trailDist(x, z) {
 }
 
 // ---------------------------------------------------------------- the ground
+// How deep a water's bed lies, rd metres in from the edge (rd < 0).
+const bedAt = (rd) => { const t = Math.min(1, -rd / 12); return -3.3 * (0.5 * t + 0.5 * ss(0, 1, t)); };
+// Is there open water within about pad metres? A sealed water drains from the edge inwards, and is deadly until its bed there lies bare.
+export function deadly(x, z, pad = 0) {
+  const rd = rimDist(x, z), w = rimWater; if (rd >= pad || !w) return false;
+  return !w.done || w.level > bedAt(Math.max(rd - pad, Math.min(rd, -(w.half || w.r)))) + dune(x, z) * dryAt(x, z) + 0.05;   // (no deeper than its middle)
+}
 // The soil, before any sand has blown over it.
 export function soil(x, z) {
   const rd = rimDist(x, z);
-  if (rd < 0) { const t = Math.min(1, -rd / 12); return -3.3 * (0.5 * t + 0.5 * ss(0, 1, t)); }
+  if (rd < 0) return bedAt(rd);
   const hills = 3.2 * fbm(nHill, x * 0.016, z * 0.016, 3) + 7 * nHill(x * 0.0031 + 40, z * 0.0031) * ss(60, 98, rd) + 0.35 * nHill(x * 0.09, z * 0.09) + 1.2;
   return hills * ss(2, 34, rd) + 0.32 * ss(0, 3, rd) - 0.14 * (1 - ss(0.6, 1.6, trailDist(x, z)));
 }

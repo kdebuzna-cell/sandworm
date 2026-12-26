@@ -4,7 +4,7 @@
 import * as THREE from 'three';
 import { makeMouth, skinMat, skinA, skinB, skinGroove, skinHead, hideRough, hideRidge, hideRidgeTilt, ridgeFade } from '../worms.js';
 import { rnd, clamp, tubeGeo, wrapTube } from '../util.js';
-import { groundAt, dryAt, normalAt, isDesert, ss } from './land.js';
+import { groundAt, dryAt, normalAt, isDesert, deadly, ss } from './land.js';
 import { dot } from './textures.js';
 
 const RINGS = 104, RAD = 22, SP = 0.35, PTS = 340, ZAXIS = new THREE.Vector3(0, 0, 1);
@@ -108,13 +108,13 @@ export class Larder {
   // Eat what's within r of (x, z); returns how many squares.
   graze(x, z, r) {
     let n = 0; const a = Math.floor((x - r) / CELL), b = Math.floor((x + r) / CELL), c = Math.floor((z - r) / CELL), d = Math.floor((z + r) / CELL);
-    for (let i = a; i <= b; i++) for (let j = c; j <= d; j++) { const u = (i + 0.5) * CELL, w = (j + 0.5) * CELL; if (Math.hypot(u - x, w - z) > r + CELL * 0.3 || this.eaten.has(this.id(i, j)) || dryAt(u, w) < 0.8) continue; this.eaten.add(this.id(i, j)); n++; }
+    for (let i = a; i <= b; i++) for (let j = c; j <= d; j++) { const u = (i + 0.5) * CELL, w = (j + 0.5) * CELL; if (Math.hypot(u - x, w - z) > r + CELL * 0.3 || this.eaten.has(this.id(i, j)) || dryAt(u, w) < 0.8 || deadly(u, w)) continue; this.eaten.add(this.id(i, j)); n++; }
     return n;
   }
   // The nearest sand she hasn't fed on (looked for twice a second).
   fresh(x, z, dt) {
     if ((this.t -= dt) > 0) return this.next; this.t = 0.5; this.next = null; const a = Math.floor(x / CELL), b = Math.floor(z / CELL); let best = 1e9;
-    for (let k = 0; k < 34 && (k - 1) * CELL < best; k++) for (let i = -k; i <= k; i++) for (let j = -k; j <= k; j += Math.abs(i) === k ? 1 : 2 * k || 1) { const u = (a + i + 0.5) * CELL, w = (b + j + 0.5) * CELL, d = Math.hypot(u - x, w - z); if (d < best && !this.eaten.has(this.id(a + i, b + j)) && isDesert(u, w)) { best = d; this.next = { x: u, z: w, d }; } }
+    for (let k = 0; k < 34 && (k - 1) * CELL < best; k++) for (let i = -k; i <= k; i++) for (let j = -k; j <= k; j += Math.abs(i) === k ? 1 : 2 * k || 1) { const u = (a + i + 0.5) * CELL, w = (b + j + 0.5) * CELL, d = Math.hypot(u - x, w - z); if (d < best && !this.eaten.has(this.id(a + i, b + j)) && isDesert(u, w) && !deadly(u, w)) { best = d; this.next = { x: u, z: w, d }; } }
     return this.next;
   }
   // Saved as runs: how far to the next eaten square, and how many in a row.
