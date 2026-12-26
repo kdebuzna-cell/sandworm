@@ -9,7 +9,8 @@
   canvas { display: block; touch-action: none; }
   .panel { position: fixed; background: rgba(22, 30, 14, 0.55); padding: 10px 14px; border-radius: 10px; pointer-events: none; font-size: 13px; line-height: 1.6; }
   #hud { left: 12px; top: 12px; min-width: 220px; } #goal { font-weight: 700; color: #ffe0a8; } #info, #fps { opacity: 0.75; font-size: 12px; }
-  #bar { height: 7px; border-radius: 4px; background: rgba(255, 255, 255, 0.18); margin: 5px 0; overflow: hidden; } #bar div { height: 100%; width: 0; background: #e0a45c; }
+  #bar { height: 7px; border-radius: 4px; background: rgba(255, 255, 255, 0.18); margin: 5px 0; overflow: hidden; } #bar div, #eat div { height: 100%; width: 0; background: #e0a45c; }
+  #eat { height: 7px; border-radius: 4px; background: rgba(255, 255, 255, 0.18); margin: 7px 0 5px; overflow: hidden; } #eat div { background: #9ccf5f; } #grown { opacity: 0.75; font-size: 12px; }
   #help { right: 12px; bottom: 12px; } #help kbd { background: rgba(255, 255, 255, 0.17); border-radius: 4px; padding: 0 5px; font-family: inherit; }
   #msg { position: fixed; left: 50%; bottom: 13%; transform: translateX(-50%); max-width: 80vw; text-align: center; font-size: 19px; font-weight: 600; text-shadow: 0 2px 10px #000, 0 0 3px #000; opacity: 0; transition: opacity 0.7s; pointer-events: none; }
   #loading { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; background: #26371c; letter-spacing: 0.3em; transition: opacity 1.2s; } #loading.gone { opacity: 0; pointer-events: none; }
@@ -23,7 +24,7 @@
 </script>
 </head>
 <body>
-  <div id="hud" class="panel"><div id="goal"></div><div id="bar"><div></div></div><div id="info"></div><div id="fps"></div></div>
+  <div id="hud" class="panel"><div id="goal"></div><div id="bar"><div></div></div><div id="info"></div><div id="eat"><div></div></div><div id="grown"></div><div id="fps"></div></div>
   <div id="help" class="panel"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> swim &nbsp; <kbd>Shift</kbd> dash<br>drag: look round &nbsp; scroll: zoom<br><kbd>T</kbd> bind into a worm / split up &nbsp; <kbd>Z</kbd> dive &nbsp; <kbd>Space</kbd> launch<br><kbd>N</kbd> map &nbsp; <kbd>G</kbd> graphics &nbsp; <kbd>M</kbd> sound &nbsp; <kbd>R</kbd><kbd>F</kbd> tilt &nbsp; <kbd>H</kbd> hide this<br><button id="home">Home screen</button> <button id="again">Start again</button></div>
   <div id="msg"></div>
   <div id="map" class="hidden"><canvas id="mapc" width="720" height="720"></canvas><div id="mapt"></div></div>

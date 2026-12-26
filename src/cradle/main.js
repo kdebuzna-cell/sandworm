@@ -289,7 +289,15 @@ addEventListener('resize', size);
 let msgT = 0, step1 = 0; const say = (t, s = 6) => { $('msg').textContent = t; $('msg').style.opacity = 1; msgT = s; };
 const wayTo = (w) => { const a = Math.atan2(w.x - you.x, w.z - you.z), d = angleTo(rig.yaw + Math.PI, a), s = Math.abs(d); return s < 0.5 ? 'ahead' : s > 2.4 ? 'behind you' : (s < 1.2 ? 'ahead, ' : '') + (d > 0 ? 'left' : 'right'); };
 let againT = 0, swimT = 0;
+// The green bar. A worm: how far she has eaten her way to the next 10 m. Sandlings: how much of the worm they could bind into is here.
+function eatBar() {
+  let k, s;
+  if (you.kind === 'worm') { const a = Math.floor(you.len / 10) * 10, b = Math.min(LONGEST, a + 10); k = (you.len - a) / (b - a); s = you.len >= LONGEST ? 'fully grown' : `eating: ${Math.floor(k * 100)}% of the way to ${b} m`; s += ` · ${partsOf(you.len)} sandlings if you split`; }
+  else { const n = friends.count, all = partsOf(you.mass); k = Math.min(1, n / all); s = n < NEED ? `${n} of the ${NEED} sandlings it takes to make a worm` : `together: a ${size1(Math.max(6, you.mass * clamp(n / all, 0.45, 1)))} worm${n < all ? ` (${all} sandlings: ${size1(Math.max(6, you.mass))})` : ''}`; if (n < NEED) k = n / NEED; }
+  $('eat').firstElementChild.style.width = clamp(k, 0, 1) * 100 + '%'; $('grown').textContent = s;
+}
 function tell(dt) {
+  eatBar();
   msgT -= dt; againT -= dt; if (msgT < 0) $('msg').style.opacity = 0;
   const w = pond.near, rd = pond.nearD, pc = Math.floor(w.sealed * 100), tip = (n, t, s) => { if (step1 < n) { step1 = n; say(t, s); } };
   if (you.kind === 'sand') {
