@@ -14,6 +14,7 @@ import { ray, dot, broad } from './textures.js';
 import { groundMaterial } from './materials.js';
 import { Jungle } from './plants.js';
 import { Waters, Friends, Herd, waterLift, needed } from './pond.js';
+import { NightMusic } from './music.js';
 import { Ground } from './ground.js';
 import { sky as air, turnSky, touch, fade, DOME } from './sky.js';
 import { jungleKey } from '../worlds.js';
@@ -315,7 +316,7 @@ const sound = {
     if (this.c) return; const c = this.c = new AudioContext(), b = c.createBuffer(1, c.sampleRate * 3, c.sampleRate), d = b.getChannelData(0); for (let i = 0, l = 0; i < d.length; i++) d[i] = l = l * 0.6 + (Math.random() * 2 - 1) * 0.4;
     this.out = c.createGain(); this.out.gain.value = 0.7 * (settings.vol ?? 1); this.out.connect(c.destination);
     const bed = (type, f, q) => { const s = c.createBufferSource(); s.buffer = b; s.loop = true; const k = c.createBiquadFilter(), g = c.createGain(); k.type = type; k.frequency.value = f; k.Q.value = q; g.gain.value = 0; s.connect(k).connect(g).connect(this.out); s.start(rnd(0, 2)); return g.gain; };
-    this.leaves = bed('bandpass', 2600, 0.4); this.lap = bed('bandpass', 620, 0.8); this.wind = bed('lowpass', 380, 0.6); this.rumble = bed('lowpass', 95, 1.2); this.next = 0;
+    this.leaves = bed('bandpass', 2600, 0.4); this.lap = bed('bandpass', 620, 0.8); this.wind = bed('lowpass', 380, 0.6); this.rumble = bed('lowpass', 95, 1.2); this.next = 0; this.music = new NightMusic(c, this.out);
   },
   // A deep thump: landing, a tree coming down, binding.
   thud(R) { if (!this.c || this.off) return; const c = this.c, t = c.currentTime, o = c.createOscillator(), g = c.createGain(), v = clamp(0.18 + R * 0.16, 0, 0.6); o.frequency.setValueAtTime(95 - Math.min(40, R * 12), t); o.frequency.exponentialRampToValueAtTime(28, t + 0.5); g.gain.setValueAtTime(v, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.7); o.connect(g).connect(this.out); o.start(t); o.stop(t + 0.75); },
@@ -324,6 +325,7 @@ const sound = {
     if (!this.c) return; const t = this.c.currentTime, near = ss(14, 0, pond.nearD) * ss(-3.2, -0.2, pond.near.level);
     this.leaves.setTargetAtTime(0.05 * (1 - dry), t, 0.5); this.lap.setTargetAtTime(near * (0.1 + 0.05 * Math.sin(t * 1.9)), t, 0.3); this.wind.setTargetAtTime(0.03 + 0.4 * dry * (0.8 + 0.2 * Math.sin(t * 0.6)), t, 0.6);
     this.rumble.setTargetAtTime(quake > 0 ? quake : you.kind === 'worm' ? Math.min(1.1, Math.abs(you.v) * 0.05 * (0.5 + girth(you.len) * 0.5)) : 0, t, 0.2);
+    this.music.update(air.night);
     if (t > this.next && !this.off) { this.next = t + rnd(0.5, 2.6) / Math.max(0.02, 1 - dry * 1.05); if (dry < 0.9) air.night > 0.5 ? this.cricket(t) : this.bird(t); }
   },
   cricket(t) { const c = this.c, f = rnd(3600, 4800), p = c.createStereoPanner(), o = c.createOscillator(), g = c.createGain(), n = 3 + (Math.random() * 4 | 0), v = rnd(0.004, 0.012); p.pan.value = rnd(-0.9, 0.9); o.frequency.value = f; g.gain.setValueAtTime(0, t);
@@ -505,7 +507,7 @@ function loop(now) {
   const raw = (now - last) / 1000, dt = Math.min(0.06, raw); last = now; if (raw < 0.5) fps += (1 / Math.max(raw, 0.001) - fps) * 0.05;
   step(dt); $('fps').textContent = `${Math.round(fps)} fps · ${Q[quality].name} (G)`;
 }
-window.__cradle = { air, change, launch, worm, larder, puffs, rivers, save, step, you, rig, pond, friends, keys, U, renderer, scene, camera, jungle, ground, grow, waters, setQuality, sun, showMap, get composer() { return composer; } };
+window.__cradle = { air, sound, change, launch, worm, larder, puffs, rivers, save, step, you, rig, pond, friends, keys, U, renderer, scene, camera, jungle, ground, grow, waters, setQuality, sun, showMap, get composer() { return composer; } };
 async function begin() {
   const back = restore(); rig.yaw = you.yaw + Math.PI;
   if (you.saved) for (let i = 0; !you.saved.worm && i < you.saved.n; i++) { const a = rnd(0, 6.28), r = rnd(1, 2 + Math.sqrt(you.saved.n) * 0.4); friends.add(you.x + Math.cos(a) * r, you.z + Math.sin(a) * r, true); }
