@@ -285,7 +285,7 @@ export class Jungle {
     this.falling = this.falling.filter((f) => {
       f.t += dt; const { b } = f, rock = b.kind === 'rock', T = rock ? 1.6 : b.kind === 'cane' ? 1 : 1.9, slow = rock ? 0 : b.kind === 'cane' ? 45 : 80, q = Math.min(1, f.t / T); if (b.cell && b.cell.gone) return false;
       if (f.below) {
-        const k = Math.min(1, f.t / (3 + b.high * 0.3));
+        const k = Math.min(1, f.t / (6 + b.high * 0.6));
         fm.makeTranslation(b.x, f.y - b.high * k ** 1.5, b.z).multiply(fr.makeRotationAxis(axis.set(f.ax, 0, f.az), f.lean * ss(0, 0.65, k))).multiply(fr.makeTranslation(-b.x, -f.y, -b.z)); if (k >= 1) fm.makeScale(0, 0, 0);
         for (const p of b.parts) { p.im.setMatrixAt(p.i, fr.multiplyMatrices(fm, p.m)); p.im.instanceMatrix.needsUpdate = true; }
         return k < 1;
