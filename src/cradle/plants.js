@@ -2,11 +2,11 @@
 import * as THREE from 'three';
 import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import * as T from './textures.js';
-import { rand, rr } from './textures.js';
+import { rand, rr, reseed } from './textures.js';
 import { living, mossy } from './materials.js';
-import { HALF, RUIN, START, soil, noise, rimDist, trailDist, sandAt, shadeAt, ss } from './land.js';
+import { START, TAU, waters, soil, noise, rimDist, trailDist, sand0At, addShade, shades, seeded, ss } from './land.js';
 
-const V = (x, y, z) => new THREE.Vector3(x, y, z), TAU = Math.PI * 2;
+const V = (x, y, z) => new THREE.Vector3(x, y, z);
 
 // ---------------------------------------------------------------- pieces
 class Mesh3 {   // collects triangles
@@ -131,123 +131,193 @@ function blockGeo(seed) {   // a worn, squared stone, 2 × 1 × 1.2
 }
 
 // ---------------------------------------------------------------- planting
-const CELL = 32, dummy = new THREE.Object3D(), tint = new THREE.Color();
-const cGreens = ['#3f7d22', '#568f26', '#2f6b26', '#6f9a2a', '#3c7a3a'];
+// The jungle grows in squares round you: big ones (64 m) hold trees, bamboo,
+// rocks and finds; small ones (32 m) hold the undergrowth. Each square always
+// grows back the same.
+const BIG = 64, SMALL = 32, dummy = new THREE.Object3D(), tint = new THREE.Color();
+const cGreens = ['#3f7d22', '#568f26', '#2f6b26', '#6f9a2a', '#3c7a3a'], pickStone = () => ['#ffffff', '#e6dccb', '#cfc3b0', '#f4ead8'][(rand() * 4) | 0];
+const pick = (a) => a[(rand() * a.length) | 0], some = (n, f) => Array.from({ length: n }, f);
+const patchy = (x, z, s, o, lo = 0.35, hi = 0.65) => ss(lo, hi, noise(x + o * 37, z - o * 53, s) * 0.5 + 0.5);
+// What lies at each water: a skeleton under it, or a ruin beside it.
+export const finds = waters.map((w, i) => {
+  const R = seeded(700 + i * 31), a = i ? R() * TAU : -0.68, kind = !i ? 'both' : R() < 0.45 ? 'bones' : R() < 0.65 ? 'ruin' : '';
+  const d = i ? w.R(a) + 9 : 27, b = i ? R() * TAU : 2.5, rb = i ? w.R(b) - 5 : 9.2;
+  return { ruin: (kind === 'ruin' || kind === 'both') && { x: i ? w.x + Math.cos(a) * d : 21, z: i ? w.z + Math.sin(a) * d : -17, turn: i ? R() * TAU : 0 },
+    bones: (kind === 'bones' || kind === 'both') && { x: i ? w.x + Math.cos(b) * rb : -7.4, z: i ? w.z + Math.sin(b) * rb : 5.5, yaw: i ? -b + Math.PI / 2 + (R() - 0.5) : 0.85, s: i ? 0.8 + R() * 0.9 : 1 } };
+});
+const ruins = finds.map((f) => f.ruin).filter(Boolean);
+
 export class Jungle {
   constructor(scene) {
-    this.scene = scene; this.meshes = []; this.blocks = [];   // blocks: { x, z, r } you can't pass through
-    this.build();
+    this.scene = scene; this.big = new Map(); this.small = new Map(); this.queue = []; this.meshes = new Set(); this.blockCells = new Map();
+    reseed(77); this.shapes();
   }
-  // Plants of one kind, split in squares so what's off screen or far away isn't drawn.
-  plant(geos, mat, spots, { far = 90, cast = true, cell = CELL, thin = true } = {}) {
-    const groups = new Map();
-    spots.forEach((s, i) => { const v = i % geos.length, k = Math.floor(s.x / cell) + ',' + Math.floor(s.z / cell) + ',' + v; if (!groups.has(k)) groups.set(k, { v, l: [] }); groups.get(k).l.push(s); });
-    for (const { v, l } of groups.values()) {
+  shapes() {
+    const live = (o) => living(o), S = this.S = {};
+    const crown = live({ map: T.canopy, sway: 0.004, shed: true, rough: 0.55 }), red = live({ map: T.maple, sway: 0.004, shed: true, rough: 0.6 }), grass = live({ sway: 0.07, wilt: 0.5, rough: 0.55 }), fernM = live({ map: T.fern, sway: 0.03, wilt: 0.75 });
+    S.bark = mossy({ tile: T.bark, uv: true, moss: 0.36, bump: 0.045, tint: '#efe2cd' });
+    S.trees = {
+      tall: { v: some(3, () => tree({ h: rr(21, 27), r: rr(0.55, 0.8), lean: 2, crown: 5.6, puffs: 9, size: 2.1, bare: 0.5, roots: 7 })), mat: crown, cols: ['#3f7a24', '#4d8a2a', '#5f9630', '#356f2a'], wide: 1.25 },
+      gold: { v: some(2, () => tree({ h: rr(16, 20), r: rr(0.38, 0.5), lean: 1.6, crown: 4.4, puffs: 9, size: 1.7, bare: 0.36, roots: 5 })), mat: crown, cols: ['#d99a18', '#e0ad24', '#c97f14', '#a9a02a'], wide: 0.8 },
+      red: { v: some(2, () => tree({ h: rr(8, 10.5), r: rr(0.2, 0.27), lean: 1.5, crown: 3.1, puffs: 8, size: 1.15, bare: 0.28, roots: 4 })), mat: red, cols: ['#b3203a', '#c4322e', '#a51c48', '#d1552a'], wide: 0.42 },
+      small: { v: some(2, () => tree({ h: rr(7, 10), r: rr(0.16, 0.24), lean: 1.8, crown: 2.7, puffs: 8, size: 1.25, bare: 0.3, roots: 4 })), mat: crown, cols: cGreens, wide: 0.36 },
+    };
+    S.vines = { g: some(3, vine), m: live({ map: T.ivy, sway: 0.02, shed: true }) };
+    S.cane = some(3, bambooCane); S.caneM = live({ sway: 0.012, rough: 0.35 }); S.caneL = live({ map: T.bamboo, sway: 0.012, shed: true });
+    S.rocks = { g: [1, 2, 3, 4].map((s) => rockGeo(s * 3.7, rr(0.62, 0.95))), m: mossy({ scale: 0.36, moss: 0.5, bump: 0.11 }) };
+    S.pebbles = { g: [rockGeo(21, 0.6, 1), rockGeo(23, 0.55, 1)], m: mossy({ scale: 1.6, moss: 0.24, bump: 0.02 }) };
+    S.wall = { g: [blockGeo(31), blockGeo(33), blockGeo(35)], m: mossy({ scale: 0.9, moss: 0.4, bump: 0.05 }) }; S.fernTop = { g: [fern()], m: fernM }; S.ivy = { g: [vine()], m: live({ map: T.ivy, sway: 0.01, shed: true }) };
+    S.bones = { g: skeleton(), m: mossy({ tile: T.rock, scale: 0.7, moss: 0.34, bump: 0.03, tint: '#fff0d4', dryTint: '2.3' }) };
+    const broadM = (o) => live({ map: T.broad, ...o });
+    // Undergrowth: [tries per m², shapes, material, how welcome at p, one plant, options]. p: x, z, rd (to water), td (to the trail), o(trail, rim) openness.
+    this.under = [
+      [0.128, [bush(), bush()], live({ map: T.canopy, sway: 0.02, shed: true }), (p) => p.o(2.4, 5) * patchy(p.x, p.z, 0.05, 3, 0.4, 0.7), () => ({ s: rr(0.8, 1.9) }), { far: 125, gap: 2.4, shade: 1 }],
+      [0.074, [cycad(), cycad()], live({ map: T.palm, sway: 0.02, wilt: 0.55 }), (p) => p.o(2.2, 3.4) * 0.75, () => ({ s: rr(0.75, 1.7), c: pick(['#3f7a26', '#5b8f2c', '#8a9a30']) }), { far: 115, gap: 3.8, shade: 1.1 }],
+      [0.172, [giantLeaf(), giantLeaf()], broadM({ sway: 0.03, wilt: 0.7, rough: 0.52 }), (p) => p.o(1.7, 1.8) * Math.max(patchy(p.x, p.z, 0.07, 4, 0.45, 0.65), 0.5 * ss(9, 2, p.rd)), () => ({ s: rr(0.8, 1.5), c: pick(['#3f8a2c', '#2f7a34', '#5fa032']) }), { far: 90, gap: 1.7, shade: 0.9 }],
+      [1.13, some(3, fern), fernM, (p) => p.o(1.3, 0.6) * (0.2 + 0.8 * patchy(p.x, p.z, 0.06, 7, 0.3, 0.55)), () => ({ s: rr(0.45, 1.25) }), { far: 75, gap: 0.8, shade: 0.7 }],
+      [1.38, some(3, broad), broadM({ sway: 0.03, wilt: 0.8, rough: 0.55 }), (p) => p.o(1.0, 0.4) * (0.18 + 0.82 * patchy(p.x, p.z, 0.075, 8, 0.33, 0.58)), () => ({ s: rr(0.4, 0.95), c: pick(['#3f8a2c', '#4f9636', '#2f7a34', '#6fa436']) }), { far: 65, gap: 0.62, shade: 0.5 }],
+      [2.7, some(2, creeper), broadM({ sway: 0.02, wilt: 0.85, rough: 0.58 }), (p) => p.o(0.7, 0.2) * (0.3 + 0.7 * patchy(p.x, p.z, 0.05, 9, 0.3, 0.6)), () => ({ s: rr(0.5, 1.05), c: pick(['#3f7d3a', '#4f8f3c', '#3a7440', '#67983a']) }), { far: 50, cast: false, shade: 0.4 }],
+      [2.2, [blades(16, 0.5, 0.022, 0.12), blades(18, 0.62, 0.02, 0.16)], grass, (p) => (p.sand > 0.55 || p.rd < 0 ? 0 : ss(0.5, 1.1, p.td) * Math.max(0.75 * ss(3.2, 1.2, p.td), 0.65 * patchy(p.x, p.z, 0.09, 10, 0.5, 0.7), 0.7 * ss(3.5, 0.6, p.rd))), () => ({ s: rr(0.5, 1.15), c: pick(['#6f9a2c', '#8aa838', '#557f28', '#a3a83e']) }), { far: 50, cast: false }],
+      [1.03, [blades(12, 1.7, 0.034, 0.14), blades(10, 1.4, 0.04, 0.12)], grass, (p) => (p.rd > -1.9 && p.rd < 0.7 ? patchy(p.x, p.z, 0.1, 11, 0.5, 0.62) : 0), () => ({ s: rr(0.7, 1.2), c: pick(['#6d9440', '#839c42', '#557f36']) }), { far: 90 }],
+      [0.49, [flower(), flower()], live({ sway: 0.05, wilt: 0.8, rough: 0.7 }), (p) => p.o(0.8, 0.3) * patchy(p.x, p.z, 0.11, 12, 0.6, 0.72), (p) => ({ s: rr(0.7, 1.3), c: patchy(p.x, p.z, 0.04, 13) > 0.5 ? pick(['#ffffff', '#f3e7b0', '#ffd6ea']) : pick(['#e0508a', '#f08a2c', '#c04ad0', '#ffd23a']), k: 1 }), { far: 40, cast: false }],
+      [0.7, S.pebbles.g, S.pebbles.m, (p) => (p.sand > 0.5 ? 0 : Math.max(p.td > 0.6 && p.td < 2 ? 0.75 * patchy(p.x, p.z, 0.2, 5) : 0.02, p.rd > -2 && p.rd < 0.8 ? 0.9 * patchy(p.x, p.z, 0.15, 6) : 0)), () => ({ s: 0.035 + 0.15 * Math.pow(rand(), 3), c: pick(['#ffffff', '#d9cdbd', '#b7ada0']), k: 1 }), { far: 40 }],
+    ];
+  }
+  spot(x, z) {
+    const rd = rimDist(x, z), td = trailDist(x, z), sand = Math.hypot(x - START.x, z - START.z) < 20 ? sand0At(x, z) : 0; let wall = false;
+    for (const r of ruins) if (Math.abs(r.x - x) < 3 && Math.hypot(x - r.x, z - r.z) < 3) wall = true;
+    return { x, z, rd, td, sand, o: (trail, rim) => (rd < rim || sand > 0.25 || wall ? 0 : ss(trail * 0.7, trail * 1.5, td)) };
+  }
+  // Plants of one kind in one square.
+  plant(cell, geos, mat, spots, { far = 90, cast = true, thin = true } = {}) {
+    for (let v = 0; v < geos.length; v++) {
+      const l = spots.filter((s, i) => (s.v ?? i) % geos.length === v); if (!l.length) continue;
       const im = new THREE.InstancedMesh(geos[v], mat.m || mat, l.length);
       l.forEach((s, i) => { dummy.position.set(s.x, s.y ?? soil(s.x, s.z) - 0.02, s.z); dummy.rotation.set(s.rx || 0, s.yaw ?? rand() * TAU, s.rz || 0); dummy.scale.set(s.s, s.s * (s.h || 1), s.s); dummy.updateMatrix(); im.setMatrixAt(i, dummy.matrix); im.setColorAt(i, tint.set(s.c || '#ffffff').multiplyScalar(s.k || 1)); });
       if (mat.depth) im.customDepthMaterial = mat.depth;
-      im.castShadow = cast; im.receiveShadow = true; im.computeBoundingSphere();
+      im.castShadow = cast; im.receiveShadow = true; im.computeBoundingSphere(); im.visible = false;
       im.userData = { far, full: l.length, thin, c: im.boundingSphere.center.clone(), r: im.boundingSphere.radius };
-      this.scene.add(im); this.meshes.push(im);
+      this.scene.add(im); cell.meshes.push(im); this.meshes.add(im);
     }
   }
-  // Tries `n` spots; want(x, z) says how welcome this plant is there (0 … 1).
-  scatter(n, want, spot, gap = 0) {
-    const out = [], grid = new Map(), key = (x, z) => Math.floor(x / gap) + ',' + Math.floor(z / gap);
+  scatter(x0, z0, size, n, want, one, gap = 0) {
+    const out = [];
     for (let i = 0; i < n; i++) {
-      let x = rr(-HALF + 6, HALF - 6), z = rr(-HALF + 6, HALF - 6);
-      if (gap < 5 && rand() < 0.75) { x *= 0.6; z *= 0.6; }
-      if (rand() > want(x, z)) continue;
-      if (gap) { let ok = true; for (let a = -1; a <= 1 && ok; a++) for (let b = -1; b <= 1 && ok; b++) for (const q of grid.get(key(x + a * gap, z + b * gap)) || []) if (Math.hypot(q.x - x, q.z - z) < gap) { ok = false; break; } if (!ok) continue; const k = key(x, z); if (!grid.has(k)) grid.set(k, []); grid.get(k).push({ x, z }); }
-      out.push({ x, z, ...spot(x, z) });
+      const x = x0 + rand() * size, z = z0 + rand() * size, p = this.spot(x, z); if (rand() > want(p)) continue;
+      if (gap && out.some((q) => Math.abs(q.x - x) < gap && Math.hypot(q.x - x, q.z - z) < gap)) continue;
+      out.push({ x, z, ...one(p) });
     }
     return out;
   }
-  build() {
-    const pick = (a) => a[(rand() * a.length) | 0], near = (x, z) => Math.hypot(x, z);
-    // 0 on the trail, sand, pond and ruin; 1 out in the green.
-    const open = (x, z, trail = 1.2, rim = 0.8) => { const rd = rimDist(x, z); if (rd < rim || sandAt(x, z) > 0.25 || Math.hypot(x - RUIN.x, z - RUIN.z) < 3) return 0; return ss(trail * 0.7, trail * 1.5, trailDist(x, z)); };
-    const patchy = (x, z, s, o, lo = 0.35, hi = 0.65) => ss(lo, hi, noise(x + o * 37, z - o * 53, s) * 0.5 + 0.5);
-    const lod = (x, z) => (near(x, z) < 92 ? 1 : 0.25);
-
-    // Trees first: they decide where the shade is.
-    const bark = mossy({ tile: T.bark, uv: true, moss: 0.36, bump: 0.045, tint: '#efe2cd' });
-    const crownMat = living({ map: T.canopy, sway: 0.004, shed: true, rough: 0.55 }), redMat = living({ map: T.maple, sway: 0.004, shed: true, rough: 0.6 });
-    const kinds = {
-      tall: { v: [0, 1, 2].map(() => tree({ h: rr(21, 27), r: rr(0.55, 0.8), lean: 2, crown: 5.6, puffs: 9, size: 2.1, bare: 0.5, roots: 7 })), mat: crownMat, cols: ['#3f7a24', '#4d8a2a', '#5f9630', '#356f2a'] },
-      gold: { v: [0, 1].map(() => tree({ h: rr(16, 20), r: rr(0.38, 0.5), lean: 1.6, crown: 4.4, puffs: 9, size: 1.7, bare: 0.36, roots: 5 })), mat: crownMat, cols: ['#d99a18', '#e0ad24', '#c97f14', '#a9a02a'] },
-      red: { v: [0, 1].map(() => tree({ h: rr(8, 10.5), r: rr(0.2, 0.27), lean: 1.5, crown: 3.1, puffs: 8, size: 1.15, bare: 0.28, roots: 4 })), mat: redMat, cols: ['#b3203a', '#c4322e', '#a51c48', '#d1552a'] },
-      small: { v: [0, 1].map(() => tree({ h: rr(7, 10), r: rr(0.16, 0.24), lean: 1.8, crown: 2.7, puffs: 8, size: 1.25, bare: 0.3, roots: 4 })), mat: crownMat, cols: cGreens },
-    };
-    const trees = this.scatter(5200, (x, z) => open(x, z, 2.6, 6.5) * (Math.hypot(x - START.x, z - START.z) < START.r + 2 ? 0 : 1) * (0.35 + 0.65 * ss(4, 34, rimDist(x, z))), (x, z) => {
-      const q = rand(), g = patchy(x, z, 0.018, 1, 0.45, 0.7), k = q < 0.36 ? 'tall' : q < 0.36 + 0.34 * g ? 'gold' : q < 0.68 && patchy(x, z, 0.03, 2, 0.5, 0.7) > 0.3 ? 'red' : 'small';
-      return { kind: k, s: rr(0.82, 1.2), yaw: rand() * TAU };
-    }, 5.4);
-    for (const [k, K] of Object.entries(kinds)) K.v.forEach((v, i) => {
-      const l = trees.filter((t, j) => t.kind === k && j % K.v.length === i); if (!l.length) return;
-      this.plant([v[0]], bark, l, { far: 260, cell: 64, thin: false });
-      for (const t of l) t.leaf = pick(K.cols);
-      this.plant([v[1]], K.mat, l.map((t) => ({ ...t, c: t.leaf, k: rr(0.85, 1.15) })), { far: 260, cell: 64, thin: false });
-      const wide = { tall: 1.25, gold: 0.8, red: 0.42, small: 0.36 }[k];
-      for (const t of l) { this.blocks.push({ x: t.x, z: t.z, r: wide * t.s }); shadeAt(t.x, t.z, 5, 0.35); }
-    });
-    // Hanging vines under the big crowns.
-    this.plant([vine(), vine(), vine()], living({ map: T.ivy, sway: 0.02, shed: true }), trees.filter((t) => t.kind === 'tall').flatMap((t) => Array.from({ length: 5 }, () => { const a = rand() * TAU, r = rr(1.2, 4.6); return { x: t.x + Math.cos(a) * r, z: t.z + Math.sin(a) * r, y: soil(t.x, t.z) + rr(10, 14.5) * t.s, s: rr(1, 1.5), c: pick(cGreens), k: 0.9 }; })), { far: 130, cell: 64 });
-
-    // Bamboo in groves.
-    const groves = [[-19, 9], [-24, 25], [24, 20], [-38, -20], [40, -30], [-12, 62], [36, 55]], canes = [];
-    for (const [gx, gz] of groves) for (let i = 0; i < 46; i++) { const a = rand() * TAU, r = Math.sqrt(rand()) * 6.5, x = gx + Math.cos(a) * r, z = gz + Math.sin(a) * r; if (open(x, z, 1.4, 1.5) < 0.5 || canes.some((c) => Math.hypot(c.x - x, c.z - z) < 0.42)) continue; canes.push({ x, z, s: rr(0.75, 1.35), yaw: rand() * TAU }); }
-    const cane = [0, 1, 2].map(bambooCane), caneMat = living({ sway: 0.012, rough: 0.35 }), caneLeaf = living({ map: T.bamboo, sway: 0.012, shed: true });
-    cane.forEach((v, i) => { const l = canes.filter((_, j) => j % 3 === i); this.plant([v[0]], caneMat, l.map((c) => ({ ...c, c: pick(['#6f9a3c', '#86a544', '#5d8a3a']) })), { far: 160, thin: false }); this.plant([v[1]], caneLeaf, l.map((c) => ({ ...c, c: '#7ea93a' })), { far: 160, thin: false }); });
-    for (const c of canes) { this.blocks.push({ x: c.x, z: c.z, r: 0.12 * c.s }); shadeAt(c.x, c.z, 1.6, 0.16); }
-
-    // Mossy rocks: a few big ones by the water, more in the green.
-    const rocks = [[-15.5, -13, 3.6], [-19.5, -9, 2.4], [-12, -18, 2.1], [17, 9, 1.5], [-9, 18.5, 1.7], [-3, 24, 1.1], [15, 33, 1.8], [-8, 40, 2.6], [20, 44, 2.2], [27, -13, 1.6]].map(([x, z, s]) => ({ x, z, s }));
-    rocks.push(...this.scatter(330, (x, z) => open(x, z, 2, 1.5) * 0.4, () => ({ s: Math.pow(rand(), 2.4) * 2.3 + 0.35 }), 3.5));
-    this.plant([1, 2, 3, 4].map((s) => rockGeo(s * 3.7, rr(0.62, 0.95))), mossy({ scale: 0.36, moss: 0.5, bump: 0.11 }), rocks.map((q) => ({ ...q, y: soil(q.x, q.z) + q.s * 0.16, rx: rr(-0.2, 0.2), rz: rr(-0.2, 0.2) })), { far: 140, thin: false });
-    for (const q of rocks) { this.blocks.push({ x: q.x, z: q.z, r: q.s * 0.88 }); shadeAt(q.x, q.z, q.s * 1.5, 0.5); }
-    // Pebbles along the trail and the shore.
-    this.plant([rockGeo(21, 0.6, 1), rockGeo(23, 0.55, 1)], mossy({ scale: 1.6, moss: 0.24, bump: 0.02 }), this.scatter(40000, (x, z) => { const t = trailDist(x, z), rd = rimDist(x, z); return sandAt(x, z) > 0.5 ? 0 : Math.max(t > 0.6 && t < 2 ? 0.55 * patchy(x, z, 0.2, 5) : 0.02, rd > -2 && rd < 0.8 ? 0.8 * patchy(x, z, 0.15, 6) : 0) * lod(x, z); }, () => ({ s: 0.035 + 0.15 * Math.pow(rand(), 3), c: pick(['#ffffff', '#d9cdbd', '#b7ada0']) })), { far: 40 });
-
-    // Undergrowth.
-    const clearRock = (x, z) => !rocks.some((q) => Math.hypot(q.x - x, q.z - z) < q.s * 0.8), P = (n, geos, mat, want, spot, o = {}) => {
-      const l = this.scatter(n, (x, z) => (clearRock(x, z) ? want(x, z) * lod(x, z) : 0), (x, z) => ({ c: pick(cGreens), k: rr(0.8, 1.2), ...spot(x, z) }), o.gap || 0);
-      this.plant(geos, mat, l, o); for (const s of l) if (o.shade) shadeAt(s.x, s.z, o.shade * s.s, 0.22);
-    };
-    P(5200, [bush(), bush()], living({ map: T.canopy, sway: 0.02, shed: true }), (x, z) => open(x, z, 2.4, 5) * patchy(x, z, 0.05, 3, 0.4, 0.7), () => ({ s: rr(0.8, 1.9) }), { far: 120, gap: 2.4, shade: 1 });
-    P(3000, [cycad(), cycad()], living({ map: T.palm, sway: 0.02, wilt: 0.55 }), (x, z) => open(x, z, 2.2, 3.4) * 0.75, () => ({ s: rr(0.75, 1.7), c: pick(['#3f7a26', '#5b8f2c', '#8a9a30']) }), { far: 110, gap: 3.8, shade: 1.1 });
-    P(7000, [giantLeaf(), giantLeaf()], living({ map: T.broad, sway: 0.03, wilt: 0.7, rough: 0.52 }), (x, z) => open(x, z, 1.7, 1.8) * Math.max(patchy(x, z, 0.07, 4, 0.45, 0.65), 0.5 * ss(9, 2, rimDist(x, z))), () => ({ s: rr(0.8, 1.5), c: pick(['#3f8a2c', '#2f7a34', '#5fa032']) }), { far: 90, gap: 1.7, shade: 0.9 });
-    P(46000, [fern(), fern(), fern()], living({ map: T.fern, sway: 0.03, wilt: 0.75 }), (x, z) => open(x, z, 1.3, 0.6) * (0.2 + 0.8 * patchy(x, z, 0.06, 7, 0.3, 0.55)), () => ({ s: rr(0.45, 1.25) }), { far: 75, gap: 0.8, shade: 0.7 });
-    P(56000, [broad(), broad(), broad()], living({ map: T.broad, sway: 0.03, wilt: 0.8, rough: 0.55 }), (x, z) => open(x, z, 1.0, 0.4) * (0.18 + 0.82 * patchy(x, z, 0.075, 8, 0.33, 0.58)), () => ({ s: rr(0.4, 0.95), c: pick(['#3f8a2c', '#4f9636', '#2f7a34', '#6fa436']) }), { far: 65, gap: 0.62, shade: 0.5 });
-    P(110000, [creeper(), creeper()], living({ map: T.broad, sway: 0.02, wilt: 0.85, rough: 0.58 }), (x, z) => open(x, z, 0.7, 0.2) * (0.3 + 0.7 * patchy(x, z, 0.05, 9, 0.3, 0.6)), () => ({ s: rr(0.5, 1.05), c: pick(['#3f7d3a', '#4f8f3c', '#3a7440', '#67983a']) }), { far: 50, cast: false, shade: 0.4 });
-    const grass = living({ sway: 0.07, wilt: 0.5, rough: 0.55 });
-    P(90000, [blades(16, 0.5, 0.022, 0.12), blades(18, 0.62, 0.02, 0.16)], grass, (x, z) => { const t = trailDist(x, z); return sandAt(x, z) > 0.55 || rimDist(x, z) < 0 ? 0 : ss(0.5, 1.1, t) * Math.max(0.75 * ss(3.2, 1.2, t), 0.65 * patchy(x, z, 0.09, 10, 0.5, 0.7), 0.7 * ss(3.5, 0.6, rimDist(x, z))); }, () => ({ s: rr(0.5, 1.15), c: pick(['#6f9a2c', '#8aa838', '#557f28', '#a3a83e']) }), { far: 50, cast: false });
-    // Reeds at the water's edge.
-    P(42000, [blades(12, 1.7, 0.034, 0.14), blades(10, 1.4, 0.04, 0.12)], grass, (x, z) => { const rd = rimDist(x, z); return rd > -1.9 && rd < 0.7 ? patchy(x, z, 0.1, 11, 0.5, 0.62) : 0; }, () => ({ s: rr(0.7, 1.2), c: pick(['#6d9440', '#839c42', '#557f36']) }), { far: 90 });
-    P(20000, [flower(), flower()], living({ sway: 0.05, wilt: 0.8, rough: 0.7 }), (x, z) => open(x, z, 0.8, 0.3) * patchy(x, z, 0.11, 12, 0.6, 0.72), (x, z) => ({ s: rr(0.7, 1.3), c: patchy(x, z, 0.04, 13) > 0.5 ? pick(['#ffffff', '#f3e7b0', '#ffd6ea']) : pick(['#e0508a', '#f08a2c', '#c04ad0', '#ffd23a']), k: 1 }), { far: 40, cast: false });
-    this.ruin(); this.bones();
+  // The random stream is shared, so every step of a square's growth restarts its own.
+  *growBig(cell, ci, cj) {
+    const S = this.S, x0 = ci * BIG, z0 = cj * BIG, shade = [], blocks = cell.blocks, key = ci * 7919 + cj * 104729, all = { far: 260, thin: false }; let step = 0;
+    const next = () => reseed(1 + (Math.abs(key * 31 + 977 * step++) % 2147483000));
+    next();
+    const trees = [];
+    for (let i = 0; i < 230; i++) {
+      const x = x0 + rr(2, BIG - 2), z = z0 + rr(2, BIG - 2), p = this.spot(x, z), q = rand();
+      if (rand() > p.o(2.6, 6.5) * (Math.hypot(x - START.x, z - START.z) < START.r + 2 ? 0 : 1) * (0.35 + 0.65 * ss(4, 34, p.rd)) * 0.75 || trees.some((t) => Math.hypot(t.x - x, t.z - z) < 5.4)) continue;
+      const g = patchy(x, z, 0.018, 1, 0.45, 0.7), kind = q < 0.36 ? 'tall' : q < 0.36 + 0.34 * g ? 'gold' : q < 0.68 && patchy(x, z, 0.03, 2, 0.5, 0.7) > 0.3 ? 'red' : 'small', K = S.trees[kind];
+      const t = { x, z, y: soil(x, z) - 0.02, kind, v: (rand() * K.v.length) | 0, s: rr(0.82, 1.2), yaw: rand() * TAU, leaf: pick(K.cols), k: rr(0.85, 1.15) };
+      trees.push(t); blocks.push({ x, z, r: K.wide * t.s }); shade.push([x, z, 5, 0.35]);
+    }
+    yield;
+    for (const [k, K] of Object.entries(S.trees)) { const l = trees.filter((t) => t.kind === k); this.plant(cell, K.v.map((v) => v[0]), S.bark, l.map((t) => ({ ...t, k: 1 })), all); this.plant(cell, K.v.map((v) => v[1]), K.mat, l.map((t) => ({ ...t, c: t.leaf })), all); }
+    next(); this.plant(cell, S.vines.g, S.vines.m, trees.filter((t) => t.kind === 'tall').flatMap((t) => some(5, () => { const a = rand() * TAU, r = rr(1.2, 4.6); return { x: t.x + Math.cos(a) * r, z: t.z + Math.sin(a) * r, y: t.y + rr(10, 14.5) * t.s, s: rr(1, 1.5), c: pick(cGreens), k: 0.9 }; })), { far: 130 });
+    yield; next();
+    const canes = [], groves = ci === -1 && cj === 0 ? [[-19, 9], [-24, 25]] : ci === 0 && cj === 0 ? [[24, 20]] : some(rand() < 0.55 ? 1 : rand() < 0.4 ? 2 : 0, () => [x0 + rr(8, BIG - 8), z0 + rr(8, BIG - 8)]);
+    for (const [gx, gz] of groves) for (let i = 0; i < 46; i++) { const a = rand() * TAU, r = Math.sqrt(rand()) * 6.5, x = gx + Math.cos(a) * r, z = gz + Math.sin(a) * r; if (this.spot(x, z).o(1.4, 1.5) < 0.5 || canes.some((c) => Math.hypot(c.x - x, c.z - z) < 0.42)) continue; canes.push({ x, z, s: rr(0.75, 1.35), yaw: rand() * TAU, v: canes.length % 3 }); }
+    this.plant(cell, S.cane.map((c) => c[0]), S.caneM, canes.map((c) => ({ ...c, c: pick(['#6f9a3c', '#86a544', '#5d8a3a']) })), { far: 170, thin: false }); this.plant(cell, S.cane.map((c) => c[1]), S.caneL, canes.map((c) => ({ ...c, c: '#7ea93a' })), { far: 170, thin: false });
+    for (const c of canes) { blocks.push({ x: c.x, z: c.z, r: 0.12 * c.s }); shade.push([c.x, c.z, 1.6, 0.16]); }
+    yield; next();
+    // Mossy rocks: some big ones by the water, the rest in the green.
+    const rocks = this.scatter(x0, z0, BIG, 26, (p) => p.o(2, 1.5) * (p.rd < 7 ? 0.75 : 0.4), (p) => ({ s: Math.pow(rand(), p.rd < 7 ? 1.1 : 2.4) * (p.rd < 7 ? 3 : 2.3) + 0.35 }), 3.5);
+    if (ci >= -1 && ci <= 0 && cj >= -1 && cj <= 0) for (const [x, z, s] of [[-15.5, -13, 3.6], [-19.5, -9, 2.4], [-12, -18, 2.1], [17, 9, 1.5], [-9, 18.5, 1.7], [-3, 24, 1.1], [15, 33, 1.8], [-8, 40, 2.6], [20, 44, 2.2], [27, -13, 1.6]]) if (Math.floor(x / BIG) === ci && Math.floor(z / BIG) === cj) rocks.push({ x, z, s });
+    this.plant(cell, S.rocks.g, S.rocks.m, rocks.map((q) => ({ ...q, y: soil(q.x, q.z) + q.s * 0.16, rx: rr(-0.2, 0.2), rz: rr(-0.2, 0.2) })), { far: 200, thin: false });
+    for (const q of rocks) { blocks.push({ x: q.x, z: q.z, r: q.s * 0.88 }); shade.push([q.x, q.z, q.s * 1.5, 0.5]); }
+    cell.rocks = rocks;
+    for (const f of finds) {
+      const r = f.ruin, b = f.bones;
+      if (r && Math.floor(r.x / BIG) === ci && Math.floor(r.z / BIG) === cj) { next(); this.ruin(cell, r, shade); }
+      if (b && Math.floor(b.x / BIG) === ci && Math.floor(b.z / BIG) === cj) { const m = new THREE.Mesh(S.bones.g, S.bones.m); m.position.set(b.x, -1.5 + 0.1 * (b.s - 1), b.z); m.rotation.set(0.05, b.yaw, 0.12); m.scale.setScalar(b.s); m.castShadow = m.receiveShadow = true; m.userData = { keep: true, far: 230, full: 1, c: m.position.clone(), r: 16 * b.s }; this.scene.add(m); cell.meshes.push(m); this.meshes.add(m); }
+    }
+    addShade('b' + cell.k, shade); this.block(cell); cell.done = true;
+  }
+  *growSmall(cell, ci, cj) {
+    const x0 = ci * SMALL, z0 = cj * SMALL, bk = Math.floor(ci / 2) + ',' + Math.floor(cj / 2), key = ci * 6151 + cj * 98317, shade = [], pts = [];
+    while (!this.big.get(bk)?.done) { if (!this.big.has(bk)) return; yield 'wait'; }
+    const rocks = this.big.get(bk).rocks.filter((q) => q.x > x0 - 4 && q.x < x0 + SMALL + 4 && q.z > z0 - 4 && q.z < z0 + SMALL + 4);
+    for (let u = 0; u < this.under.length; u++) {
+      const [n, geos, mat, want, one, o] = this.under[u], out = []; let r = 1 + (Math.abs(key * 37 + u * 7877) % 2147483000);
+      const grid = o.gap ? new Map() : null, tries = Math.round(n * SMALL * SMALL);
+      for (let i = 0; i < tries; i++) {
+        if (i % 60 === 0) { if (i) { yield; } reseed(r); r = (r * 48271) % 2147483647; }
+        const x = x0 + rand() * SMALL, z = z0 + rand() * SMALL, luck = rand(), p = this.spot(x, z); if (luck > want(p) || rocks.some((q) => Math.hypot(q.x - x, q.z - z) < q.s * 0.8)) continue;
+        if (grid) { const a = Math.floor(x / o.gap), b = Math.floor(z / o.gap); let ok = true; for (let i2 = -1; i2 <= 1 && ok; i2++) for (let j2 = -1; j2 <= 1; j2++) { const q = grid.get((a + i2) * 65536 + b + j2); if (q && Math.hypot(q.x - x, q.z - z) < o.gap) { ok = false; break; } } if (!ok) continue; grid.set(a * 65536 + b, { x, z }); }
+        out.push({ x, z, y: soil(x, z) - 0.02, yaw: rand() * TAU, c: pick(cGreens), k: rr(0.8, 1.2), ...one(p) });
+      }
+      this.plant(cell, geos, mat, out, o); if (o.shade) for (const s of out) shade.push([s.x, s.z, o.shade * s.s, 0.22]);
+      yield;
+    }
+    addShade('s' + cell.k, shade); cell.done = true;
+  }
+  block(cell) {
+    cell.bk = new Set();
+    for (const b of cell.blocks) for (let i = Math.floor((b.x - b.r - 1) / 6); i <= Math.floor((b.x + b.r + 1) / 6); i++) for (let j = Math.floor((b.z - b.r - 1) / 6); j <= Math.floor((b.z + b.r + 1) / 6); j++) { const k = i + ',' + j; if (!this.blockCells.has(k)) this.blockCells.set(k, []); this.blockCells.get(k).push(b); b.cell = cell; cell.bk.add(k); }
+  }
+  drop(map, k, tag) {
+    const cell = map.get(k); map.delete(k); cell.gone = true; shades.delete(tag + k);
+    for (const m of cell.meshes) { this.scene.remove(m); this.meshes.delete(m); if (m.isInstancedMesh) m.dispose(); }
+    if (cell.bk) for (const b of cell.bk) { const l = this.blockCells.get(b).filter((o) => o.cell !== cell); if (l.length) this.blockCells.set(b, l); else this.blockCells.delete(b); }
+  }
+  // Grow what's coming into reach and clear what's far behind; ms: time to spend on it this frame.
+  update(x, z, ms) {
+    const ci = Math.floor(x / SMALL), cj = Math.floor(z / SMALL);
+    if (ci !== this.ci || cj !== this.cj) {
+      this.ci = ci; this.cj = cj;
+      for (const [map, size, reach, tag, grow] of [[this.big, BIG, 262, 'b', 'growBig'], [this.small, SMALL, 128, 's', 'growSmall']]) {
+        const n = Math.ceil(reach / size) + 1, a = Math.floor(x / size), b = Math.floor(z / size), off = (i, j) => Math.hypot(Math.max(0, Math.abs(x - (i + 0.5) * size) - size / 2), Math.max(0, Math.abs(z - (j + 0.5) * size) - size / 2));
+        for (const [k, c] of [...map]) if (off(c.ci, c.cj) > reach + size * 0.8) this.drop(map, k, tag);
+        for (let i = a - n; i <= a + n; i++) for (let j = b - n; j <= b + n; j++) { const k = i + ',' + j, d = off(i, j); if (d > reach || map.has(k)) continue; const c = { k, ci: i, cj: j, meshes: [], blocks: [], rocks: [] }; map.set(k, c); c.job = this[grow](c, i, j); this.queue.push(c); }
+        for (const c of this.queue) if (map.get(c.k) === c) c.d = off(c.ci, c.cj) + (tag === 's' ? 70 : 0);
+      }
+      this.queue = this.queue.filter((c) => !c.gone).sort((p, q) => p.d - q.d);
+    }
+    const t = performance.now(); let at = 0;
+    while (this.queue.length > at && performance.now() - t < ms) { const c = this.queue[at], r = c.job.next(); if (r.done) this.queue.splice(at, 1); else if (r.value === 'wait') at++; }
+    return this.queue.length;
   }
 
   // An old wall, partly fallen, with ivy and ferns on top. (Who built it?)
-  ruin() {
-    const stones = [], tops = [], g = [blockGeo(31), blockGeo(33), blockGeo(35)], R = 7.5, H = 0.36, W = 0.72;
-    const top = (a) => 3.1 * ss(1.35, 0.45, Math.abs(a + 0.1)) * (0.72 + 0.4 * noise(a * 3, 2)) - (Math.abs(a - 0.5) < 0.13 ? 2.0 : 0);
-    const spot = (a) => ({ x: RUIN.x + Math.sin(a) * R, z: RUIN.z + 5.5 - Math.cos(a) * R });
+  ruin(cell, at, shade) {
+    const S = this.S, stones = [], tops = [], R = 7.5, H = 0.36, W = 0.72, cs = Math.cos(at.turn), sn = Math.sin(at.turn);
+    const turn = (dx, dz) => ({ x: at.x + dx * cs + dz * sn, z: at.z - dx * sn + dz * cs }), ph = at.turn * 3;
+    const top = (a) => 3.1 * ss(1.35, 0.45, Math.abs(a + 0.1)) * (0.72 + 0.4 * noise(a * 3 + ph, 2 + ph)) - (Math.abs(a - 0.5) < 0.13 ? 2.0 : 0), spot = (a) => turn(Math.sin(a) * R, 5.5 - Math.cos(a) * R);
     for (let row = 0; row < 10; row++) for (let a = -1.2 + (row % 2) * W / R / 2; a < 1.25; a += W / R) {
       if ((row + 0.6) * H > top(a) + rr(-0.12, 0.12)) continue;
-      const { x, z } = spot(a), s = W / 2 * rr(0.95, 1.04);
-      stones.push({ x: x + rr(-0.03, 0.03), z: z + rr(-0.03, 0.03), y: soil(x, z) - 0.05 + (row + 0.5) * H, s, h: H / s, yaw: -a + rr(-0.05, 0.05), rx: rr(-0.03, 0.03), rz: rr(-0.03, 0.03), c: pickStone() });
-      if ((row + 1.6) * H > top(a) && rand() < 0.7) tops.push({ x, z, y: soil(x, z) - 0.05 + (row + 1) * H, s: rr(0.3, 0.65), c: '#5b8f2c' });
+      const { x, z } = spot(a), s = W / 2 * rr(0.95, 1.04), y = soil(x, z) - 0.05;
+      stones.push({ x: x + rr(-0.03, 0.03), z: z + rr(-0.03, 0.03), y: y + (row + 0.5) * H, s, h: H / s, yaw: at.turn - a + rr(-0.05, 0.05), rx: rr(-0.03, 0.03), rz: rr(-0.03, 0.03), c: pickStone() });
+      if ((row + 1.6) * H > top(a) && rand() < 0.7) tops.push({ x, z, y: y + (row + 1) * H, s: rr(0.3, 0.65), c: '#5b8f2c' });
     }
-    for (let a = -1.2; a < 1.25; a += 0.07) if (top(a) > 0.2) { const { x, z } = spot(a); this.blocks.push({ x, z, r: 0.5 }); shadeAt(x, z, 1.4, 0.2); }
-    for (let i = 0; i < 38; i++) { const a = rand() * TAU, r = rr(1, 6), x = RUIN.x + Math.cos(a) * r, z = RUIN.z - 1 + Math.sin(a) * r; stones.push({ x, z, y: soil(x, z) + 0.05, s: rr(0.2, 0.36), h: 1, rx: rr(-0.5, 0.5), rz: rr(-0.5, 0.5), c: pickStone() }); }
-    this.plant(g, mossy({ scale: 0.9, moss: 0.4, bump: 0.05 }), stones, { far: 140, thin: false });
-    this.plant([fern()], living({ map: T.fern, sway: 0.03, wilt: 0.75 }), tops, { far: 90, thin: false });
-    this.plant([vine()], living({ map: T.ivy, sway: 0.01, shed: true }), tops.filter(() => rand() < 0.8).map((t) => ({ ...t, y: t.y + 0.15, z: t.z + 0.5, s: 0.42, c: '#4f8a2c' })), { far: 90, thin: false });
+    for (let a = -1.2; a < 1.25; a += 0.07) if (top(a) > 0.2) { const { x, z } = spot(a); cell.blocks.push({ x, z, r: 0.5 }); shade.push([x, z, 1.4, 0.2]); }
+    for (let i = 0; i < 38; i++) { const a = rand() * TAU, r = rr(1, 6), { x, z } = turn(Math.cos(a) * r, -1 + Math.sin(a) * r); if (rimDist(x, z) > 0.5) stones.push({ x, z, y: soil(x, z) + 0.05, s: rr(0.2, 0.36), h: 1, rx: rr(-0.5, 0.5), rz: rr(-0.5, 0.5), c: pickStone() }); }
+    this.plant(cell, S.wall.g, S.wall.m, stones, { far: 170, thin: false }); this.plant(cell, S.fernTop.g, S.fernTop.m, tops, { far: 90, thin: false });
+    this.plant(cell, S.ivy.g, S.ivy.m, tops.filter(() => rand() < 0.8).map((t) => ({ ...t, y: t.y + 0.15, x: t.x + 0.5 * sn, z: t.z + 0.5 * cs, s: 0.42, c: '#4f8a2c' })), { far: 90, thin: false });
   }
 
-  // A great beast's skeleton, lying mostly under the pond: only its back shows until the water goes.
-  bones() {
+  // Draw only what's near enough. dense: 0 … 1 of the small plants.
+  cull(p, dense, reach) {
+    for (const m of this.meshes) {
+      const u = m.userData, d = Math.hypot(u.c.x - p.x, u.c.z - p.z) - u.r;
+      m.visible = d < u.far * (u.thin ? reach : 1);
+      if (u.thin && m.visible) m.count = Math.max(1, Math.round(u.full * dense * (d > u.far * reach * 0.55 ? 0.6 : 1)));
+    }
+  }
+}
+
+// A great beast's skeleton, lying mostly under a water: only its back shows until the water goes.
+function skeleton() {
     const m = new Mesh3(), bone = (p, s = 7, sh = 1) => limb(m, p, s, 0.05, 0.3, sh), L = 15;
     const spine = (t) => [Math.sin(t * 2.4) * 1.3, 1.5 + 0.75 * Math.sin(Math.PI * Math.min(1, t * 1.15)) - 2.3 * Math.max(0, t - 0.62), -L * t];
     bone(Array.from({ length: 13 }, (_, i) => { const t = i / 12; return [...spine(t), 0.24 * (1 - t * 0.85)]; }), 8);
@@ -275,17 +345,5 @@ export class Jungle {
       }
       for (let i = 0; i < rows; i++) for (let k = 0; k < seg; k++) { const a = first + i * (seg + 1) + k, b = a + seg + 1; m.i.push(a, a + 1, b, a + 1, b + 1, b); }
     }
-    const s = new THREE.Mesh(m.geo(), mossy({ tile: T.rock, scale: 0.7, moss: 0.34, bump: 0.03, tint: '#fff0d4', dryTint: '2.3' }));
-    s.position.set(-7.4, -1.5, 5.5); s.rotation.set(0.05, 0.85, 0.12); s.castShadow = s.receiveShadow = true; this.scene.add(s);
-  }
-
-  // Draw only what's near enough. dense: 0 … 1 of the small plants.
-  cull(p, dense, reach) {
-    for (const m of this.meshes) {
-      const u = m.userData, d = Math.hypot(u.c.x - p.x, u.c.z - p.z) - u.r;
-      m.visible = d < u.far * (u.thin ? reach : 1);
-      if (u.thin && m.visible) m.count = Math.max(1, Math.round(u.full * dense * (d > u.far * reach * 0.55 ? 0.6 : 1)));
-    }
-  }
+    return m.geo();
 }
-const pickStone = () => ['#ffffff', '#e6dccb', '#cfc3b0', '#f4ead8'][(rand() * 4) | 0];

@@ -1,5 +1,5 @@
-// Cradle of Dust: test patch. A small piece of old, green Arakkis with one pond
-// to wall off, to see how the jungle looks and runs, and how drying it feels.
+// Cradle of Dust: old, green Arakkis, 8 km of jungle. You are a sandling: wall
+// off its waters one by one, and the jungle round them dries into desert.
 // (Its own page: the deep desert doesn't load any of this.)
 import * as THREE from 'three';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
@@ -8,11 +8,12 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { critterTime } from '../critters.js';
 import { rnd, clamp, angleTo } from '../util.js';
-import { U, HALF, ROAM, START, RUIN, soil, dune, rimDist, trailDist, groundAt, dryAt, bakeMap, ss } from './land.js';
+import { U, SIZE, MID, START, waters, trails, soil, rimDist, rimWater, nearestWater, groundAt, dryAt, moveWindow, touchDry, inside, ss } from './land.js';
 import { ray, dot, broad } from './textures.js';
 import { groundMaterial } from './materials.js';
 import { Jungle } from './plants.js';
-import { Pond, Friends, Herd } from './pond.js';
+import { Waters, Friends, Herd, waterLift } from './pond.js';
+import { Ground } from './ground.js';
 
 const $ = (id) => document.getElementById(id);
 const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
@@ -35,24 +36,15 @@ const sky = new THREE.Mesh(new THREE.SphereGeometry(400, 32, 16), new THREE.Shad
       c = mix(c, vec3(1.0), smoothstep(0.48, 0.75, k) * 0.75 * smoothstep(0.05, 0.3, v.y)); float q = max(dot(v, s), 0.0); c += vec3(1.0, 0.85, 0.6) * (pow(q, 900.0) * 12.0 + pow(q, 24.0) * 0.25); gl_FragColor = vec4(c, 1.0); }` }));
 sky.frustumCulled = false; scene.add(sky);
 
-// ---------- ground ----------
-{
-  const N = 300, g = new THREE.PlaneGeometry(2 * HALF, 2 * HALF, N, N); g.rotateX(-Math.PI / 2);
-  const p = g.attributes.position, d = new Float32Array(p.count), r = new Float32Array(p.count);
-  // Finer in the middle, where you are; coarser toward the edge.
-  for (let i = 0; i < p.count; i++) { const w = (v) => { const t = v / HALF; return HALF * t * (0.45 + 0.55 * t * t); }, x = w(p.getX(i)), z = w(p.getZ(i)); p.setXYZ(i, x, soil(x, z), z); d[i] = dune(x, z); r[i] = rimDist(x, z); }
-  g.setAttribute('aDune', new THREE.BufferAttribute(d, 1)); g.setAttribute('aRim', new THREE.BufferAttribute(r, 1)); g.computeVertexNormals();
-  const m = groundMaterial(), mesh = new THREE.Mesh(g, m); mesh.receiveShadow = true; mesh.frustumCulled = false; scene.add(mesh); scene.userData.ground = m;
-}
+// ---------- ground, plants and water ----------
 const cube = new THREE.WebGLCubeRenderTarget(256, { type: THREE.HalfFloatType, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter }), eye = new THREE.CubeCamera(0.3, 500, cube);
-const jungle = new Jungle(scene); bakeMap();
-const pond = new Pond(scene, cube.texture); scene.userData.ground.userData.u.uLevel = pond.uLevel;
+const groundM = groundMaterial(), ground = new Ground(scene, groundM), jungle = new Jungle(scene), pond = new Waters(scene, cube.texture);
 
 // ---------- sunbeams, drifting pollen, falling leaves and dust ----------
 const beams = new THREE.Group();
 {
   const mat = new THREE.MeshBasicMaterial({ map: ray, color: '#fff0c0', transparent: true, opacity: 0.075, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false }), g = new THREE.PlaneGeometry(1, 1); g.translate(0, 0.5, 0);
-  for (let i = 0; i < 34; i++) { const a = rnd(0, 6.28), r = i < 14 ? rnd(8, 20) : rnd(16, 62), b = new THREE.Mesh(g, mat), x = i > 28 ? START.x + rnd(-9, 9) : Math.cos(a) * r, z = i > 28 ? START.z + rnd(-12, 4) : Math.sin(a) * r; b.position.set(x, groundAt(x, z) - 0.6, z); b.scale.set(rnd(0.7, 2.6), rnd(15, 22), 1); b.renderOrder = 5; beams.add(b); }
+  for (let i = 0; i < 40; i++) { const b = new THREE.Mesh(g, mat); b.position.y = -999; b.scale.set(rnd(0.7, 2.6), rnd(15, 22), 1); b.renderOrder = 5; beams.add(b); }
   scene.add(beams); beams.userData.m = mat;
 }
 const NM = 900, motes = new THREE.Points(new THREE.BufferGeometry(), new THREE.PointsMaterial({ size: 0.045, map: dot, transparent: true, opacity: 0.55, color: '#fff3c4', depthWrite: false, sizeAttenuation: true })), mp = new Float32Array(NM * 3);
@@ -77,18 +69,17 @@ function drift(dt, dry) {
 }
 
 // ---------- you ----------
+let deepT = 0, edgeT = 0;
 const you = { x: START.x + 1, z: START.z + 2, y: 0, yaw: Math.PI - 0.12, v: 0, ph: 0, s: 0.66, stam: 1 }, me = new Herd(scene, 1), friends = new Friends(scene, pond);
 const halo = new THREE.Mesh(new THREE.RingGeometry(0.62, 0.7, 40).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#ffe2a0', transparent: true, opacity: 0.5, depthWrite: false })); scene.add(halo);
-const cells = new Map(); for (const b of jungle.blocks) for (let i = Math.floor((b.x - b.r - 1) / 6); i <= Math.floor((b.x + b.r + 1) / 6); i++) for (let j = Math.floor((b.z - b.r - 1) / 6); j <= Math.floor((b.z + b.r + 1) / 6); j++) { const k = i + ',' + j; if (!cells.has(k)) cells.set(k, []); cells.get(k).push(b); }
 // Move a sandling `step` metres the way it faces, sliding round trunks and stones and staying out of deep water.
 function walk(o, step) {
   let x = o.x + Math.sin(o.yaw) * step, z = o.z + Math.cos(o.yaw) * step; const r = o.s * 0.42;
-  for (const b of cells.get(Math.floor(x / 6) + ',' + Math.floor(z / 6)) || []) { const dx = x - b.x, dz = z - b.z, d = Math.hypot(dx, dz) || 0.001, m = b.r + r; if (d < m) { x = b.x + dx / d * m; z = b.z + dz / d * m; } }
-  const rd = rimDist(x, z); if (rd < -1.3 && pond.level - soil(x, z) > 0.32) { const d = Math.hypot(x, z) || 1, k = (d + (-1.3 - rd)) / d; x *= k; z *= k; if (o === you) deepT = 2; }
-  const far = Math.hypot(x, z); if (far > ROAM) { x *= ROAM / far; z *= ROAM / far; if (o === you) edgeT = 2; }
+  for (const b of jungle.blockCells.get(Math.floor(x / 6) + ',' + Math.floor(z / 6)) || []) { const dx = x - b.x, dz = z - b.z, d = Math.hypot(dx, dz) || 0.001, m = b.r + r; if (d < m) { x = b.x + dx / d * m; z = b.z + dz / d * m; } }
+  const rd = rimDist(x, z), w = rimWater; if (rd < -1.3 && w.level - soil(x, z) > 0.32) { const d = Math.hypot(x - w.x, z - w.z) || 1, k = (d + (-1.3 - rd)) / d; x = w.x + (x - w.x) * k; z = w.z + (z - w.z) * k; if (o === you) deepT = 2; }
+  if (!inside(x, z, 60)) { x = clamp(x, MID.x - SIZE / 2 + 60, MID.x + SIZE / 2 - 60); z = clamp(z, MID.z - SIZE / 2 + 60, MID.z + SIZE / 2 - 60); if (o === you) edgeT = 2; }
   o.x = x; o.z = z;
 }
-let deepT = 0, edgeT = 0;
 const settings = (() => { try { return JSON.parse(localStorage.getItem('sandworm-settings') || '{}'); } catch { return {}; } })(), roblox = settings.controls === 'roblox';   // (your controls setting from the desert; only read)
 const keys = new Set(), rig = { yaw: 0, pitch: 0.3, dist: 4.4, look: 0 };
 rig.yaw = you.yaw + Math.PI;
@@ -100,7 +91,8 @@ addEventListener('keydown', (e) => {
   if (k === 'h') $('help').classList.toggle('hidden');
   if (k === 'g') setQuality((quality + 1) % 3, true);
   if (k === 'm') sound.mute();
-  if (k === 'r') location.reload();
+  if (k === 'n') showMap(!mapOn);
+  if (k === 'r' && !e.repeat) { if (againT > 0) { forget(); location.reload(); } else { againT = 4; say('Press R again to start all over (your progress here is lost).', 4); } }
 });
 addEventListener('keyup', (e) => keys.delete(keyOf(e))); addEventListener('blur', () => keys.clear());
 const cv = renderer.domElement; let drag = null;
@@ -119,7 +111,7 @@ function steer(dt) {
   const top = (2.7 + 0.9 * dry) * (fast ? 1.9 : 1);   // sand is easier going than roots and leaves
   you.v += clamp(go * top - you.v, -14 * dt, 9 * dt); you.ph += dt * (1.5 + Math.abs(you.v) * 6);
   if (Math.abs(you.v) > 0.01) walk(you, you.v * dt);
-  you.y += (Math.max(groundAt(you.x, you.z), rimDist(you.x, you.z) < 0 ? pond.level : -99) - you.y) * Math.min(1, dt * 14);
+  you.y += (groundAt(you.x, you.z) + waterLift(you.x, you.z) - you.y) * Math.min(1, dt * 14);
   if (keys.has('q')) { rig.yaw += 1.8 * dt; rig.look = 1; } if (keys.has('e')) { rig.yaw -= 1.8 * dt; rig.look = 1; }
   if (keys.has('=')) rig.dist = Math.max(1.6, rig.dist * (1 - dt)); if (keys.has('-')) rig.dist = Math.min(24, rig.dist * (1 + dt));
   rig.look -= dt;
@@ -129,7 +121,7 @@ const at = new THREE.Vector3(), cam = new THREE.Vector3();
 function aim(dt) {
   at.set(you.x, you.y + 0.28 + rig.dist * 0.06, you.z);
   const c = Math.cos(rig.pitch); cam.set(at.x + Math.sin(rig.yaw) * c * rig.dist, at.y + Math.sin(rig.pitch) * rig.dist, at.z + Math.cos(rig.yaw) * c * rig.dist);
-  cam.y = Math.max(cam.y, groundAt(cam.x, cam.z) + 0.32, rimDist(cam.x, cam.z) < 0 ? pond.level + 0.3 : -99);
+  cam.y = Math.max(cam.y, groundAt(cam.x, cam.z) + waterLift(cam.x, cam.z) + 0.32);
   camera.position.lerp(cam, dt > 0.5 ? 1 : Math.min(1, dt * 16)); camera.lookAt(at); U.uYou.value.set(you.x, you.y + 0.15, you.z);
 }
 
@@ -143,14 +135,13 @@ const sound = {
   },
   mute() { if (this.c) { this.off = !this.off; this.out.gain.value = this.off ? 0 : 0.7 * (settings.vol ?? 1); } },
   step(dry) {
-    if (!this.c) return; const t = this.c.currentTime, near = ss(14, 0, rimDist(you.x, you.z)) * ss(-3.2, WATER0, pond.level);
+    if (!this.c) return; const t = this.c.currentTime, near = ss(14, 0, pond.nearD) * ss(-3.2, -0.2, pond.near.level);
     this.leaves.setTargetAtTime(0.05 * (1 - dry), t, 0.5); this.lap.setTargetAtTime(near * (0.1 + 0.05 * Math.sin(t * 1.9)), t, 0.3); this.wind.setTargetAtTime(0.03 + 0.4 * dry * (0.8 + 0.2 * Math.sin(t * 0.6)), t, 0.6);
     if (t > this.next && !this.off) { this.next = t + rnd(0.5, 2.6) / Math.max(0.02, 1 - dry * 1.05); if (dry < 0.9) this.bird(t); }
   },
   bird(t) { const c = this.c, f = rnd(1500, 4200), n = 1 + (Math.random() * 5 | 0), p = c.createStereoPanner(), v = rnd(0.01, 0.045), k = rnd(0.8, 1.35); p.pan.value = rnd(-0.9, 0.9); p.connect(this.out);
     for (let i = 0; i < n; i++) { const o = c.createOscillator(), g = c.createGain(), s = t + i * rnd(0.11, 0.17); o.frequency.setValueAtTime(f, s); o.frequency.exponentialRampToValueAtTime(f * k, s + 0.09); g.gain.setValueAtTime(0.0001, s); g.gain.exponentialRampToValueAtTime(v, s + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, s + 0.12); o.connect(g).connect(p); o.start(s); o.stop(s + 0.14); } },
 };
-const WATER0 = pond.level;
 
 // ---------- picture quality ----------
 const Q = [{ name: 'Low', pr: 0.8, shadow: 2048, dense: 0.4, reach: 0.65, bloom: false, aa: 0 }, { name: 'Medium', pr: 1, shadow: 3072, dense: 0.7, reach: 0.85, bloom: true, aa: 4 }, { name: 'High', pr: 1.5, shadow: 4096, dense: 1, reach: 1, bloom: true, aa: 4 }];
@@ -168,36 +159,77 @@ addEventListener('resize', size);
 
 // ---------- words on screen ----------
 let msgT = 0, step1 = 0; const say = (t, s = 6) => { $('msg').textContent = t; $('msg').style.opacity = 1; msgT = s; };
+const wayTo = (w) => { const a = Math.atan2(w.x - you.x, w.z - you.z), d = angleTo(rig.yaw + Math.PI, a), s = Math.abs(d); return s < 0.5 ? 'ahead' : s > 2.4 ? 'behind you' : (s < 1.2 ? 'ahead, ' : '') + (d > 0 ? 'left' : 'right'); };
+let againT = 0;
 function tell(dt) {
-  msgT -= dt; if (msgT < 0) $('msg').style.opacity = 0;
-  const rd = rimDist(you.x, you.z), pc = Math.floor(pond.sealed * 100), tip = (n, t, s) => { if (step1 < n) { step1 = n; say(t, s); } };
+  msgT -= dt; againT -= dt; if (msgT < 0) $('msg').style.opacity = 0;
+  const w = pond.near, rd = pond.nearD, pc = Math.floor(w.sealed * 100), tip = (n, t, s) => { if (step1 < n) { step1 = n; say(t, s); } };
   if (friends.count > 0) tip(1, 'Other sandlings follow you. Take them along the trail to the water.', 7);
   if (rd < 7) tip(2, 'Water. Swim along its edge: your skin joins the others\' and walls it off.', 7);
   if (pc >= 50) tip(3, 'Half the pond is walled off. The jungle is starting to feel it…', 5);
-  if (pond.done) tip(4, 'The water is sealed! Without it, the jungle begins to die.', 7);
-  if (pond.done && pond.level < -1.7) tip(5, 'Something was lying under the water all along…', 7);
-  if (U.uFront.value > 105) tip(6, 'The first sand of the great desert. (End of the test patch. R: start again)', 14);
-  if (deepT > 0 && !pond.done && rd > -1.6) { deepT = 0; if (msgT < 0) say('Too deep. Stay along the edge.', 2); }
-  if (edgeT > 0) { edgeT = 0; if (msgT < 0) say('The jungle goes on, but this test patch ends here.', 2); }
-  $('goal').textContent = pond.done ? 'The jungle is drying out' : pc ? `Pond walled off: ${pc}%` : 'Find the pond and wall off its water';
-  $('bar').firstElementChild.style.width = (pond.done ? 100 : pond.sealed * 100) + '%'; $('info').textContent = `${friends.count} sandlings with you${you.stam < 0.98 ? ` · dash ${Math.round(you.stam * 100)}%` : ''}`;
+  if (pond.just) { const n = pond.sealed; pond.just = null; if (n > 1) say(waters.every((q) => q.done) ? 'The last water is gone. All of Arakkis is desert.' : `Sealed! ${n} of ${waters.length} waters are walled off.`, 6); save(); }
+  if (waters[0].done) tip(4, 'The water is sealed! Without it, the jungle begins to die.', 7);
+  if (waters[0].done && waters[0].level < -1.7) tip(5, 'Something was lying under the water all along…', 7);
+  if (waters[0].front > 105) tip(6, 'Your first desert. The trails lead on to more water. (N: map)', 9);
+  if (deepT > 0 && !w.done) { deepT = 0; if (msgT < 0) say('Too deep. Stay along the edge.', 2); }
+  if (edgeT > 0) { edgeT = 0; if (msgT < 0) say('This is the edge of the jungle.', 2); }
+  const next = nearestWater(you.x, you.z, (q) => !q.done);
+  $('goal').textContent = !next ? 'All the water is gone' : next.d < 12 ? `${next.w.name[0].toUpperCase() + next.w.name.slice(1)}: ${Math.floor(next.w.sealed * 100)}% walled off` : `Nearest water: ${next.w.name}, ${Math.round(next.d / 5) * 5} m ${wayTo(next.w)}`;
+  $('bar').firstElementChild.style.width = (next && next.d < 12 ? next.w.sealed * 100 : 0) + '%';
+  $('info').textContent = `${friends.count} sandlings with you · ${pond.sealed} of ${waters.length} waters sealed${you.stam < 0.98 ? ` · dash ${Math.round(you.stam * 100)}%` : ''}`;
 }
 
+// ---------- the map (N): green jungle turning to sand ----------
+let mapOn = false, mapT = 0;
+function showMap(on) { mapOn = on; mapT = 0; $('map').classList.toggle('hidden', !on); if (on) drawMap(); }
+function drawMap() {
+  const c = $('mapc'), g = c.getContext('2d'), S = c.width, k = S / SIZE, px = (x) => (x - MID.x) * k + S / 2, pz = (z) => (z - MID.z) * k + S / 2, dot = (x, z, r, col) => { g.fillStyle = col; g.beginPath(); g.arc(px(x), pz(z), r, 0, 7); g.fill(); };
+  g.fillStyle = '#3d6428'; g.fillRect(0, 0, S, S); g.fillStyle = 'rgba(20,45,14,0.35)'; for (let i = 0; i < 1400; i++) { g.beginPath(); g.arc((i * 7919) % S, (i * 6151 + (i >> 3) * 97) % S, 2 + (i % 5), 0, 7); g.fill(); }
+  g.strokeStyle = 'rgba(214,178,120,0.55)'; g.lineWidth = 1.4; for (const l of trails) { g.beginPath(); l.forEach(([x, z], i) => g[i ? 'lineTo' : 'moveTo'](px(x), pz(z))); g.stroke(); }
+  for (const w of waters) if (w.front > 4) dot(w.x, w.z, (w.max + w.front) * k + 1, '#e2a45f'); dot(START.x, START.z, 2.5, '#e2a45f');
+  for (const w of waters) { if (w.done && w.level < -3) { dot(w.x, w.z, 2, '#b8763a'); continue; } dot(w.x, w.z, Math.max(2.6, w.r * k), '#4aa3c8'); if (w.sealed > 0) { g.strokeStyle = '#ffd9a0'; g.lineWidth = 2; g.beginPath(); g.arc(px(w.x), pz(w.z), Math.max(2.6, w.r * k) + 2, 0, 6.284 * w.sealed); g.stroke(); } }
+  g.save(); g.translate(px(you.x), pz(you.z)); g.rotate(Math.PI - you.yaw); g.fillStyle = '#fff'; g.strokeStyle = '#222'; g.lineWidth = 1.5; g.beginPath(); g.moveTo(0, -9); g.lineTo(6, 7); g.lineTo(0, 3); g.lineTo(-6, 7); g.closePath(); g.fill(); g.stroke(); g.restore();
+  let sand = 0; const n = 100; for (let i = 0; i < n * n; i++) { const x = MID.x + ((i % n + 0.5) / n - 0.5) * SIZE, z = MID.z + (((i / n | 0) + 0.5) / n - 0.5) * SIZE; if (waters.some((w) => w.front > 4 && Math.hypot(x - w.x, z - w.z) < w.max + w.front - 9)) sand++; }
+  $('mapt').textContent = `${(sand / n / n * 100).toFixed(sand < 1000 ? 1 : 0)}% desert · ${pond.sealed} of ${waters.length} waters sealed`;
+}
+
+// ---------- your progress, kept in this browser (test pages, ?nosave, only remember it until the tab is closed) ----------
+const KEY = 'sandworm-cradle-v1', STORE = /[?&]nosave\b/.test(location.search) ? sessionStorage : localStorage;
+function save() {
+  const o = { x: +you.x.toFixed(1), z: +you.z.toFixed(1), yaw: +you.yaw.toFixed(2), tip: step1, w: waters.filter((w) => w.fill || w.done).map((w) => [w.id, w.done ? Math.max(1, Math.round(w.t)) : 0, w.done ? '' : Array.from(w.fill, (f) => Math.round(f * 9)).join('')]) };
+  try { STORE.setItem(KEY, JSON.stringify(o)); } catch {}
+}
+let gone = false; function forget() { gone = true; try { STORE.removeItem(KEY); } catch {} }
+function restore() {
+  let o; try { o = JSON.parse(STORE.getItem(KEY)); } catch {} if (!o || !Array.isArray(o.w) || !isFinite(o.x + o.z + o.yaw)) return false;
+  Object.assign(you, { x: o.x, z: o.z, yaw: o.yaw }); step1 = o.tip || 0;
+  for (const [id, t, f] of o.w) { const w = waters[id]; if (!w) continue; if (t) { w.done = true; w.sealed = 1; w.t = t; w.front = 0.01; w.fill = new Float32Array(w.seg).fill(1); } else if (f && f.length === w.seg) { w.fill = Float32Array.from(f, (c) => c / 9); w.moved = true; } }
+  return true;
+}
+addEventListener('pagehide', () => { if (!gone) save(); }); addEventListener('visibilitychange', () => { if (document.hidden && !gone) save(); });
+
 // ---------- the loop ----------
-let shadowT = 0, cullT = 0, seen = -99, fps = 60, hud = 0, frame = 0;
+let shadowT = 0, cullT = 0, seen = null, fps = 60, hud = 0, frame = 0, dryness = 0, saveT = 10;
+function dryRound() { let s = 0; for (let i = 0; i < 12; i++) { const a = i * 2.4, r = 6 + i * 6; s += dryAt(you.x + Math.cos(a) * r, you.z + Math.sin(a) * r); } return s / 12; }
 function mood(dry) {
   scene.fog.color.lerpColors(AIR.green, AIR.dust, dry); scene.fog.density = 0.0095 - 0.001 * dry; sky.material.uniforms.b.value.lerpColors(AIR.topG, AIR.topD, dry * 0.8);
   sun.color.lerpColors(AIR.sunG, AIR.sunD, dry); sun.intensity = 6 - 2.0 * dry; hemi.color.lerpColors(AIR.skyG, AIR.skyD, dry); hemi.groundColor.lerpColors(AIR.gndG, AIR.gndD, dry); hemi.intensity = 1.9 - 1.0 * dry; beams.userData.m.opacity = 0.075 * (1 - ss(0.1, 0.7, dry)); motes.material.color.set(dry > 0.4 ? '#e8b283' : '#fff3c4');
 }
+// The land ahead is made a little at a time, with whatever each frame can spare.
+let slack = 5;
+function grow(ms) { moveWindow(you.x, you.z); const left = ground.update(you.x, you.z, ms * 0.5); return left + jungle.update(you.x, you.z, left ? ms * 0.5 : ms); }
 export function step(dt, draw = true) {
   U.uTime.value += dt; critterTime.value = U.uTime.value; frame++;
   steer(dt);
-  if (!pond.done && pond.work(you.x, you.z, dt * 1.6)) you.ph += dt * 6;
-  friends.update(dt, you, walk); pond.update(dt);
-  const dry = ss(12, 95, U.uFront.value), lift = Math.max(0, (rimDist(you.x, you.z) < 0 ? pond.level : -99) - groundAt(you.x, you.z));
+  if (pond.work(you.x, you.z, dt * 1.6)) you.ph += dt * 6;
+  pond.update(dt, you); friends.update(dt, you, walk); grow(slack);
+  dryness += (dryRound() - dryness) * Math.min(1, dt * 0.5); const dry = dryness, lift = waterLift(you.x, you.z); groundM.userData.u.uLevel.value = pond.near.level;
+  if ((saveT -= dt) < 0) { saveT = 10; save(); }
+  if (mapOn && (mapT += dt) > 1) { mapT = 0; drawMap(); }
   me.pose(0, you.x, you.z, you.yaw, you.s, you.ph, lift + 0.02); me.done();
   halo.position.set(you.x, you.y + 0.05, you.z); halo.material.opacity = 0.28 + 0.1 * Math.sin(U.uTime.value * 3);
   aim(dt); mood(dry); drift(dt, dry); sound.step(dry); sky.position.copy(camera.position);
+  for (const b of beams.children) if (Math.hypot(b.position.x - you.x, b.position.z - you.z) > 66) { const a = rnd(0, 6.28), r = rnd(b.position.y < -900 ? 8 : 40, 62); b.position.set(you.x + Math.cos(a) * r, 0, you.z + Math.sin(a) * r); b.position.y = groundAt(b.position.x, b.position.z) - 0.6; }
   for (const b of beams.children) b.quaternion.setFromRotationMatrix(bm.makeBasis(bx.crossVectors(sunDir, bz.subVectors(camera.position, b.position)).normalize(), sunDir, bz.crossVectors(bx, sunDir)));
   if ((cullT -= dt) < 0) { cullT = 0.25; jungle.cull(camera.position, Q[quality].dense, Q[quality].reach); }
   if ((hud -= dt) < 0) { hud = 0.1; tell(0.1); }
@@ -205,19 +237,27 @@ export function step(dt, draw = true) {
   if (--shadowT < 0) {   // shadows every third frame: the light hardly moves
     shadowT = 2; const k = 84 / Q[quality].shadow * 8; sun.target.position.set(Math.round((you.x + camera.position.x) / 2 / k) * k, 0, Math.round((you.z + camera.position.z) / 2 / k) * k); sun.position.copy(sun.target.position).addScaledVector(sunDir, 100); sun.target.updateMatrixWorld(); renderer.shadowMap.needsUpdate = true;
   }
-  if (frame > 2 && Math.abs(U.uFront.value - seen) > 12 && (seen === -99 || pond.done)) {   // what the water mirrors, and the glow of the surroundings
-    seen = U.uFront.value; const hide = [pond.water, me.m, halo, motes, beams]; hide.forEach((o) => { o.visible = false; }); eye.position.set(0, 2.5, 0); eye.update(renderer, scene); hide.forEach((o) => { o.visible = true; }); cube.texture.needsPMREMUpdate = true; scene.environment = cube.texture; scene.environmentIntensity = 0.55;
+  // What the water mirrors, and the glow of the surroundings: looked at again by each new water, and as the land dries.
+  if (frame > 2 && (!seen || Math.abs(dry - seen.dry) > 0.22 || (pond.near !== seen.w && pond.nearD < 30))) {
+    const w = pond.near, by = pond.nearD < 60 && w.level > -3; seen = { dry, w }; const hide = [me.m, halo, motes, beams, ...[...pond.looks.values()].map((l) => l.water)]; hide.forEach((o) => { o.visible = false; });
+    const near = Math.min(1, (w.max * 0.5) / Math.max(1, Math.hypot(you.x - w.x, you.z - w.z))); eye.position.set(by ? w.x + (you.x - w.x) * near : you.x, by ? 2.5 : you.y + 6, by ? w.z + (you.z - w.z) * near : you.z); eye.update(renderer, scene); hide.forEach((o) => { o.visible = true; }); cube.texture.needsPMREMUpdate = true; scene.environment = cube.texture; scene.environmentIntensity = 0.55;
   }
   composer.render(dt);
 }
 const bm = new THREE.Matrix4(), bx = new THREE.Vector3(), bz = new THREE.Vector3();
-setQuality(2); aim(1); camera.position.copy(cam);
-let last = performance.now(), slow = 0;
+let last = 0;
 function loop(now) {
   requestAnimationFrame(loop);
   const raw = (now - last) / 1000, dt = Math.min(0.06, raw); last = now; if (raw < 0.5) fps += (1 / Math.max(raw, 0.001) - fps) * 0.05;
   step(dt); $('fps').textContent = `${Math.round(fps)} fps · ${Q[quality].name} (G)`;
 }
-window.__cradle = { step, you, rig, pond, friends, keys, U, renderer, scene, camera, jungle, setQuality, sun, get composer() { return composer; } };
-step(0.016); $('loading').classList.add('gone'); say('Hatched. Somewhere past the trees there is water.', 7);
-requestAnimationFrame(loop);
+window.__cradle = { step, you, rig, pond, friends, keys, U, renderer, scene, camera, jungle, ground, grow, waters, setQuality, sun, showMap, get composer() { return composer; } };
+async function begin() {
+  const back = restore(); rig.yaw = you.yaw + Math.PI;
+  pond.update(0.01, you); moveWindow(you.x, you.z, true);
+  let most = 0; for (let left = 1; left;) { left = grow(60); most = Math.max(most, left); $('loading').textContent = `GROWING THE JUNGLE… ${Math.round(100 * (1 - left / most))}%`; await new Promise((r) => { const c = new MessageChannel(); c.port1.onmessage = r; c.port2.postMessage(0); }); }
+  setQuality(2); you.y = groundAt(you.x, you.z); dryness = dryRound(); aim(1); camera.position.copy(cam);
+  step(0.016); $('loading').classList.add('gone'); say(back ? 'Back in the jungle.' : 'Hatched. Somewhere past the trees there is water.', back ? 3 : 7);
+  last = performance.now(); window.__cradle.ready = true; requestAnimationFrame(loop);
+}
+begin();

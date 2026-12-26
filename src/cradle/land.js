@@ -1,40 +1,86 @@
-// Cradle of Dust: the lie of the land in the test patch, as plain functions of
-// position (metres), and how dry each spot is.
+// Cradle of Dust: the lie of the land, as plain functions of position (metres):
+// waters, trails, hills, and how dry each spot is. 8 km across. You hatch by
+// the first pond, at (0, 0), near the south edge; the great lake is far north.
 import * as THREE from 'three';
 import { makeNoise2D, fbm, ridged } from '../noise.js';
 import { clamp } from '../util.js';
 
-export const HALF = 160;                      // the patch is 320 m square…
-export const ROAM = 82;                       // …and you can go this far from the pond
+export const SIZE = 8000, MID = { x: 0, z: -3400 }, TAU = Math.PI * 2;
 export const START = { x: 7, z: 50, r: 12 };  // the sand you hatched in
-export const RUIN = { x: 21, z: -17 };
+export const WATER = -0.16;                   // the surface of every full water
 export const ss = (a, b, v) => { const t = clamp((v - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+export const seeded = (n) => { let s = (Math.abs(n | 0) * 48271 + 11) % 2147483647 || 1; const f = () => { s = (s * 16807) % 2147483647; return s / 2147483647; }; f(); f(); return f; };
+export const inside = (x, z, pad = 0) => Math.abs(x - MID.x) < SIZE / 2 - pad && Math.abs(z - MID.z) < SIZE / 2 - pad;
 
 const nHill = makeNoise2D(411), nEdge = makeNoise2D(412), nDune = makeNoise2D(413), nSoft = makeNoise2D(414);
 export const noise = (x, z, s = 1) => nSoft(x * s, z * s);
 
-// The pond: an uneven circle round (0, 0).
-export const pondR = (a) => 14.5 + 1.8 * Math.sin(2 * a + 1) + 1.1 * Math.sin(3 * a + 0.4) + 0.5 * Math.sin(5 * a);
-export const rimDist = (x, z) => Math.hypot(x, z) - pondR(Math.atan2(z, x));   // metres outside its rim (negative: in it)
-export const WATER = -0.16;                   // the full pond's surface
-
-// The trail: from the sand to the pond, round it, and on past the ruin.
-const TRAIL = [[7, 50], [2, 40], [5, 30], [2, 21], [13, 14], [20, 3], [22, -9], [14, -22], [3, -34], [-8, -48], [-6, -90]];
-export function trailDist(x, z) {
-  let best = Infinity;
-  for (let i = 1; i < TRAIL.length; i++) {
-    const [ax, az] = TRAIL[i - 1], [bx, bz] = TRAIL[i], dx = bx - ax, dz = bz - az;
-    const t = clamp(((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz), 0, 1);
-    best = Math.min(best, Math.hypot(x - ax - dx * t, z - az - dz * t));
+// ---------------------------------------------------------------- waters
+// Uneven circles. Small ponds near the start, bigger lakes further on.
+export const waters = [];
+function addWater(x, z, r, p) {
+  const w = { id: waters.length, x, z, r, p, name: r > 300 ? 'the great lake' : r > 55 ? 'a lake' : 'a pond' };
+  w.R = (a) => r * (1 + 0.124 * Math.sin(2 * a + p) + 0.076 * Math.sin(3 * a + p * 0.4) + 0.034 * Math.sin(5 * a + p - 1));
+  w.rim = (px, pz) => Math.hypot(px - x, pz - z) - w.R(Math.atan2(pz - z, px - x));   // metres outside its edge (negative: in it)
+  w.max = r * 1.24; w.range = 95 + r * 2.6;                                            // how far the land dries once it's sealed
+  waters.push(w); return w;
+}
+addWater(0, 0, 14.5, 1);
+addWater(-300, -6300, 420, 2.2);
+{
+  const R = seeded(90210), at = [[70, -165, 17], [-130, -110, 13], [-60, -310, 24], [190, -330, 20]];
+  for (const [x, z, r] of at) addWater(x, z, r, R() * 6);
+  for (let i = 0; i < 6000 && waters.length < 90; i++) {
+    const x = MID.x + (R() - 0.5) * (SIZE - 500), z = MID.z + (R() - 0.5) * (SIZE - 500), d = Math.hypot(x, z), far = clamp(d / 6000, 0, 1);
+    const r = (14 + 26 * R()) * (1 + 3.2 * far * R());
+    if (d < 230 || waters.some((w) => Math.hypot(w.x - x, w.z - z) < (w.r + r) * 1.3 + 150 + 170 * far)) continue;
+    addWater(x, z, r, R() * 6);
   }
-  return best + nEdge(x * 0.35, z * 0.35) * 0.5;
+}
+// What's near a spot, by 256 m squares.
+const GRID = 256, wGrid = new Map(), tGrid = new Map(), gk = (i, j) => i * 4096 + j, NONE = [];
+const put = (g, x0, z0, x1, z1, o) => { for (let i = Math.floor(x0 / GRID); i <= Math.floor(x1 / GRID); i++) for (let j = Math.floor(z0 / GRID); j <= Math.floor(z1 / GRID); j++) { const k = gk(i, j); if (!g.has(k)) g.set(k, []); g.get(k).push(o); } };
+for (const w of waters) { const e = w.max + 60; put(wGrid, w.x - e, w.z - e, w.x + e, w.z + e, w); }
+export const watersAt = (x, z) => wGrid.get(gk(Math.floor(x / GRID), Math.floor(z / GRID))) || NONE;
+export let rimWater = null;   // the water the last rimDist was measured from
+export function rimDist(x, z) {   // metres to the nearest water's edge (99: none close)
+  let best = 99; rimWater = null;
+  for (const w of watersAt(x, z)) { const d = Math.hypot(x - w.x, z - w.z) - w.max; if (d < best) { const r = w.rim(x, z); if (r < best) { best = r; rimWater = w; } } }
+  return best;
+}
+export function nearestWater(x, z, want = () => true) {
+  let best = null, bd = Infinity;
+  for (const w of waters) if (want(w)) { const d = w.rim(x, z); if (d < bd) { bd = d; best = w; } }
+  return best && { w: best, d: bd };
 }
 
+// ---------------------------------------------------------------- trails
+// Animal trails: each water is joined to the closest one nearer the start.
+export const trails = [[[7, 50], [2, 40], [5, 30], [2, 21], [13, 14], [20, 3], [22, -9], [14, -22], [3, -34]]];
+{
+  const R = seeded(5150), by = [...waters].sort((a, b) => Math.hypot(a.x, a.z) - Math.hypot(b.x, b.z));
+  by.forEach((w, i) => {
+    if (!i) return;
+    const to = by.slice(0, i).sort((a, b) => Math.hypot(a.x - w.x, a.z - w.z) - a.r - Math.hypot(b.x - w.x, b.z - w.z) + b.r)[0];
+    const a = Math.atan2(w.z - to.z, w.x - to.x), A = [to.x + Math.cos(a) * (to.R(a) + 3), to.z + Math.sin(a) * (to.R(a) + 3)], b = a + Math.PI, B = [w.x + Math.cos(b) * (w.R(b) + 3), w.z + Math.sin(b) * (w.R(b) + 3)];
+    const L = Math.hypot(B[0] - A[0], B[1] - A[1]), n = Math.max(2, Math.round(L / 22)), p = R() * 9, k = Math.min(16, L * 0.07), line = [];
+    for (let s = 0; s <= n; s++) { const t = s / n, o = Math.sin(t * Math.PI) * k * (Math.sin(t * L * 0.021 + p) + 0.5 * Math.sin(t * L * 0.053 + p * 2)); line.push([A[0] + (B[0] - A[0]) * t - Math.sin(a) * o, A[1] + (B[1] - A[1]) * t + Math.cos(a) * o]); }
+    trails.push(line);
+  });
+}
+for (const l of trails) for (let i = 1; i < l.length; i++) { const [a, b] = l[i - 1], [c, d] = l[i]; put(tGrid, Math.min(a, c) - 14, Math.min(b, d) - 14, Math.max(a, c) + 14, Math.max(b, d) + 14, [a, b, c - a, d - b, (c - a) ** 2 + (d - b) ** 2]); }
+export function trailDist(x, z) {
+  let best = 144;
+  for (const [ax, az, dx, dz, l] of tGrid.get(gk(Math.floor(x / GRID), Math.floor(z / GRID))) || NONE) { const t = clamp(((x - ax) * dx + (z - az) * dz) / l, 0, 1), u = x - ax - dx * t, v = z - az - dz * t, d = u * u + v * v; if (d < best) best = d; }
+  return best >= 144 ? 12 : Math.sqrt(best) + nEdge(x * 0.35, z * 0.35) * 0.5;
+}
+
+// ---------------------------------------------------------------- the ground
 // The soil, before any sand has blown over it.
 export function soil(x, z) {
   const rd = rimDist(x, z);
   if (rd < 0) { const t = Math.min(1, -rd / 12); return -3.3 * (0.5 * t + 0.5 * ss(0, 1, t)); }
-  const hills = 3.2 * fbm(nHill, x * 0.016, z * 0.016, 3) + 0.35 * nHill(x * 0.09, z * 0.09) + 1.2;
+  const hills = 3.2 * fbm(nHill, x * 0.016, z * 0.016, 3) + 7 * nHill(x * 0.0031 + 40, z * 0.0031) * ss(60, 98, rd) + 0.35 * nHill(x * 0.09, z * 0.09) + 1.2;
   return hills * ss(2, 34, rd) + 0.32 * ss(0, 3, rd) - 0.14 * (1 - ss(0.6, 1.6, trailDist(x, z)));
 }
 // How much sand piles up there once it's bone dry.
@@ -42,49 +88,82 @@ export const dune = (x, z) => {
   const rd = rimDist(x, z);
   return 0.18 + 0.95 * Math.pow(ridged(nDune, x * 0.022, z * 0.034, 2), 1.6) * ss(-16, 12, rd) + 0.35 * (1 - ss(-6, 2, rd));
 };
+export const sand0At = (x, z) => 1 - ss(START.r - 4, START.r + 2.5, Math.hypot(x - START.x, z - START.z) + 2.5 * nEdge(x * 0.12, z * 0.12));
 
-// The map: R how far the dryness has to spread to get here, G sand from the
-// start, B shade under the plants, A the trail.
-const N = 256;
-const reach = new Float32Array(N * N), sand0 = new Float32Array(N * N), shade = new Float32Array(N * N), data = new Uint8Array(N * N * 4);
-const FAR = 200;
-for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
-  const x = ((i + 0.5) / N * 2 - 1) * HALF, z = ((j + 0.5) / N * 2 - 1) * HALF, k = j * N + i;
-  reach[k] = clamp(Math.max(0, rimDist(x, z) + 5) + 9 * nEdge(x * 0.03, z * 0.03) + 4 * nEdge(x * 0.11, z * 0.11) + 3, 0, FAR);
-  sand0[k] = 1 - ss(START.r - 4, START.r + 2.5, Math.hypot(x - START.x, z - START.z) + 2.5 * nEdge(x * 0.12, z * 0.12));
-  data[k * 4 + 3] = 255 * (1 - ss(0.7, 1.9, trailDist(x, z)));
-}
+// ---------------------------------------------------------------- dryness
+// A square window of the land round you, for the shaders and for footing:
+// R how far past here the dryness has spread, G sand from the start, B shade
+// under the plants, A the trail. It moves along with you in steps.
+const N = 512, CELL = 1.25, WIN = N * CELL, STEP = 64, LO = -12, SPAN = 40;
+let win = { i: 0, j: 0 };      // the window's corner, in cells
+const make = () => ({ edge: new Float32Array(N * N), dry: new Float32Array(N * N).fill(LO), sand: new Float32Array(N * N), shade: new Float32Array(N * N), trail: new Uint8Array(N * N) });
+let F = make(), G = make();
+const data = new Uint8Array(N * N * 4);
 export const map = new THREE.DataTexture(data, N, N, THREE.RGBAFormat);
 map.magFilter = map.minFilter = THREE.LinearFilter;
-// A plant's shade on the ground.
-export function shadeAt(x, z, r, amt) {
-  const c = N / (2 * HALF), ci = (x + HALF) * c - 0.5, cj = (z + HALF) * c - 0.5, rr = r * c;
-  for (let j = Math.max(0, Math.ceil(cj - rr)); j <= Math.min(N - 1, cj + rr); j++) for (let i = Math.max(0, Math.ceil(ci - rr)); i <= Math.min(N - 1, ci + rr); i++) {
-    const d = Math.hypot(i - ci, j - cj) / Math.max(rr, 0.01); if (d < 1) shade[j * N + i] += amt * (1 - d * d);
-  }
+export const U = { uMap: { value: map }, uWin: { value: new THREE.Vector2() }, uTime: { value: 0 }, uYou: { value: new THREE.Vector3() } };
+const X = (i) => (i + 0.5) * CELL;
+// How far past (x, z) the dryness has come. Every sealed water spreads its own.
+function margin(ws, x, z, e) {
+  let m = LO; for (const w of ws) { const d = Math.hypot(x - w.x, z - w.z) - w.max; if (w.front - d - 3 - e < m) continue; m = Math.max(m, w.front - Math.max(0, w.rim(x, z) + 5) - e); }
+  return Math.min(m, LO + SPAN);
 }
-export function bakeMap() {
-  for (let k = 0; k < N * N; k++) { data[k * 4] = 255 * reach[k] / FAR; data[k * 4 + 1] = 255 * sand0[k]; data[k * 4 + 2] = 255 * Math.min(1, shade[k]); }
-  map.needsUpdate = true;
+const live = (i0, j0) => waters.filter((w) => w.front > 0 && Math.abs(w.x - (i0 + N / 2) * CELL) < WIN / 2 + w.max + w.front + 20 && Math.abs(w.z - (j0 + N / 2) * CELL) < WIN / 2 + w.max + w.front + 20);
+function pack(f, j0 = 0, j1 = N) {
+  for (let k = j0 * N, e = j1 * N; k < e; k++) { const q = k * 4; data[q] = 255 * (f.dry[k] - LO) / SPAN; data[q + 1] = 255 * f.sand[k]; data[q + 2] = 255 * Math.min(1, f.shade[k]); data[q + 3] = f.trail[k]; }
+}
+// Moves the window so (x, z) is in the middle; does it a few rows at a time.
+export let shades = new Map();   // plant square → [[x, z, r, amount], …], kept so the shade can be redrawn
+function* fill(ni, nj, old) {
+  const f = G, ws = live(ni, nj);
+  for (let j = 0; j < N; j++) {
+    for (let i = 0; i < N; i++) {
+      const k = j * N + i, oi = i + ni - win.i, oj = j + nj - win.j;
+      f.shade[k] = 0;
+      if (old && oi >= 0 && oj >= 0 && oi < N && oj < N) { const o = oj * N + oi; f.edge[k] = F.edge[o]; f.sand[k] = F.sand[o]; f.trail[k] = F.trail[o]; f.dry[k] = F.dry[o]; continue; }
+      const x = X(i + ni), z = X(j + nj);
+      f.edge[k] = 9 * nEdge(x * 0.03, z * 0.03) + 4 * nEdge(x * 0.11, z * 0.11) + 3; f.sand[k] = Math.hypot(x - START.x, z - START.z) < 20 ? sand0At(x, z) : 0; f.trail[k] = 255 * (1 - ss(0.7, 1.9, trailDist(x, z))); f.dry[k] = margin(ws, x, z, f.edge[k]);
+    }
+    if (j % 4 === 3) yield;
+  }
+  for (const l of shades.values()) { for (const s of l) splat(f, ni, nj, s); }
+  yield;
+  [F, G] = [G, F]; win = { i: ni, j: nj }; pack(F); U.uWin.value.set((ni + N / 2) * CELL, (nj + N / 2) * CELL); map.needsUpdate = true;
+}
+function splat(f, wi, wj, [x, z, r, amt]) {
+  const ci = x / CELL - 0.5 - wi, cj = z / CELL - 0.5 - wj, rr = r / CELL; if (ci < -rr || cj < -rr || ci > N + rr || cj > N + rr) return;
+  for (let j = Math.max(0, Math.ceil(cj - rr)); j <= Math.min(N - 1, cj + rr); j++) for (let i = Math.max(0, Math.ceil(ci - rr)); i <= Math.min(N - 1, ci + rr); i++) { const d = Math.hypot(i - ci, j - cj) / Math.max(rr, 0.01); if (d < 1) f.shade[j * N + i] += amt * (1 - d * d); }
+}
+export function addShade(key, list) { shades.set(key, list); for (const s of list) splat(F, win.i, win.j, s); shadeDirty = true; }
+let shadeDirty = false, job = null, sweep = 0, redo = false;
+export function touchDry() { redo = true; }   // a water's dryness has spread
+const corner = (v) => Math.round(v / CELL / STEP) * STEP - N / 2;
+export function moveWindow(x, z, now = false) {
+  if (now) { for (const _ of fill(corner(x), corner(z), false)); return; }
+  if (!job && (Math.abs(x / CELL - win.i - N / 2) > STEP * 0.75 || Math.abs(z / CELL - win.j - N / 2) > STEP * 0.75)) job = fill(corner(x), corner(z), true);
+  if (job) { const t = performance.now(); while (performance.now() - t < 2.5) if (job.next().done) { job = null; redo = true; break; } return; }
+  if (redo || sweep) {   // the spreading fronts, a strip per frame
+    const ws = live(win.i, win.j), j1 = Math.min(N, sweep + 48); if (!sweep) redo = false;
+    if (ws.length) for (let j = sweep; j < j1; j++) { const z0 = X(j + win.j); for (let i = 0; i < N; i++) { const k = j * N + i; if (F.dry[k] < LO + SPAN) F.dry[k] = margin(ws, X(i + win.i), z0, F.edge[k]); } }
+    sweep = j1 >= N ? 0 : j1;
+    if (!sweep) { pack(F); map.needsUpdate = true; shadeDirty = false; }
+  } else if (shadeDirty) { shadeDirty = false; pack(F); map.needsUpdate = true; }
 }
 function look(a, x, z) {
-  const u = clamp((x / HALF + 1) / 2 * N - 0.5, 0, N - 1.001), v = clamp((z / HALF + 1) / 2 * N - 0.5, 0, N - 1.001), i = u | 0, j = v | 0, f = u - i, g = v - j, k = j * N + i;
+  const u = clamp(x / CELL - 0.5 - win.i, 0, N - 1.001), v = clamp(z / CELL - 0.5 - win.j, 0, N - 1.001), i = u | 0, j = v | 0, f = u - i, g = v - j, k = j * N + i;
   return (a[k] * (1 - f) + a[k + 1] * f) * (1 - g) + (a[k + N] * (1 - f) + a[k + N + 1] * f) * g;
 }
-export const sandAt = (x, z) => look(sand0, x, z);
-
-// Shared by every shader: the clock, how far the dryness has spread, and where you are.
-export const U = { uMap: { value: map }, uFront: { value: -30 }, uTime: { value: 0 }, uYou: { value: new THREE.Vector3() } };
-export const dryAt = (x, z) => Math.max(look(sand0, x, z), ss(0, 18, U.uFront.value - look(reach, x, z)));
+export const sandAt = (x, z) => look(F.sand, x, z);
+export const dryAt = (x, z) => Math.max(look(F.sand, x, z), ss(0, 18, look(F.dry, x, z)));
 export const groundAt = (x, z) => soil(x, z) + dune(x, z) * dryAt(x, z);
 export function normalAt(x, z, out, e = 0.35) {
   return out.set(groundAt(x - e, z) - groundAt(x + e, z), 2 * e, groundAt(x, z - e) - groundAt(x, z + e)).normalize();
 }
 export const GLSL = `
-uniform sampler2D uMap; uniform float uFront; uniform float uTime; uniform vec3 uYou;
-vec4 landAt(vec2 p) { return texture2D(uMap, p / ${(2 * HALF).toFixed(1)} + 0.5); }
-float dryOf(vec4 m, float off) { return max(m.g, smoothstep(0.0, 18.0, uFront - m.r * ${FAR.toFixed(1)} + off)); }
-float hash2(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+uniform sampler2D uMap; uniform vec2 uWin; uniform float uTime; uniform vec3 uYou;
+vec4 landAt(vec2 p) { return texture2D(uMap, (p - uWin) / ${WIN.toFixed(1)} + 0.5); }
+float dryOf(vec4 m, float off) { return max(m.g, smoothstep(0.0, 18.0, m.r * ${SPAN.toFixed(1)} + ${LO.toFixed(1)} + (m.r > 0.01 ? off : 0.0))); }
+float hash2(vec2 p) { p = mod(p, 512.0); return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
 float vnoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
   return mix(mix(hash2(i), hash2(i + vec2(1, 0)), f.x), mix(hash2(i + vec2(0, 1)), hash2(i + vec2(1, 1)), f.x), f.y); }
 `;
