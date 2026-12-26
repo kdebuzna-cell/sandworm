@@ -192,7 +192,7 @@ function slither(dt, f, r, fast) {
   you.y += (groundAt(you.x, you.z) + Math.max(0, you.o) * (you.air ? 0.5 : 1) - you.y) * Math.min(1, dt * 10);
   if (you.split == null) { clearPlants(x, z, you.o, R, sx, sz); const i = plantI = (plantI + 7) % 100, p = worm.spine[i], q = worm.spine[i + 1]; clearPlants(p.x, p.z, p.y - groundAt(p.x, p.z), worm.rad[i], p.x - q.x, p.z - q.z); }   // her head, and one place along her body each frame
   // Feeding, and the dust she raises.
-  if (!you.air && !you.deep && you.split == null && Math.abs(you.v) > 0.5) { const n = larder.graze(you.x, you.z, 5 + 2 * R); if (n) { you.len = Math.min(LONGEST, you.len + n * 0.3 / (1 + you.len / 12)); you.hp = Math.min(1, you.hp + 0.004 * n); } }
+  if (!you.air && !you.deep && you.split == null && Math.abs(you.v) > 0.5) { const n = larder.graze(you.x, you.z, 5 + 2 * R); if (n) { you.len = Math.min(LONGEST, you.len + n * 0.48 / (1 + you.len / 12)); you.hp = Math.min(1, you.hp + 0.004 * n); } }
   if (dry > 0.5 && !you.air) for (let k = Math.abs(you.v) * dt * (fast ? 5 : 2.4) * (you.deep ? 0.4 : 1); k > Math.random(); k--) { const s = Math.random() < 0.5 ? -1 : 1, q = Math.random() ** 2, p = worm.spine[(q * 60) | 0], c = Math.cos(you.yaw) * s, e = -Math.sin(you.yaw) * s; puffs.add(p.x + c * R, groundAt(p.x, p.z) + 0.3 * R, p.z + e * R, c * R * 1.2, rnd(0.2, 1) * R, e * R * 1.2, R * rnd(0.7, 1.7), rnd(0.8, 2)); }
 }
 // The plants she swims over are covered in sand, the ones she swims under sink into it.
