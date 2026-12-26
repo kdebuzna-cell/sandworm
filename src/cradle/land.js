@@ -190,7 +190,7 @@ function* fill(ni, nj, old) {
     }
     if (j % 4 === 3) yield;
   }
-  for (const l of shades.values()) { for (const s of l) splat(f, ni, nj, s); }
+  let c = 0; for (const l of shades.values()) { for (const s of l) splat(f, ni, nj, s); if (++c % 8 === 0) yield; }
   yield;
   [F, G] = [G, F]; win = { i: ni, j: nj }; pack(F); U.uWin.value.set((ni + N / 2) * CELL, (nj + N / 2) * CELL); map.needsUpdate = true;
 }
@@ -208,7 +208,7 @@ export function moveWindow(x, z, now = false) {
   if (job) { const t = performance.now(); while (performance.now() - t < 2.5) if (job.next().done) { job = null; redo = true; break; } return; }
   if (creep && !sweep) { creep = false; const g = joinGrid(win.i, win.j); if (!JG || JG.i !== win.i || JG.j !== win.j || g.some((v, k) => Math.abs(v - JG[k]) > 0.2)) redo = true; }
   if (redo || sweep) {   // the spreading fronts, a strip per frame
-    const ws = live(win.i, win.j), j1 = Math.min(N, sweep + 48); if (!sweep) { redo = false; JG = joinGrid(win.i, win.j); JG.i = win.i; JG.j = win.j; }
+    const ws = live(win.i, win.j), j1 = Math.min(N, sweep + 24); if (!sweep) { redo = false; JG = joinGrid(win.i, win.j); JG.i = win.i; JG.j = win.j; }
     if (ws.length || JG.any || rivers.some((r) => r.front > 0)) for (let j = sweep; j < j1; j++) { const z0 = X(j + win.j); for (let i = 0; i < N; i++) { const k = j * N + i; if (F.dry[k] < LO + SPAN) F.dry[k] = margin(ws, X(i + win.i), z0, F.edge[k], F.rd[k], F.rw[k], joinAt(JG, i, j), F.wob[k]); } }
     sweep = j1 >= N ? 0 : j1;
     if (!sweep) { pack(F); map.needsUpdate = true; shadeDirty = false; }

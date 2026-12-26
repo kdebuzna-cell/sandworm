@@ -10,30 +10,39 @@ import { START, TAU, waters, WATER, dune, soil, noise, rimDist, trailDist, sand0
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
 
 // ---------------------------------------------------------------- pieces
+// The same shape is also kept with fewer triangles, for drawing it further off: far[0] about a third, far[1] about a tenth (they share its corners).
+const every = (n, k) => { const m = Math.max(1, Math.round(n / k)); return Array.from({ length: m + 1 }, (_, i) => Math.round(i * n / m)); };   // 0 … n in steps of about k
 class Mesh3 {   // collects triangles
-  constructor() { this.p = []; this.n = []; this.u = []; this.c = []; this.r = []; this.i = []; }
+  constructor() { this.far = [[], []]; this.big = []; this.p = []; this.n = []; this.u = []; this.c = []; this.r = []; this.i = []; }
   vert(p, n, u, v, shade, r = 0) { this.p.push(p.x, p.y, p.z); this.n.push(n.x, n.y, n.z); this.u.push(u, v); this.c.push(shade, shade, shade); this.r.push(r); return this.p.length / 3 - 1; }
   geo() {
     const g = new THREE.BufferGeometry(), f = (a, k) => new THREE.Float32BufferAttribute(a, k);
-    g.setAttribute('position', f(this.p, 3)); g.setAttribute('normal', f(this.n, 3)); g.setAttribute('uv', f(this.u, 2)); g.setAttribute('color', f(this.c, 3)); g.setAttribute('aR', f(this.r, 1)); g.setIndex(this.i);
+    g.setAttribute('position', f(this.p, 3)); g.setAttribute('normal', f(this.n, 3)); g.setAttribute('uv', f(this.u, 2)); g.setAttribute('color', f(this.c, 3)); g.setAttribute('aR', f(this.r, 1)); g.computeBoundingBox(); g.computeBoundingSphere();
+    if (this.big.length) { for (const [l, v] of this.big) { const a = v.map((q) => this.vert(...q)); this.far[l].push(a[0], a[1], a[2], a[1], a[3], a[2]); } const b = this.geo2(f); b.boundingBox = g.boundingBox; b.boundingSphere = g.boundingSphere; b.setIndex(this.i); return this.lods(b); }
+    g.setIndex(this.i); return this.lods(g);
+  }
+  geo2(f) { const g = new THREE.BufferGeometry(); g.setAttribute('position', f(this.p, 3)); g.setAttribute('normal', f(this.n, 3)); g.setAttribute('uv', f(this.u, 2)); g.setAttribute('color', f(this.c, 3)); g.setAttribute('aR', f(this.r, 1)); return g; }
+  lods(g) {
+    if (this.far[0].length && this.far[1].length) g.userData.lod = [g, ...this.far.map((i) => { const q = new THREE.BufferGeometry(); for (const k in g.attributes) q.setAttribute(k, g.attributes[k]); q.setIndex(i); q.boundingBox = g.boundingBox; q.boundingSphere = g.boundingSphere; return q; })];
     return g;
   }
 }
 // A leaf: a folded strip that leaves `from` heading `yaw`, rising at `up` and bending down by `bend`.
 function leaf(m, { from = V(0, 0, 0), yaw = 0, up = 1, bend = 1, len = 1, wid = 0.3, segs = 4, fold = 0.2, base = 0.45, taper = 1, stem = 0, roll = 0 }) {
   const p = from.clone(), out = V(Math.sin(yaw), 0, Math.cos(yaw)), side0 = V(Math.cos(yaw), 0, -Math.sin(yaw));
-  let a = up, prev = null;
+  let a = up, prev = null; const rows = [];
   if (stem) { const q = p.clone().addScaledVector(out, Math.cos(up) * stem).add(V(0, Math.sin(up) * stem, 0)), s = side0.clone().multiplyScalar(0.012 + stem * 0.008), k = [];
     for (const [pt, sh] of [[p, base * 0.7], [q, base]]) for (const d of [-1, 1]) k.push(m.vert(pt.clone().addScaledVector(s, d), V(0, 1, 0), 0.5, 0.02, sh * 0.8));
-    m.i.push(k[0], k[1], k[2], k[1], k[3], k[2]); p.copy(q); a = up * 0.35; }
+    m.i.push(k[0], k[1], k[2], k[1], k[3], k[2]); m.far[0].push(k[0], k[1], k[2], k[1], k[3], k[2]); p.copy(q); a = up * 0.35; }
   for (let i = 0; i <= segs; i++) {
     const t = i / segs, dir = out.clone().multiplyScalar(Math.cos(a)).add(V(0, Math.sin(a), 0)), nor = out.clone().multiplyScalar(-Math.sin(a)).add(V(0, Math.cos(a), 0));
     const side = side0.clone().multiplyScalar(Math.cos(roll)).addScaledVector(nor, Math.sin(roll)), w = wid * (1 - (1 - taper) * t) / 2, sh = base + (1 - base) * Math.min(1, t * 1.6);
     const nn = nor.clone().multiplyScalar(0.7).add(V(0, 0.45, 0)).addScaledVector(out, 0.15);
     const row = [-1, 0, 1].map((d) => m.vert(p.clone().addScaledVector(side, d * w).addScaledVector(nor, Math.abs(d) * fold * w), nn.clone().addScaledVector(side, -d * fold * 0.8).normalize(), 0.5 + d * 0.5, t, sh));
     if (prev) for (const k of [0, 1]) m.i.push(prev[k], prev[k + 1], row[k], prev[k + 1], row[k + 1], row[k]);
-    prev = row; p.addScaledVector(dir, len / segs); a -= bend / segs;
+    rows.push(row); prev = row; p.addScaledVector(dir, len / segs); a -= bend / segs;
   }
+  for (const [l, k, cols] of [[0, 2, wid < 0.05 ? [0, 2] : [0, 1, 2]], [1, 3, [0, 2]]]) every(segs, k).forEach((i, n, all) => { if (n) for (let c = 1; c < cols.length; c++) { const a = rows[all[n - 1]], b = rows[i], q = cols[c - 1], r = cols[c]; m.far[l].push(a[q], a[r], b[q], a[r], b[r], b[q]); } });
 }
 // Leaf cards scattered in a ball: a bush, or part of a tree's crown.
 function puff(m, c, r, n, size, flat = 0.75, low = 0.5) {
@@ -46,12 +55,13 @@ function puff(m, c, r, n, size, flat = 0.75, low = 0.5) {
     const sh = (low + (1 - low) * (0.5 + 0.5 * d.y)) * (0.55 + 0.45 * k), id = rand(), v = [];
     for (const [u, w] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) v.push(m.vert(at.clone().addScaledVector(x, u * s).addScaledVector(y, w * s), nrm, (u + 1) / 2, (w + 1) / 2, sh, id));
     m.i.push(v[0], v[1], v[2], v[1], v[3], v[2]);
+    for (const [l, n2, k2] of [[0, 2, 1.38], [1, 4, 1.85]]) if (i % n2 === 0) m.big.push([l, [[-1, -1], [1, -1], [-1, 1], [1, 1]].map(([u, w]) => [at.clone().addScaledVector(x, u * s * k2).addScaledVector(y, w * s * k2), nrm, (u + 1) / 2, (w + 1) / 2, sh, id])]);   // (fewer, larger cards)
   }
 }
 // A bent, tapering branch, trunk or bone through points [x, y, z, radius].
 function limb(m, pts, seg = 8, lump = 0, vScale = 0.35, shade = 1) {
   const curve = new THREE.CatmullRomCurve3(pts.map((p) => V(p[0], p[1], p[2]))), n = Math.max(3, (pts.length - 1) * 4), f = curve.computeFrenetFrames(n, false), L = curve.getLength(), ph = rand() * 9;
-  let prev = 0;
+  let prev = 0; const rings = [];
   for (let i = 0; i <= n; i++) {
     const t = i / n, c = curve.getPoint(t), k = t * (pts.length - 1), a = Math.min(pts.length - 2, k | 0), r = pts[a][3] + (pts[a + 1][3] - pts[a][3]) * (k - a), first = m.p.length / 3;
     for (let j = 0; j <= seg; j++) {
@@ -63,8 +73,13 @@ function limb(m, pts, seg = 8, lump = 0, vScale = 0.35, shade = 1) {
       const d = f.tangents[i].clone().multiplyScalar(i ? 1 : -1), tip = m.vert(c.clone().addScaledVector(d, r * 0.55), d, 0.5, t * L * vScale, shade);
       for (let j = 0; j < seg; j++) i ? m.i.push(first + j, first + j + 1, tip) : m.i.push(first + j + 1, first + j, tip);
     }
-    prev = first;
+    prev = first; rings.push(first);
   }
+  tube(m, rings, seg, 2, 2); tube(m, rings, seg, 4, 3, 1);
+}
+// A tube once more with only every so many of its rings, and of the corners round them.
+function tube(m, rings, seg, along, round, l = 0) {
+  const J = every(seg, round); every(rings.length - 1, along).forEach((i, n, all) => { if (n) for (let c = 1; c < J.length; c++) { const a = rings[all[n - 1]], b = rings[i], q = J[c - 1], r = J[c]; m.far[l].push(a + q, a + r, b + q, a + r, b + r, b + q); } });
 }
 
 // ---------------------------------------------------------------- plants (small ones about 1 m, scaled when planted)
@@ -96,13 +111,14 @@ function tree({ h, r, lean, crown, puffs, size, bare, roots }) {
 }
 function bambooCane() {
   const wood = new Mesh3(), lf = new Mesh3(), h = 11, lx = rr(-1.2, 1.2), lz = rr(-1.2, 1.2), n = 20, at = (t) => [lx * t * t, h * t, lz * t * t];
-  let prev = null; const seg = 9;
+  let prev = null; const seg = 9, rings = [];
   for (let i = 0; i <= n; i++) for (const [o, k, sh] of [[0, 1, 1], [0.07, 0.95, 0.6], [0.12, 1.14, 1.35], [0.2, 0.99, 1.05]]) {   // the ring at each joint
     const t = Math.min(1, (i + o) / n), p = at(t), r = 0.075 * (1 - 0.72 * t * t) * k, first = wood.p.length / 3;
     for (let j = 0; j <= seg; j++) { const a = j / seg * TAU; wood.vert(V(p[0] + Math.cos(a) * r, p[1] - (i ? 0 : 0.2), p[2] + Math.sin(a) * r), V(Math.cos(a), 0, Math.sin(a)), j / seg, t, sh); }
     if (prev !== null) for (let j = 0; j < seg; j++) wood.i.push(prev + j, first + j, prev + j + 1, prev + j + 1, first + j, first + j + 1);
-    prev = first;
+    prev = first; rings.push(first);
   }
+  for (const [l, k, r] of [[0, 4, 2], [1, 20, 3]]) { const a = wood.far[l].length; tube(wood, rings, seg, k, r, l); for (let i = a; i < wood.far[l].length; i += 3) [wood.far[l][i + 1], wood.far[l][i + 2]] = [wood.far[l][i + 2], wood.far[l][i + 1]]; }   // (wound the other way)
   for (let i = 0; i < 26; i++) { const t = 0.3 + 0.7 * Math.sqrt(i / 26), p = at(t), a = rand() * TAU, l = rr(0.3, 0.9) * (1.3 - t * 0.6); puff(lf, V(p[0] + Math.cos(a) * l, p[1], p[2] + Math.sin(a) * l), 0.42, 5, 0.85, 0.7, 0.55); }
   return [wood.geo(), lf.geo()];
 }
@@ -212,7 +228,7 @@ export class Jungle {
       l.forEach((s, i) => { dummy.position.set(s.x, s.y ?? soil(s.x, s.z) - 0.02, s.z); dummy.rotation.set(s.rx || 0, s.yaw ?? rand() * TAU, s.rz || 0); dummy.scale.set(s.s, s.s * (s.h || 1), s.s); dummy.updateMatrix(); im.setMatrixAt(i, dummy.matrix); if (s.b) { const p = { im, i, m: dummy.matrix.clone() }; s.b.parts.push(p); (im.userData.own || (im.userData.own = []))[i] = p; } im.setColorAt(i, tint.set(s.c || '#ffffff').multiplyScalar(s.k || 1)); });
       if (mat.depth) im.customDepthMaterial = mat.depth;
       im.castShadow = cast; im.receiveShadow = true; im.computeBoundingSphere(); if (!geos[v].boundingBox) geos[v].computeBoundingBox(); im.visible = false;
-      im.userData = { own: im.userData.own, far, full: l.length, thin, c: im.boundingSphere.center.clone(), r: im.boundingSphere.radius };
+      im.userData = { lod: geos[v].userData.lod, x: (cell.ci + 0.5) * cell.size, z: (cell.cj + 0.5) * cell.size, h: cell.size / 2, near: thin ? 7 : 12, own: im.userData.own, far, full: l.length, thin, c: im.boundingSphere.center.clone(), r: im.boundingSphere.radius };
       this.scene.add(im); cell.meshes.push(im); this.meshes.add(im);
     }
   }
@@ -240,7 +256,7 @@ export class Jungle {
     }
     for (let i = 0; i < trees.length; i++) { const t = trees[i]; if (i % 12 === 11) yield; if (!t.gone && !(t.gone = swallowed(t.x, t.z))) blocks.push(t.b); }
     yield;
-    for (const [k, K] of Object.entries(S.trees)) { const l = trees.filter((t) => t.kind === k && !t.gone); this.plant(cell, K.v.map((v) => v[0]), S.bark, l.map((t) => ({ ...t, k: 1 })), all); this.plant(cell, K.v.map((v) => v[1]), K.mat, l.map((t) => ({ ...t, c: t.leaf })), all); }
+    for (const [k, K] of Object.entries(S.trees)) { const l = trees.filter((t) => t.kind === k && !t.gone); this.plant(cell, K.v.map((v) => v[0]), S.bark, l.map((t) => ({ ...t, k: 1 })), all); yield; this.plant(cell, K.v.map((v) => v[1]), K.mat, l.map((t) => ({ ...t, c: t.leaf })), all); yield; }
     next(); this.plant(cell, S.vines.g, S.vines.m, trees.filter((t) => t.kind === 'tall').flatMap((t) => some(5, () => { const a = rand() * TAU, r = rr(1.2, 4.6); return { x: t.x + Math.cos(a) * r, z: t.z + Math.sin(a) * r, y: t.y + rr(10, 14.5) * t.s, s: rr(1, 1.5), c: pick(cGreens), k: 0.9, gone: t.gone }; })).filter((v) => !v.gone), { far: 130 });
     yield; next();
     const canes = [], groves = ci === -1 && cj === 0 ? [[-19, 9], [-24, 25]] : ci === 0 && cj === 0 ? [[24, 20]] : some(rand() < 0.55 ? 1 : rand() < 0.4 ? 2 : 0, () => [x0 + rr(8, BIG - 8), z0 + rr(8, BIG - 8)]);
@@ -442,7 +458,7 @@ export class Jungle {
       for (const [map, size, reach, tag, grow] of [[this.big, BIG, 262, 'b', 'growBig'], [this.small, SMALL, 128, 's', 'growSmall']]) {
         const n = Math.ceil(reach / size) + 1, a = Math.floor(x / size), b = Math.floor(z / size), off = (i, j) => Math.hypot(Math.max(0, Math.abs(x - (i + 0.5) * size) - size / 2), Math.max(0, Math.abs(z - (j + 0.5) * size) - size / 2));
         for (const [k, c] of [...map]) if (off(c.ci, c.cj) > reach + size * 0.8) this.drop(map, k, tag);
-        for (let i = a - n; i <= a + n; i++) for (let j = b - n; j <= b + n; j++) { const k = i + ',' + j, d = off(i, j); if (d > reach || map.has(k)) continue; const c = { k, ci: i, cj: j, meshes: [], blocks: [], rocks: [] }; map.set(k, c); c.job = this[grow](c, i, j); this.queue.push(c); }
+        for (let i = a - n; i <= a + n; i++) for (let j = b - n; j <= b + n; j++) { const k = i + ',' + j, d = off(i, j); if (d > reach || map.has(k)) continue; const c = { k, ci: i, cj: j, size, meshes: [], blocks: [], rocks: [] }; map.set(k, c); c.job = this[grow](c, i, j); this.queue.push(c); }
         for (const c of this.queue) if (map.get(c.k) === c) c.d = off(c.ci, c.cj) + (tag === 's' ? 70 : 0);
       }
       this.queue = this.queue.filter((c) => !c.gone).sort((p, q) => p.d - q.d);
@@ -469,11 +485,17 @@ export class Jungle {
     this.plant(cell, S.ivy.g, S.ivy.m, tops.filter(() => rand() < 0.8).map((t) => ({ ...t, y: t.y + 0.15, x: t.x + 0.5 * sn, z: t.z + 0.5 * cs, s: 0.42, c: '#4f8a2c' })), { far: 90, thin: false });
   }
 
+  // For the shadows alone the simpler shapes will do: swapped in just while they're drawn, by draw().
+  shadows(draw) {
+    const was = []; for (const m of this.meshes) { const l = m.userData.lod; if (l && m.visible && m.castShadow && m.geometry === l[0]) { was.push(m); m.geometry = l[1]; } }
+    draw(); for (const m of was) m.geometry = m.userData.lod[0];
+  }
   // Draw only what's near enough. dense: 0 … 1 of the small plants.
   cull(p, dense, reach) {
     for (const m of this.meshes) {
       const u = m.userData, d = Math.hypot(u.c.x - p.x, u.c.z - p.z) - u.r;
-      m.visible = d < u.far * (u.thin ? reach : 1) && m.count !== 0;
+      m.visible = d < u.far * (u.thin ? reach : 1) && m.count !== 0; u.d = d;
+      if (u.lod && m.visible) { const e = Math.hypot(Math.max(0, Math.abs(u.x - p.x) - u.h), Math.max(0, Math.abs(u.z - p.z) - u.h)); m.geometry = u.lod[e < u.near ? 0 : e < u.near * 4.5 ? 1 : 2]; }
       if (u.thin && m.visible) m.count = Math.max(1, Math.round(u.full * dense * (d > u.far * reach * 0.55 ? 0.6 : 1)));
     }
   }

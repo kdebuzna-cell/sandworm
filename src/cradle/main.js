@@ -22,6 +22,7 @@ import { Worm, Puffs, Larder, CELL, girth, cruise } from './worm.js';
 const $ = (id) => document.getElementById(id);
 const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
 renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap; renderer.shadowMap.autoUpdate = false;
+const depthOf = (o) => o.userData.d ?? 500; renderer.setOpaqueSort((a, b) => a.groupOrder - b.groupOrder || a.renderOrder - b.renderOrder || depthOf(a.object) - depthOf(b.object) || a.material.id - b.material.id || a.id - b.id);   // nearest plants first, then the ground: what they hide needn't be painted
 document.body.prepend(renderer.domElement);
 const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(55, 1, 0.06, 600);
 
@@ -391,15 +392,20 @@ function drawJoins(n) {
     if (++joinRow === JM) { joinRow = 0; joins.getContext('2d').putImageData(joinIm, 0, 0); }
   }
 }
+let mapGreen = null;   // the leafy background, painted once
 function drawMap() {
   const c = mapBase, g = c.getContext('2d'); c.width = c.height = 720; const S = c.width, k = S / SIZE, px = (x) => (x - MID.x) * k + S / 2, pz = (z) => (z - MID.z) * k + S / 2, dot = (x, z, r, col) => { g.fillStyle = col; g.beginPath(); g.arc(px(x), pz(z), r, 0, 7); g.fill(); };
-  g.fillStyle = '#3d6428'; g.fillRect(0, 0, S, S); g.fillStyle = 'rgba(20,45,14,0.35)'; for (let i = 0; i < 1400; i++) { g.beginPath(); g.arc((i * 7919) % S, (i * 6151 + (i >> 3) * 97) % S, 2 + (i % 5), 0, 7); g.fill(); }
-  g.strokeStyle = 'rgba(214,178,120,0.55)'; g.lineWidth = 1.4; for (const l of trails) { g.beginPath(); l.forEach(([x, z], i) => g[i ? 'lineTo' : 'moveTo'](px(x), pz(z))); g.stroke(); }
+  if (!mapGreen) {
+    g.fillStyle = '#3d6428'; g.fillRect(0, 0, S, S); g.fillStyle = 'rgba(20,45,14,0.35)'; for (let i = 0; i < 1400; i++) { g.beginPath(); g.arc((i * 7919) % S, (i * 6151 + (i >> 3) * 97) % S, 2 + (i % 5), 0, 7); g.fill(); }
+    g.strokeStyle = 'rgba(214,178,120,0.55)'; g.lineWidth = 1.4; for (const l of trails) { g.beginPath(); l.forEach(([x, z], i) => g[i ? 'lineTo' : 'moveTo'](px(x), pz(z))); g.stroke(); }
+    mapGreen = document.createElement('canvas'); mapGreen.width = mapGreen.height = S; mapGreen.getContext('2d').drawImage(c, 0, 0);
+  } else g.drawImage(mapGreen, 0, 0);
   if (!joinV) drawJoins(JM); g.imageSmoothingQuality = 'high'; g.drawImage(joins, 0, 0, S, S);
   for (const w of waters) if (w.front > 4) dot(w.x, w.z, (w.max + w.front) * k + 1, '#e2a45f'); dot(START.x, START.z, 2.5, '#e2a45f');
   g.lineCap = 'round'; for (const r of rivers) { const wet = r.level > -1.5; if (!wet && r.front < 4) continue; g.strokeStyle = wet ? '#4aa3c8' : '#e2a45f'; g.lineWidth = wet ? 2 : 3; g.beginPath(); r.line.forEach(([x, z], i) => g[i ? 'lineTo' : 'moveTo'](px(x), pz(z))); g.stroke(); }
   g.fillStyle = 'rgba(120,66,28,0.6)'; for (const id of larder.eaten) g.fillRect(px((Math.floor(id / 2048) - 1024) * CELL), pz((id % 2048 - 1024) * CELL), CELL * k + 0.3, CELL * k + 0.3);
   for (const w of waters) { if (w.done && w.level < -3) { dot(w.x, w.z, 2, '#b8763a'); continue; } dot(w.x, w.z, Math.max(2.6, w.r * k), '#4aa3c8'); if (w.sealed > 0) { g.strokeStyle = '#ffd9a0'; g.lineWidth = 2; g.beginPath(); g.arc(px(w.x), pz(w.z), Math.max(2.6, w.r * k) + 2, 0, 6.284 * w.sealed); g.stroke(); } }
+  if (!mapOn) return;   // (the words are only on the big map)
   let sand = 0; const n = 100; for (let i = 0; i < n * n; i++) { const x = MID.x + ((i % n + 0.5) / n - 0.5) * SIZE, z = MID.z + (((i / n | 0) + 0.5) / n - 0.5) * SIZE; if (joinV[(((z - MID.z) / SIZE + 0.5) * JM * 0.99999 | 0) * JM + (((x - MID.x) / SIZE + 0.5) * JM | 0)] > 9 || waters.some((w) => w.front > 4 && Math.hypot(x - w.x, z - w.z) < w.max + w.front - 9)) sand++; }
   $('mapt').textContent = `${(sand / n / n * 100).toFixed(sand < 1000 ? 1 : 0)}% desert · ${pond.sealed} of ${waters.length} waters sealed${larder.eaten.size ? ' · dark patches: already fed on' : ''}`;
 }
@@ -430,6 +436,7 @@ $('again').onclick = () => { $('again').blur(); if (againT > 0) { forget(); loca
 $('home').onclick = () => { save(); location.href = 'index.html' + (STORE === sessionStorage ? '?nosave' : ''); };
 
 // ---------- the loop ----------
+const speck = new THREE.WebGLRenderTarget(1, 1), blind = new THREE.PerspectiveCamera(1, 1, 0.01, 0.02); blind.position.y = -5000;
 let shadowT = 0, cullT = 0, seen = null, fps = 60, hud = 0, frame = 0, dryness = 0, saveT = 10;
 function dryRound() { let s = 0; for (let i = 0; i < 12; i++) { const a = i * 2.4, r = 6 + i * 6; s += dryAt(you.x + Math.cos(a) * r, you.z + Math.sin(a) * r); } return s / 12; }
 function mood(dry) {
@@ -468,6 +475,7 @@ export function step(dt, draw = true) {
   if (--shadowT < 0) {   // shadows every third frame: the light hardly moves
     shadowT = 2; const half = clamp(rig.dist * 1.7, 42, 95), sc = sun.shadow.camera; if (Math.abs(half - sc.right) > 6) { sc.left = sc.bottom = -half; sc.right = sc.top = half; sc.updateProjectionMatrix(); }
     const k = 2 * sc.right / Q[quality].shadow * 8; sun.target.position.set(Math.round((you.x + camera.position.x) / 2 / k) * k, 0, Math.round((you.z + camera.position.z) / 2 / k) * k); sun.position.copy(sun.target.position).addScaledVector(sunDir, 100); sun.target.updateMatrixWorld(); renderer.shadowMap.needsUpdate = true;
+    jungle.shadows(() => { renderer.setRenderTarget(speck); renderer.render(scene, blind); renderer.setRenderTarget(null); });   // (a camera that sees nothing: only the shadows are drawn)
   }
   // What the water mirrors, and the glow of the surroundings: looked at again by each new water, and as the land dries.
   if (frame > 2 && (!seen || Math.abs(dry - seen.dry) > 0.22 || Math.abs(air.up - seen.up) > (Math.abs(air.up) < 0.35 ? 0.09 : 0.3) || (pond.near !== seen.w && pond.nearD < 30))) {
