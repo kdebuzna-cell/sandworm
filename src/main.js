@@ -31,6 +31,7 @@ import { FightUI } from './fightui.js';
 import { Patrols } from './patrols.js';
 import { Sound } from './audio.js';
 import { readSave, writeSave, clearSave, applySave, canSave } from './save.js';
+import { WORLDS, withCradle, writeCradle, clearCradle, jungleUrl, worldPanel } from './worlds.js';
 import { showCards, wormPicture, geneBadges, geneWords } from './cards.js';
 import { freshGenes, MUTATIONS, MUTATION_KEYS, TRAITS, TRAIT_KEYS } from './genes.js';
 import { compass, far, esc } from './util.js';
@@ -915,7 +916,7 @@ let saveT = 10;
 const NOSAVE = /[?&]nosave\b/.test(location.search);   // a test page
 const home = document.getElementById('home');
 const NSLOTS = 5;
-const slotSaves = () => Array.from({ length: NSLOTS }, (_, i) => readSave(i + 1));
+const slotSaves = () => withCradle(Array.from({ length: NSLOTS }, (_, i) => readSave(i + 1)));
 const sexWord = (s) => `<span class="wc-${s === 'F' ? 'F' : 'M'}">${s === 'F' ? 'Female' : 'Male'}</span>`;
 const mutCls = (g) => (g && g.mut ? 'm-' + g.mut : '');
 // Save files (user, 2026-12-20): download a worm to a file, load one into an
@@ -962,7 +963,7 @@ function flipLife(b, s) {
 }
 function downloadSave(s, slot) {
   world.sfx.play('click');
-  const who = s.sex === 'F' ? 'female' : 'male', what = s.stage === 'worm' ? `level${s.level || 1}` : s.stage === 'maker' ? 'sandling' : 'larva';
+  const who = s.sex === 'F' ? 'female' : 'male', what = s.world === 'cradle' ? 'cradle' : s.stage === 'worm' ? `level${s.level || 1}` : s.stage === 'maker' ? 'sandling' : 'larva';
   const blob = new Blob([JSON.stringify({ game: 'sandworm', v: 1, save: s })], { type: 'application/json' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob); a.download = `sandworm-slot${slot}-${what}-${who}.json`;
@@ -980,6 +981,7 @@ function uploadSave(slot) {
     f.text().then((t) => {
       let d = null; try { d = JSON.parse(t); } catch {}
       const s = d && d.game === 'sandworm' ? d.save : d;
+      if (s && s.world === 'cradle') { delete s.old; note.textContent = writeCradle(slot, s) ? '' : `Couldn't save in this browser.`; openSlots(slot - 1); return; }
       if (!s || s.v !== 1 || !['worm', 'maker', 'plankton'].includes(s.stage)) { note.textContent = `That file isn't a Sandworm save.`; return; }
       if (NOSAVE) { note.textContent = 'Test page: saves are switched off.'; return; }
       try { localStorage.setItem(slotKey(slot), JSON.stringify(s)); } catch { note.textContent = `Couldn't save in this browser.`; return; }
@@ -996,20 +998,40 @@ function showHome() {
   document.getElementById('save-note').textContent = !canSave() ? 'Saving isn\'t available in this browser: your progress won\'t be kept.'
     : `Up to ${NSLOTS} worms are saved in this browser, on this device.`;
 }
-const homePanel = (id) => { for (const p of ['home-main', 'home-slots', 'home-sex', 'home-mp']) document.getElementById(p).classList.toggle('hidden', p !== id); };
-let slotCards = null, newSlot = 1;
+const homePanel = (id) => { for (const p of ['home-main', 'home-slots', 'home-world', 'home-sex', 'home-mp']) document.getElementById(p).classList.toggle('hidden', p !== id); };
+let slotCards = null, newSlot = 1, newWorld = 'desert';
+document.getElementById('home-slots').after(worldPanel((w) => { world.sfx.play('click'); newWorld = w; homePanel('home-sex'); }, () => openSlots(newSlot - 1)));
+// The jungle is a page of its own (single-player).
+function goJungle(slot) {
+  if (net.online) { document.getElementById('save-note').textContent = 'Cradle of Dust is single-player: leave the room first.'; return; }
+  world.sfx.play('click'); location.href = jungleUrl(slot);
+}
+const played = (s) => { const ago = s.t ? Math.round((Date.now() - s.t) / 60000) : null; return ago === null ? '' : ago < 60 ? `${ago} min ago` : ago < 1440 ? `${Math.round(ago / 60)} h ago` : `${Math.round(ago / 1440)} days ago`; };
+function jungleCard(s, slot) {
+  const sealed = (s.w || []).filter((w) => w[1]).length, when = played(s);
+  return {
+    title: `Slot ${slot}`, cls: 'cradle', plain: true, pic: WORLDS.cradle.pic,
+    rows: [['World', WORLDS.cradle.name], ['Gender', s.sex ? sexWord(s.sex) : '—'], ['Size', s.kind === 'worm' ? `${Math.round(+s.len) || 6} m` : +s.n ? `Sandling, with ${Math.round(+s.n)} others` : 'Sandling'],
+      ['Waters sealed', `${sealed} of 90`], ['', when ? `<span style="font-weight:400;opacity:.7">played ${when}</span>` : '']],
+    actions: [{ label: 'Play', run: () => goJungle(slot) }, { label: DOWNLOAD, cls: 'dl', run: () => downloadSave(s, slot) },
+      { label: TRASH, cls: 'del', run: (b) => {
+        if (!b.classList.contains('sure')) { b.classList.add('sure'); b.textContent = 'Delete?'; return; }
+        clearCradle(slot, s.old); openSlots(slot - 1); showHome();
+      } }],
+  };
+}
 function saveCard(s, slot) {
-  if (!s) return { title: `Slot ${slot}`, cls: 'empty', empty: true, ph: 'Empty', rows: [], actions: [{ label: 'New worm', run: () => { newSlot = slot; homePanel('home-sex'); } },
+  if (!s) return { title: `Slot ${slot}`, cls: 'empty', empty: true, ph: 'Empty', rows: [], actions: [{ label: 'New worm', run: () => { newSlot = slot; homePanel('home-world'); } },
     { label: 'Load file', cls: 'alt', run: () => uploadSave(slot) }] };
+  if (s.world === 'cradle') return jungleCard(s, slot);
   const worm = s.stage === 'worm', L = worm ? levelSize(Math.max(1, s.level || 1)) : 0;
-  const ago = s.t ? Math.round((Date.now() - s.t) / 60000) : null;
-  const when = ago === null ? '' : ago < 60 ? `${ago} min ago` : ago < 1440 ? `${Math.round(ago / 60)} h ago` : `${Math.round(ago / 1440)} days ago`;
+  const when = played(s);
   const young = s.brood && s.brood.young ? s.brood.young.length : 0;
   return {
     title: `Slot ${slot}`, cls: mutCls(s.genes), genes: s.genes,
     pic: worm ? wormPicture({ L, genes: s.genes, scars: s.scars }) : '',
     ph: s.stage === 'maker' ? 'A sandling, growing under the sand' : 'A worm larva, among the sand plankton',
-    rows: [['Gender', sexWord(s.sex)], ['Size', worm ? `${bodyLength(L)} m · level ${s.level}` : s.stage === 'maker' ? 'Sandling' : 'Larva'],
+    rows: [['World', WORLDS.desert.name], ['Gender', sexWord(s.sex)], ['Size', worm ? `${bodyLength(L)} m · level ${s.level}` : s.stage === 'maker' ? 'Sandling' : 'Larva'],
       ...(worm ? [['Scars', (s.scars || []).length]] : []), ['Young', young], ['', s.dead ? '<span style="color:#ff8a70">Dead</span>' : `<span style="font-weight:400;opacity:.7">played ${when}</span>`]],
     actions: [{ label: s.dead ? 'Open' : 'Play', run: () => startGame(s, slot) },
       { label: BOOK, cls: 'dl', run: (b) => flipLife(b, s) },
@@ -1145,8 +1167,9 @@ document.getElementById('death-home').onclick = () => { world.sfx.play('click');
 document.getElementById('btn-continue').onclick = () => openSlots();
 document.getElementById('btn-new').onclick = () => { openSlots(Math.max(0, slotSaves().findIndex((s) => !s))); };
 document.getElementById('slots-back').onclick = () => { if (slotCards) { slotCards.destroy(); slotCards = null; } homePanel('home-main'); };
-document.getElementById('btn-back').onclick = () => openSlots(newSlot - 1);
+document.getElementById('btn-back').onclick = () => homePanel('home-world');
 for (const [id, sex] of [['btn-male', 'M'], ['btn-female', 'F']]) document.getElementById(id).onclick = () => {
+  if (newWorld === 'cradle') { if (!net.online && !writeCradle(newSlot, { t: Date.now(), sex })) { document.getElementById('save-note').textContent = `Couldn't save in this browser.`; return; } goJungle(newSlot); return; }
   clearSave(newSlot); player.sex = sex; player.lands = null; player.passive = false; player.genes = freshGenes(); player.young = false; startGame(null, newSlot);
   player.say(`You are a ${sex === 'F' ? 'female' : 'male'} worm larva among the sand plankton. Bask in the sun and eat mineral grains to grow.`, 8);
 };
@@ -1178,6 +1201,7 @@ for (const el of [mp.name, mp.code]) el.addEventListener('keydown', (e) => e.sto
 mpRefresh();
 
 window.addEventListener('pagehide', () => { if (!atHome) writeSave(player); });
+window.addEventListener('pageshow', (e) => { if (e.persisted && atHome) location.reload(); });   // (Back from the jungle: show the cards as they are now)
 document.addEventListener('visibilitychange', () => { if (document.hidden && !atHome) writeSave(player); });
 setPlaying(false);
 rig.dist = 2200; rig.pitch = 0.6;

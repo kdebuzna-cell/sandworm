@@ -15,6 +15,7 @@ import { groundMaterial } from './materials.js';
 import { Jungle } from './plants.js';
 import { Waters, Friends, Herd, waterLift } from './pond.js';
 import { Ground } from './ground.js';
+import { jungleKey } from '../worlds.js';
 import { Worm, Puffs, Larder, CELL, girth, cruise } from './worm.js';
 
 const $ = (id) => document.getElementById(id);
@@ -291,21 +292,22 @@ function drawMap() {
 }
 
 // ---------- your progress, kept in this browser (test pages, ?nosave, only remember it until the tab is closed) ----------
-const KEY = 'sandworm-cradle-v1', STORE = /[?&]nosave\b/.test(location.search) ? sessionStorage : localStorage;
+const KEY = jungleKey(), STORE = /[?&]nosave\b/.test(location.search) ? sessionStorage : localStorage;
 function save() {
-  const o = { x: +you.x.toFixed(1), z: +you.z.toFixed(1), yaw: +you.yaw.toFixed(2), tip: step1, kind: you.kind === 'worm' && you.split == null ? 'worm' : 'sand', len: +you.len.toFixed(2), mass: +you.mass.toFixed(2), hp: +you.hp.toFixed(2), next: Math.min(you.next, 999), n: friends.count + (you.split != null ? you.parts - you.born : 0), ate: larder.pack(), down: [...jungle.felled].slice(-1500).join(' '), w: waters.filter((w) => w.fill || w.done).map((w) => [w.id, w.done ? Math.max(1, Math.round(w.t)) : 0, w.done ? '' : Array.from(w.fill, (f) => Math.round(f * 9)).join('')]) };
+  const o = { t: Date.now(), sex: you.sex, x: +you.x.toFixed(1), z: +you.z.toFixed(1), yaw: +you.yaw.toFixed(2), tip: step1, kind: you.kind === 'worm' && you.split == null ? 'worm' : 'sand', len: +you.len.toFixed(2), mass: +you.mass.toFixed(2), hp: +you.hp.toFixed(2), next: Math.min(you.next, 999), n: friends.count + (you.split != null ? you.parts - you.born : 0), ate: larder.pack(), down: [...jungle.felled].slice(-1500).join(' '), w: waters.filter((w) => w.fill || w.done).map((w) => [w.id, w.done ? Math.max(1, Math.round(w.t)) : 0, w.done ? '' : Array.from(w.fill, (f) => Math.round(f * 9)).join('')]) };
   try { STORE.setItem(KEY, JSON.stringify(o)); } catch {}
 }
-let gone = false; function forget() { gone = true; try { STORE.removeItem(KEY); } catch {} }
+let gone = false; function forget() { gone = true; try { STORE.setItem(KEY, JSON.stringify({ t: Date.now(), sex: you.sex })); } catch {} }   // (still the same worm: only the jungle starts over)
 function restore() {
-  let o; try { o = JSON.parse(STORE.getItem(KEY)); } catch {} if (!o || !Array.isArray(o.w) || !isFinite(o.x + o.z + o.yaw)) return false;
+  let o; try { o = JSON.parse(STORE.getItem(KEY)); } catch {} if (o && (o.sex === 'F' || o.sex === 'M')) you.sex = o.sex; if (!o || !Array.isArray(o.w) || !isFinite(o.x + o.z + o.yaw)) return false;
   Object.assign(you, { x: o.x, z: o.z, yaw: o.yaw }); step1 = o.tip || 0; larder.unpack(o.ate); for (const t of String(o.down || '').split(' ')) if (t) jungle.felled.add(t);
   const num = (v, d, a, b) => (isFinite(v) && v != null ? clamp(+v, a, b) : d); you.mass = num(o.mass, 10, 6, 120); you.next = num(o.next, 60, 60, 999); you.saved = { worm: o.kind === 'worm', n: num(o.n, 0, 0, 240) };
   if (you.saved.worm) { you.kind = 'worm'; you.len = num(o.len, 6, 6, LONGEST); you.hp = num(o.hp, 1, 0.1, 1); }
   for (const [id, t, f] of o.w) { const w = waters[id]; if (!w) continue; if (t) { w.done = true; w.sealed = 1; w.t = t; w.front = 0.01; w.fill = new Float32Array(w.seg).fill(1); } else if (f && f.length === w.seg) { w.fill = Float32Array.from(f, (c) => c / 9); w.moved = true; } }
   return true;
 }
-addEventListener('pagehide', () => { if (!gone) save(); }); addEventListener('visibilitychange', () => { if (document.hidden && !gone) save(); });
+addEventListener('pagehide', () => { if (!gone && window.__cradle.ready) save(); }); addEventListener('visibilitychange', () => { if (document.hidden && !gone && window.__cradle.ready) save(); });
+$('home').onclick = () => { save(); location.href = 'index.html' + (STORE === sessionStorage ? '?nosave' : ''); };
 
 // ---------- the loop ----------
 let shadowT = 0, cullT = 0, seen = null, fps = 60, hud = 0, frame = 0, dryness = 0, saveT = 10;

@@ -167,6 +167,17 @@ export class Waters {
 
 // How far the water's surface is above the ground here.
 export const waterLift = (x, z) => { const g = groundAt(x, z); return rimDist(x, z) < 0 ? Math.max(0, rimWater.level - g) : 0; };
+// The others don't care to get wet: they keep to dry ground, and only swim a river (ford) when you have crossed it.
+const EDGE = 0.1;
+function keepDry(f) {
+  const rd = rimDist(f.x, f.z), w = rimWater; if (rd >= EDGE) return;
+  if (w.river && f.ford === w) return;
+  if (w.done && w.level < groundAt(f.x, f.z) - 0.12) return;   // (sealed: the bed they stand on has dried)
+  const e = 0.3, gx = rimDist(f.x + e, f.z) - rimDist(f.x - e, f.z), gz = rimDist(f.x, f.z + e) - rimDist(f.x, f.z - e), l = Math.hypot(gx, gz) || 1, k = Math.min(EDGE - rd, 0.5) / l;
+  f.x += gx * k; f.z += gz * k;
+}
+// Is the middle of this river still between a and b?
+const between = (r, a, b) => { const d = Math.hypot(b.x - a.x, b.z - a.z), n = Math.min(160, Math.ceil(d)); for (let i = 0; i <= n; i++) { const t = i / Math.max(1, n); if (rimDist(a.x + (b.x - a.x) * t, a.z + (b.z - a.z) * t) < -0.6 * r.half && rimWater === r) return true; } return false; };
 // The others: they idle until you pass, then follow you and help at the water.
 export const MOST = 260;
 export class Friends {
@@ -183,6 +194,7 @@ export class Friends {
     const job = this.job, taken = new Set(), cells = new Map(); let n = 0;
     for (const f of this.list) { if (!job) f.seg = -1; else if (f.seg >= 0) { if (f.seg >= job.seg || (job.fill && job.fill[f.seg] >= 1)) f.seg = -1; else taken.add(f.seg); } const k = Math.floor(f.x) * 65536 + Math.floor(f.z); if (!cells.has(k)) cells.set(k, []); cells.get(k).push(f); }
     if (this.list.length > this.wild) { let extra = this.list.length - this.wild; this.list = this.list.filter((f) => f.with || extra <= 0 || Math.hypot(you.x - f.x, you.z - f.z) < 90 || !extra--); }   // the ones you left behind
+    const yr = rimDist(you.x, you.z) < -1 && rimWater.river && !rimWater.done ? rimWater : null;
     let seek = 12;   // looking for a gap takes a while: a few of them each frame
     for (const f of this.list) {
       const d = Math.hypot(you.x - f.x, you.z - f.z); let want = 0, tx = f.tx, tz = f.tz;
@@ -194,6 +206,7 @@ export class Friends {
       }
       if (f.with) this.count++;
       f.pop = Math.min(1, f.pop + dt * 1.6);
+      if (yr && f.with) f.ford = yr; else if (f.ford && (!f.with || (Math.random() < dt * 4 && !between(f.ford, f, you)))) f.ford = null;
       if (f.with && job && f.seg < 0 && seek > 0 && Math.abs(job.rim(f.x, f.z)) < 9) { seek--; f.seg = P.gap(job, f.x, f.z, taken); if (f.seg >= 0) taken.add(f.seg); }
       f.busy = f.with && job && f.seg >= 0;
       if (you.binding) { if (f.with) { tx = you.x; tz = you.z; want = 7; } }
@@ -206,6 +219,7 @@ export class Friends {
       if (!you.binding) { const ci = Math.floor(f.x), cj = Math.floor(f.z); for (let i = ci - 1; i <= ci + 1; i++) for (let j = cj - 1; j <= cj + 1; j++) for (const o of cells.get(i * 65536 + j) || []) if (o !== f) { const dx = f.x - o.x, dz = f.z - o.z, e = dx * dx + dz * dz; if (e < 0.3 && e > 1e-6) { const k = (0.55 - Math.sqrt(e)) * dt * 2 / Math.sqrt(e); f.x += dx * k; f.z += dz * k; } } }
       f.v += clamp(want - f.v, -8 * dt, 6 * dt); f.ph += dt * (1.5 + f.v * 6);
       if (f.v > 0.01) walk(f, f.v * dt);
+      keepDry(f);
       if (d < 130) this.herd.pose(n++, f.x, f.z, f.yaw, f.s * f.pop, f.ph, waterLift(f.x, f.z) + (1 - f.pop) * f.pop * 2.4, d > 35 ? UP : null);
     }
     this.herd.m.count = n; this.herd.done();
