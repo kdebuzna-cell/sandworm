@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { makerGeometry, makerMaterial } from '../critters.js';
 import { rnd, clamp, angleTo } from '../util.js';
 import * as tex from './textures.js';
-import { GLSL, U, TAU, WATER, START, waters, rivers, watersAt, rimDist, rimWater, nearestWater, soil, noise, groundAt, normalAt, dryAt, touchDry, ss } from './land.js';
+import { GLSL, U, TAU, WATER, BED, START, waters, rivers, watersAt, rimDist, rimWater, nearestWater, soil, noise, groundAt, normalAt, dryAt, touchDry, ss } from './land.js';
 
 const PER = 4, WALL = 420, UP = new THREE.Vector3(0, 1, 0);
 const q = new THREE.Quaternion(), qy = new THREE.Quaternion(), n3 = new THREE.Vector3(), m4 = new THREE.Matrix4(), p3 = new THREE.Vector3(), s3 = new THREE.Vector3();
@@ -24,7 +24,8 @@ export class Herd {
 }
 
 // How each water stands: how much of its shore is sealed, how far it has sunk, how far the dryness has come.
-for (const w of waters) { w.seg = Math.max(72, Math.round(TAU * w.r / 1.27)); w.fill = null; w.sealed = 0; w.done = false; w.t = 0; w.level = WATER; w.front = w.far = 0; w.slow = Math.sqrt(w.r / 14.5); w.full = w.slow * (18 + (w.range / w.slow - 10.25) / 1.7); }   // (full: the second its own circle is dry. From then on only the land between sealed waters goes on drying: w.far)
+// (drop: how far a sealed water's surface sinks in all. The deeper the middle, the faster it sinks, so a deep lake is empty in the very second a shallow one of its size would be.)
+for (const w of waters) { w.drop = 3.5 * (w.deep - 0.34) / (BED - 0.34); w.gone = WATER - w.drop * 0.983; w.seg = Math.max(72, Math.round(TAU * w.r / 1.27)); w.fill = null; w.sealed = 0; w.done = false; w.t = 0; w.level = WATER; w.front = w.far = 0; w.slow = Math.sqrt(w.r / 14.5); w.full = w.slow * (18 + (w.range / w.slow - 10.25) / 1.7); }   // (full: the second its own circle is dry. From then on only the land between sealed waters goes on drying: w.far)
 
 // Where the shore is sealed it rises out of the water as a bank of drying mud, and the water draws back from it. o: metres outside the water's edge, f: how sealed it is here. The bank's height (the bed's own where there's no bank); the shaders do the same.
 const BANK = `
@@ -81,7 +82,7 @@ class Look {   // a water's surface and the bank along its shore, drawn while yo
   constructor(scene, env, w) {
     this.w = w; this.uLevel = { value: w.level }; this.uDone = { value: 0 };
     // Water: a disc a little wider than the pond; what's above the ground's height isn't drawn.
-    const { uLevel } = this, SEG = w.seg, cuts = [1.5, 0.7, 0, -0.5, -1, -1.6, -2.4, -3.5, -5, -7.5, -11].filter((c) => -c < w.r * 0.7), m = Math.max(96, Math.round(w.r * 5)), rows = cuts.length, pos = [], bed = [], out = [], idx = [];
+    const { uLevel } = this, SEG = w.seg, cuts = [1.5, 0.7, 0, -0.5, -1, -1.6, -2.4, -3.5, -5, -7.5, -11, ...(w.deep > BED ? [0.05, 0.1, 0.16, 0.22, 0.28, 0.34, 0.4, 0.46, 0.52, 0.58, 0.64, 0.7].map((k) => -k * w.r) : [])].filter((c) => -c <= w.r * 0.7), m = Math.max(96, Math.round(w.r * 5)), rows = cuts.length, pos = [], bed = [], out = [], idx = [];
     for (const c of cuts) for (let j = 0; j < m; j++) { const a = (j / m) * TAU, r = w.R(a) + c, x = w.x + Math.cos(a) * r, z = w.z + Math.sin(a) * r; pos.push(x, 0, z); bed.push(soil(x, z)); out.push(c); }
     pos.push(w.x, 0, w.z); bed.push(soil(w.x, w.z)); out.push(-99); this.m = m; this.rows = rows;
     for (let i = 0; i < rows - 1; i++) for (let j = 0; j < m; j++) { const a = i * m + j, b = i * m + (j + 1) % m; idx.push(a, a + m, b, b, a + m, b + m); }
@@ -129,7 +130,7 @@ class Look {   // a water's surface and the bank along its shore, drawn while yo
     this.far = new THREE.Mesh(tg, tm); this.far.renderOrder = 1; this.far.frustumCulled = false; scene.add(this.far);
   }
   update() {
-    const w = this.w; this.uLevel.value = w.level; if (this.far) this.far.material.uniforms.uGreen.value = 1 - ss(10, 40, w.front); this.water.visible = w.level > -3.35; this.uDone.value = ss(3, 12, w.t); this.skin.visible = w.sealed > 0 && (w.t < 90 * w.slow || w.rv.some((r) => !r.done));   // (it goes on holding back a river that still runs)
+    const w = this.w; this.uLevel.value = w.level; if (this.far) this.far.material.uniforms.uGreen.value = 1 - ss(10, 40, w.front); this.water.visible = w.level > -w.deep - 0.05; this.uDone.value = ss(3, 12, w.t); this.skin.visible = w.sealed > 0 && (w.t < 90 * w.slow || w.rv.some((r) => !r.done));   // (it goes on holding back a river that still runs)
     if (!w.dirty && !this.fresh) return; this.fresh = w.dirty = false;
     for (let j = 0; j <= w.seg; j++) { const f = fillAt(w, j / w.seg * TAU), B = this.W.length; this.sf.array.fill(f, j * B, j * B + B); }
     for (let j = 0; j < this.m; j++) { const f = fillAt(w, j / this.m * TAU); for (let i = 0; i < this.rows; i++) this.wf.array[i * this.m + j] = f; }
@@ -184,7 +185,7 @@ export class Waters {
       if (w.moved) { w.moved = false; let sum = 0; for (const f of w.fill) sum += f; w.sealed = sum / w.seg; if (w.sealed > 0.999) { w.done = true; w.sealed = 1; w.t = 0; this.just = w; } }
       if (w.done) {
         this.sealed++; const top = w.range;
-        if (w.front < top || w.level > -3.6) { w.t += dt; const t = w.t / w.slow; w.level = WATER - 3.5 * ss(3, 48, t); w.front = Math.min(top, w.slow * (t < 3 ? 2 * t / 3 : 2 + 0.55 * (t - 3) + 1.15 * Math.max(0, t - 18))); spread = true; }
+        if (w.front < top || w.level > w.gone) { w.t += dt; const t = w.t / w.slow; w.level = WATER - w.drop * ss(3, 48, t); w.front = Math.min(top, w.slow * (t < 3 ? 2 * t / 3 : 2 + 0.55 * (t - 3) + 1.15 * Math.max(0, t - 18))); spread = true; }
         else if (w.far < 6000) { w.t += dt; creep = true; }
         const s = Math.max(0, w.t - w.full); w.far = w.front + 2.5 * s + 10 * Math.max(0, s - 200);
       } else w.level = WATER - 0.05 * w.sealed;

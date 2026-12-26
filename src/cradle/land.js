@@ -17,11 +17,12 @@ export const noise = (x, z, s = 1) => nSoft(x * s, z * s);
 
 // ---------------------------------------------------------------- waters
 // Uneven circles. Small ponds near the start, bigger lakes further on.
-export const waters = [];
+export const waters = [], BED = 3.3;
 function addWater(x, z, r, p) {
   const w = { id: waters.length, x, z, r, p, name: r > 300 ? 'the great lake' : r >= 40 ? 'a lake' : 'a pond' };
   w.R = (a) => r * (1 + 0.124 * Math.sin(2 * a + p) + 0.076 * Math.sin(3 * a + p * 0.4) + 0.034 * Math.sin(5 * a + p - 1));
   w.rim = (px, pz) => Math.hypot(px - x, pz - z) - w.R(Math.atan2(pz - z, px - x));   // metres outside its edge (negative: in it)
+  w.deep = r > 300 ? 25 : BED;                                                         // how deep its middle lies
   w.max = r * 1.24; w.range = 95 + r * 2.6;                                            // how far the land dries once it's sealed
   waters.push(w); return w;
 }
@@ -107,17 +108,17 @@ export function trailDist(x, z) {
 }
 
 // ---------------------------------------------------------------- the ground
-// How deep a water's bed lies, rd metres in from the edge (rd < 0).
-const bedAt = (rd) => { const t = Math.min(1, -rd / 12); return -3.3 * (0.5 * t + 0.5 * ss(0, 1, t)); };
+// How deep a water's bed lies, rd metres in from the edge (rd < 0). The great lake's shore is like any other; further in, its bed sinks away to a wide, deep middle.
+const bedAt = (rd, w) => { const t = Math.min(1, -rd / 12); return -BED * (0.5 * t + 0.5 * ss(0, 1, t)) - (w && w.deep > BED ? (w.deep - BED) * ss(12, w.r * 0.7, -rd) : 0); };
 // Is there open water within about pad metres? A sealed water drains from the edge inwards, and is deadly until its bed there lies bare.
 export function deadly(x, z, pad = 0) {
   const rd = rimDist(x, z), w = rimWater; if (rd >= pad || !w) return false;
-  return !w.done || w.level > bedAt(Math.max(rd - pad, Math.min(rd, -(w.half || w.r)))) + dune(x, z) * dryAt(x, z) + 0.05;   // (no deeper than its middle)
+  return !w.done || w.level > bedAt(Math.max(rd - pad, Math.min(rd, -(w.half || w.r))), w) + dune(x, z) * dryAt(x, z) + 0.05;   // (no deeper than its middle)
 }
 // The soil, before any sand has blown over it.
 export function soil(x, z) {
   const rd = rimDist(x, z);
-  if (rd < 0) return bedAt(rd);
+  if (rd < 0) return bedAt(rd, rimWater);
   const hills = 3.2 * fbm(nHill, x * 0.016, z * 0.016, 3) + 7 * nHill(x * 0.0031 + 40, z * 0.0031) * ss(60, 98, rd) + 0.35 * nHill(x * 0.09, z * 0.09) + 1.2;
   return hills * ss(2, 34, rd) + 0.32 * ss(0, 3, rd) - 0.14 * (1 - ss(0.6, 1.6, trailDist(x, z)));
 }
