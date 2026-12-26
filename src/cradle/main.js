@@ -91,6 +91,7 @@ const keys = new Set(), rig = { yaw: 0, pitch: 0.3, dist: 4.4, look: 0 };
 rig.yaw = you.yaw + Math.PI;
 const CODE = { ArrowUp: 'w', ArrowDown: 's', ArrowLeft: 'a', ArrowRight: 'd', ShiftLeft: 'shift', ShiftRight: 'shift' }, keyOf = (e) => CODE[e.code] || e.key.toLowerCase();
 addEventListener('keydown', (e) => {
+  if (e.ctrlKey && e.shiftKey && !e.metaKey && keyOf(e) === 'x') { e.preventDefault(); if (!e.repeat) oneMore(); return; }   // (the desert's grow keys)
   if (e.metaKey || e.ctrlKey) return;
   const k = keyOf(e); keys.add(k); sound.start();
   if (e.repeat) return;
@@ -221,6 +222,19 @@ function launch() {
 // T: your sandlings bind into a worm, or the worm comes apart into sandlings.
 const LONGEST = 115, NEED = 12, partsOf = (len) => Math.round(clamp(20 + len * 2.2, 26, 214));
 const held = () => you.split != null || you.wake != null;   // (she's coming apart, or not awake yet: she can't move)
+// Ctrl+Shift+X: one more sandling. As a worm, she grows by one sandling's worth.
+function oneMore() {
+  if (you.binding || held()) return;
+  if (you.kind === 'worm') {
+    const n = partsOf(you.len) + 1, len = (n - 20) / 2.2;
+    if (partsOf(len) < n) return say(`She already splits into ${n - 1} sandlings, the most there can be.`, 3);
+    you.len = Math.max(you.len, len); return say(`One more sandling in her: ${n} if you split.`, 2);
+  }
+  const l = friends.list, a = rnd(0, 6.28), r = rnd(1, 2), spot = [you.x + Math.cos(a) * r, you.z + Math.sin(a) * r];
+  let f = friends.add(...spot, true);
+  if (!f) { const i = l.findIndex((o) => !o.with); if (i >= 0) { l.splice(i, 1); f = friends.add(...spot, true); } }   // no room left: a wild one makes way
+  const n = l.filter((o) => o.with).length; say(f ? `One more sandling: ${n} with you now.` : `You have ${n} sandlings, the most there can be.`, 2);
+}
 let quake = 0;   // how hard the sand trembles
 function change() {
   if (you.binding || held()) return;
