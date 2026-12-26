@@ -170,11 +170,11 @@ function slither(dt, f, r, fast) {
   let x = you.x + sx * you.v * dt, z = you.z + sz * you.v * dt;
   // Dead trees and loose rocks give way to a big enough worm; what still has roots doesn't.
   const deepUnder = you.o <= -2 * R;
-  if (you.o < 3 * R) {
+  if (you.o < Math.max(3 * R, 12)) {   // (12: over the highest crag's shoulders)
     const c = Math.ceil((R + 3) / 6), ci = Math.floor(x / 6), cj = Math.floor(z / 6), hit = new Set(); for (let i = ci - c; i <= ci + c; i++) for (let j = cj - c; j <= cj + c; j++) for (const b of jungle.blockCells.get(i + ',' + j) || []) hit.add(b);
-    for (const b of hit) { const dx = x - b.x, dz = z - b.z, d = Math.hypot(dx, dz) || 0.001, m = b.r + R * 1.05; if (d > m) continue;
+    for (const b of hit) { const dx = x - b.x, dz = z - b.z, d = Math.hypot(dx, dz) || 0.001, m = b.r + R * 1.05; if (d > m || you.o >= Math.max(3 * R, b.kind === 'crag' ? b.tall * 0.7 : 0)) continue;
       if (deepUnder) { if (b.parts && b.r < R * 2.2 + 0.12 && dryAt(b.x, b.z) > 0.6) { jungle.fell(b, -dx, -dz, true); puffs.burst(b.x, b.z, clamp(b.r * 2, 0.4, 2.5), b.kind === 'cane' ? 2 : 10); } continue; }   // (she passes under the rest)
-      if (b.parts && b.r < R * 2.2 + 0.12 && dryAt(b.x, b.z) > 0.6) { jungle.fell(b, -dx, -dz); you.v *= 1 - clamp(b.r / R, 0.05, 0.9) * 0.4; } else { x = b.x + dx / d * m; z = b.z + dz / d * m; } }
+      if (b.parts && b.r < R * 2.2 + 0.12 && dryAt(b.x, b.z) > 0.6) { jungle.fell(b, -dx, -dz); you.v *= 1 - clamp(b.r / R, 0.05, 0.9) * 0.4; } else { const k = Math.min(m - d, b.kind === 'crag' ? (Math.abs(you.v) * 1.3 + 4) * dt : 99); x += dx / d * k; z += dz / d * k; } }   // (come up under a crag, she slides out from it)
   }
   const rd = rimDist(x, z), w = rimWater, water = deadly(x, z, R * 0.6 + 0.4);
   if (water && !you.air) { if (rd < rimDist(you.x, you.z)) { const e = 0.5, gx = rimDist(you.x + e, you.z) - rimDist(you.x - e, you.z), gz = rimDist(you.x, you.z + e) - rimDist(you.x, you.z - e), k = (2 + R * 1.5) * dt / (Math.hypot(gx, gz) || 1); x = you.x + gx * k; z = you.z + gz * k; you.v = Math.min(you.v, 0.5); }   // (she shrinks back from it while she turns)
@@ -443,7 +443,7 @@ export function step(dt, draw = true) {
   U.uTime.value += dt; critterTime.value = U.uTime.value; frame++;
   steer(dt); if (you.binding) bind(dt); else if (you.wake != null) wake(dt); if (you.split != null) comeApart(dt);
   if (you.kind === 'sand' && pond.work(you.x, you.z, dt * 1.6)) you.ph += dt * 6;
-  pond.update(dt, you); you.family = partsOf(you.mass); friends.update(dt, you, walk); grow(slack); jungle.reclaim(dt, you.x, you.z, (b) => puffs.burst(b.x, b.z, clamp(b.r * 2, 0.4, 2.5), b.kind === 'cane' ? 1 : 6)); jungle.fall(dt, (b, dx, dz) => { if (b.kind !== 'rock') for (let i = 0; i < (b.kind === 'cane' ? 2 : 8); i++) { const k = Math.random() * b.tall; puffs.add(b.x + dx * k, groundAt(b.x + dx * k, b.z + dz * k) + 0.3, b.z + dz * k, rnd(-1.5, 1.5), rnd(0.4, 1.6), rnd(-1.5, 1.5), rnd(0.8, 2), rnd(1, 2)); } if (b.kind === 'tree') sound.thud(0.4); }); jungle.sink(dt); puffs.step(dt, renderer.domElement.height);
+  pond.update(dt, you); you.family = partsOf(you.mass); friends.update(dt, you, walk); grow(slack); jungle.reclaim(dt, you.x, you.z, (b) => puffs.burst(b.x, b.z, clamp(b.r * 2, 0.4, 2.5), b.kind === 'cane' ? 1 : 6)); jungle.fall(dt, (b, dx, dz) => { if (b.kind !== 'rock') for (let i = 0; i < (b.kind === 'cane' ? 2 : 8); i++) { const k = Math.random() * b.tall; puffs.add(b.x + dx * k, groundAt(b.x + dx * k, b.z + dz * k) + 0.3, b.z + dz * k, rnd(-1.5, 1.5), rnd(0.4, 1.6), rnd(-1.5, 1.5), rnd(0.8, 2), rnd(1, 2)); } if (b.kind === 'tree') sound.thud(0.4); }); jungle.weather(you.x, you.z); jungle.sink(dt); jungle.raise(dt, (x, z, r) => { const a = rnd(0, 6.28), u = x + Math.cos(a) * r, v = z + Math.sin(a) * r; puffs.add(u, groundAt(u, v) + rnd(0.2, r * 0.8), v, rnd(1.5, 3), rnd(0.2, 0.9), rnd(0.5, 1.5), clamp(r * 0.35, 0.5, 2.6), rnd(1.5, 3)); }); puffs.step(dt, renderer.domElement.height);
   dryness += (dryRound() - dryness) * Math.min(1, dt * 0.5); const dry = dryness, lift = waterLift(you.x, you.z); groundM.userData.u.uLevel.value = pond.near.level;
   if ((saveT -= dt) < 0) { saveT = 10; save(); }
   drawJoins(1); if ((mapT += dt) > (mapOn ? 1 : 5)) { mapT = 0; drawMap(); } if (mapOn || frame % 3 === 0) drawYou();

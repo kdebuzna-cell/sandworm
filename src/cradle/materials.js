@@ -99,6 +99,26 @@ export function mossy({ tile = tex.rock, scale = 0.4, moss = 0.5, bump = 0.05, u
   });
 }
 
+// The crags' dark, layered rock (the deep desert's mountains, material.js), with sand at the foot and on the ledges.
+export function cragRock() {
+  const m = new THREE.MeshStandardMaterial({ roughness: 0.94, metalness: 0 }); m.userData.u = { uTile: { value: tex.rock }, uMoss: { value: tex.moss }, uSand: { value: tex.sand } };
+  return patch(m, 'crag', { pars: 'varying float vH;\n', main: 'vH = position.y;' }, {
+    pars: TRI + 'varying float vH;', start: CLEAR,
+    color: `{ vec3 wn = normalize(inverseTransformDirection(normalize(vNormal), viewMatrix)), p = vWP;
+      float steep = smoothstep(0.25, 0.6, 1.0 - abs(wn.y)), sy = p.y / 0.8 + 1.5 * vnoise(p.xz / 9.0) + 0.5 * vnoise(p.xz / 2.4), fs = fract(sy);
+      float layer = vnoise(vec2(floor(sy) * 1.7, 4.3)), band = 0.5 + 0.5 * sin(p.y * 1.1 + vnoise(p.xz * 0.05) * 6.0), n = vnoise(p.xz * 0.9 + p.y * 0.7);
+      float streak = smoothstep(0.4, 0.8, vnoise(vec2(p.x / 0.55 + p.z / 0.8, p.z / 0.55 - p.x / 0.9))); vec4 r = tri(uTile, p * 0.3, wn);
+      vec3 c = mix(vec3(0.036, 0.022, 0.017), vec3(0.082, 0.05, 0.034), band * 0.6);
+      c = mix(c, vec3(0.013, 0.009, 0.008), smoothstep(0.1, 0.75, 1.0 - wn.y) * 0.85);
+      c *= (0.75 + 0.5 * layer) * (1.0 - 0.45 * streak * steep) * (0.55 + 0.9 * r.a);
+      float sk = max(smoothstep(0.8, 0.95, wn.y + (n - 0.5) * 0.2) * 0.75, smoothstep(0.05, 0.0, vH + (n - 0.5) * 0.05));
+      c = mix(c, tri(uSand, p * 0.4, wn).rgb * vec3(1.0, 0.86, 0.7), sk);
+      gHgt = mix(r.a * 0.6 + (fs - smoothstep(0.65, 1.0, fs)) * 0.8 * steep, 0.5, sk);
+      diffuseColor.rgb = c; }`,
+    normal: 'normal = relief(normal, -vViewPosition, gHgt, 0.14);',
+  });
+}
+
 // The ground.
 export function groundMaterial() {
   const m = new THREE.MeshStandardMaterial({ roughness: 0.95, metalness: 0 });
