@@ -17,7 +17,7 @@ export const noise = (x, z, s = 1) => nSoft(x * s, z * s);
 
 // ---------------------------------------------------------------- waters
 // Uneven circles. Small ponds near the start, bigger lakes further on.
-export const waters = [], BED = 3.3;
+export const waters = []; const BED = 3.3;
 function addWater(x, z, r, p) {
   const w = { id: waters.length, x, z, r, p, name: r > 300 ? 'the great lake' : r >= 40 ? 'a lake' : 'a pond' };
   w.R = (a) => r * (1 + 0.124 * Math.sin(2 * a + p) + 0.076 * Math.sin(3 * a + p * 0.4) + 0.034 * Math.sin(5 * a + p - 1));
@@ -69,7 +69,9 @@ export const rivers = [], rGrid = new Map();
   }
 }
 export let rimWater = null;   // the water the last rimDist was measured from
+let rimX = NaN, rimZ = NaN, rimWas = 99, rimWho = null;   // (the last spot asked for: often asked again at once)
 export function rimDist(x, z) {   // metres to the nearest water's edge (99: none close)
+  if (x === rimX && z === rimZ) { rimWater = rimWho; return rimWas; }
   let best = 99; rimWater = null;
   for (const w of watersAt(x, z)) { const d = Math.hypot(x - w.x, z - w.z) - w.max; if (d < best) { const r = w.rim(x, z); if (r < best) { best = r; rimWater = w; } } }
   const segs = rGrid.get(gk(Math.floor(x / GRID), Math.floor(z / GRID)));
@@ -77,7 +79,7 @@ export function rimDist(x, z) {   // metres to the nearest water's edge (99: non
     let m = 1e9, r = null; for (const s of segs) { const t = clamp(((x - s[0]) * s[2] + (z - s[1]) * s[3]) / s[4], 0, 1), u = x - s[0] - s[2] * t, v = z - s[1] - s[3] * t, d = u * u + v * v; if (d < m) { m = d; r = s[5]; } }
     m = Math.sqrt(m) - r.half - 1.1 * nEdge(x * 0.06, z * 0.06); if (m < best) { best = m; rimWater = r; }
   }
-  return best;
+  rimX = x; rimZ = z; rimWho = rimWater; return (rimWas = best);
 }
 export function nearestWater(x, z, want = () => true) {
   let best = null, bd = Infinity;
@@ -115,18 +117,24 @@ export function deadly(x, z, pad = 0) {
   const rd = rimDist(x, z), w = rimWater; if (rd >= pad || !w) return false;
   return !w.done || w.level > bedAt(Math.max(rd - pad, Math.min(rd, -(w.half || w.r))), w) + dune(x, z) * dryAt(x, z) + 0.05;   // (no deeper than its middle)
 }
+// The jungle's bumps: hills a stone's throw across, on top of the wide ones.
+let bumpX = NaN, bumpZ = NaN, bumpWas = 0;
+function bumps(x, z) { if (x !== bumpX || z !== bumpZ) { bumpX = x; bumpZ = z; bumpWas = 3.2 * fbm(nHill, x * 0.016, z * 0.016, 3) + 0.35 * nHill(x * 0.09, z * 0.09); } return bumpWas; }
 // The soil, before any sand has blown over it.
 export function soil(x, z) {
   const rd = rimDist(x, z);
   if (rd < 0) return bedAt(rd, rimWater);
-  const hills = 3.2 * fbm(nHill, x * 0.016, z * 0.016, 3) + 7 * nHill(x * 0.0031 + 40, z * 0.0031) * ss(60, 98, rd) + 0.35 * nHill(x * 0.09, z * 0.09) + 1.2;
+  const hills = bumps(x, z) + 7 * nHill(x * 0.0031 + 40, z * 0.0031) * ss(60, 98, rd) + 1.2;
   return hills * ss(2, 34, rd) + 0.32 * ss(0, 3, rd) - 0.14 * (1 - ss(0.6, 1.6, trailDist(x, z)));
 }
+// As the land dries, blown sand fills the hollows between the bumps, until only a quarter of their height is left: a desert rolls gently. (It only ever fills: nothing that stands there is left in the air.)
+const filled = (x, z, rd = rimDist(x, z)) => { if (rd <= 2) return 0; const b = bumps(x, z), d = 1.3 - 0.75 * b, h = Math.max(0, 1 - Math.abs(d)); return (Math.max(0, d) + h * h * 0.25) * ss(2, 34, rd); };
 // How much sand piles up there once it's bone dry.
 export const dune = (x, z) => {
   const rd = rimDist(x, z);
-  return 0.18 + 0.95 * Math.pow(ridged(nDune, x * 0.022, z * 0.034, 2), 1.6) * ss(-16, 12, rd) + 0.35 * (1 - ss(-6, 2, rd));
+  return 0.18 + 0.95 * Math.pow(ridged(nDune, x * 0.022, z * 0.034, 2), 1.6) * ss(-16, 12, rd) + 0.35 * (1 - ss(-6, 2, rd)) + filled(x, z, rd);
 };
+dune.filled = filled;
 export const sand0At = (x, z) => 1 - ss(START.r - 4, START.r + 2.5, Math.hypot(x - START.x, z - START.z) + 2.5 * nEdge(x * 0.12, z * 0.12));
 
 // ---------------------------------------------------------------- dryness

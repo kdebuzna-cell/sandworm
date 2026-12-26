@@ -141,8 +141,8 @@ export function groundMaterial() {
   const m = new THREE.MeshStandardMaterial({ roughness: 0.95, metalness: 0 });
   m.userData.u = { uTile: { value: tex.litter }, uMoss: { value: tex.moss }, uSand: { value: tex.sand }, uDirt: { value: tex.dirt }, uCrack: { value: tex.cracks }, uLevel: { value: 0 } };
   return patch(m, 'ground', {
-    pars: 'attribute float aDune; varying float vRim; attribute float aRim;\n',
-    main: 'vRim = aRim; { vec4 mp = landAt(position.xz); transformed.y += aDune * dryOf(mp, 0.0); }',
+    pars: 'attribute float aDune; varying float vRim; attribute float aRim; attribute vec2 aSlope;\n',   // (aSlope: how the sand that fills the hollows changes the lie of the land)
+    main: 'vRim = aRim; { vec4 mp = landAt(position.xz); float dr = dryOf(mp, 0.0); transformed.y += aDune * dr; vNormal = normalize(normalMatrix * vec3(normal.x - aSlope.x * dr * normal.y, normal.y, normal.z - aSlope.y * dr * normal.y)); }',
   }, {
     pars: TRI + `uniform sampler2D uDirt, uCrack; uniform float uLevel; varying float vRim; float gWet, gLive;`,
     color: `{ vec2 p = vWP.xz; vec4 mp = landAt(p); float n1 = vnoise(p * 0.23), n2 = vnoise(p * 1.7 + 9.0), n3 = vnoise(p * 7.0);

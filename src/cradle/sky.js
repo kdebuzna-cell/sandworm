@@ -38,12 +38,13 @@ export const DOME = `varying vec3 d; uniform vec3 a, b, s, m1, m2, glow; uniform
       vec3 nn = vec3(p, sqrt(max(0.0, 1.0 - l * l))); float lit = smoothstep(-0.1, 0.5, dot(nn, normalize(vec3(-0.6, 0.35, 0.7)))), sea = 0.55 + 0.75 * n(p * 2.3 + r * 90.0) - 0.25 * n(p * 6.0);
       return mix(c + col * 0.05 * pow(max(0.0, 1.0 - l * r / 0.4), 3.0) * night, col * (0.03 + 0.55 * lit * sea * sea), in1 * night); }
     void main() { vec3 v = normalize(d); float hi = smoothstep(0.02, 0.5, v.y); vec3 c = mix(a, b, hi); float q = max(dot(v, s), 0.0);
-      c = mix(c, glow, dusk * (0.55 * pow(q, 3.0) + 0.3 * (1.0 - hi)));
+      float over = smoothstep(-0.01, 0.06, v.y);   // below the horizon there's only haze, like the ground's: it hides what has set, also where the land is too far off to be drawn
+      c = mix(c, glow, over * dusk * (0.55 * pow(q, 3.0) + 0.3 * (1.0 - hi)));
       if (night > 0.01) {
         vec2 g = v.xz / (1.0 + max(v.y, 0.0)) * 150.0, i = floor(g); float r = h(i); vec2 o = fract(g) - 0.5 - (vec2(h(i + 3.1), h(i + 7.7)) - 0.5) * 0.7; float band = smoothstep(0.42, 0.0, abs(dot(v, normalize(vec3(0.55, 0.25, -0.8))))) * n(v.xz * 6.0 + v.y * 4.0);
         c += (mix(vec3(0.7, 0.82, 1.0), vec3(1.0, 0.8, 0.6), h(i + 5.0)) * smoothstep(0.05 + 0.14 * r * r * r, 0.0, length(o)) * smoothstep(0.9 - 0.16 * band, 1.0, r) * (1.1 + 0.6 * sin(t * (1.0 + r * 3.0) + r * 90.0)) * 1.6 + vec3(0.05, 0.06, 0.11) * band) * night * smoothstep(0.03, 0.3, v.y); }
       vec2 p = v.xz / max(v.y + 0.15, 0.1) * 1.6 + t * 0.008; float k = n(p) * 0.5 + n(p * 2.3) * 0.28 + n(p * 5.1) * 0.15;
       c = mix(c, mix(vec3(0.06, 0.08, 0.13), mix(vec3(1.0), glow * 1.15, dusk * 0.7), day), smoothstep(0.48, 0.75, k) * mix(0.35, 0.75, day) * smoothstep(0.05, 0.3, v.y));
-      c += mix(vec3(1.0, 0.85, 0.6), vec3(1.0, 0.5, 0.2), dusk) * (pow(q, 900.0) * 12.0 + pow(q, 24.0) * 0.25) * smoothstep(-0.03, 0.05, s.y);
-      if (night > 0.01) { c = moon(c, v, m1, 0.052, vec3(0.85, 0.92, 1.0)); c = moon(c, v, m2, 0.026, vec3(1.0, 0.78, 0.58)); }
+      c += over * mix(vec3(1.0, 0.85, 0.6), vec3(1.0, 0.5, 0.2), dusk) * (pow(q, 900.0) * 12.0 + pow(q, 24.0) * 0.25) * smoothstep(-0.03, 0.05, s.y);
+      if (night > 0.01 && over > 0.0) c = mix(c, moon(moon(c, v, m1, 0.052, vec3(0.85, 0.92, 1.0)), v, m2, 0.026, vec3(1.0, 0.78, 0.58)), over);
       gl_FragColor = vec4(c, 1.0); }`;

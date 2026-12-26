@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { makerGeometry, makerMaterial } from '../critters.js';
 import { rnd, clamp, angleTo } from '../util.js';
 import * as tex from './textures.js';
-import { GLSL, U, TAU, WATER, BED, START, waters, rivers, watersAt, rimDist, rimWater, nearestWater, soil, noise, groundAt, normalAt, dryAt, touchDry, ss } from './land.js';
+import { GLSL, U, TAU, WATER, START, waters, rivers, watersAt, rimDist, rimWater, nearestWater, soil, noise, groundAt, normalAt, dryAt, touchDry, ss } from './land.js';
 
 const PER = 4, WALL = 420, UP = new THREE.Vector3(0, 1, 0);
 const q = new THREE.Quaternion(), qy = new THREE.Quaternion(), n3 = new THREE.Vector3(), m4 = new THREE.Matrix4(), p3 = new THREE.Vector3(), s3 = new THREE.Vector3();
@@ -24,6 +24,7 @@ export class Herd {
 }
 
 // How each water stands: how much of its shore is sealed, how far it has sunk, how far the dryness has come.
+const BED = 3.3;   // how deep most waters are
 // (drop: how far a sealed water's surface sinks in all. The deeper the middle, the faster it sinks, so a deep lake is empty in the very second a shallow one of its size would be.)
 for (const w of waters) { w.drop = 3.5 * (w.deep - 0.34) / (BED - 0.34); w.gone = WATER - w.drop * 0.983; w.seg = Math.max(72, Math.round(TAU * w.r / 1.27)); w.fill = null; w.sealed = 0; w.done = false; w.t = 0; w.level = WATER; w.front = w.far = 0; w.slow = Math.sqrt(w.r / 14.5); w.full = w.slow * (18 + (w.range / w.slow - 10.25) / 1.7); }   // (full: the second its own circle is dry. From then on only the land between sealed waters goes on drying: w.far)
 
@@ -123,14 +124,16 @@ class Look {   // a water's surface and the bank along its shore, drawn while yo
     const n = Math.round(w.r * 3), tp = [], ti = [];
     for (let j = 0; j <= n; j++) { const a = ((j % n) / n) * TAU, r = w.R(a) + 14, x = w.x + Math.cos(a) * r, z = w.z + Math.sin(a) * r, h = 15 + 7 * noise(x, z, 0.045) + 3.5 * noise(x, z, 0.17) + 1.5 * noise(x, z, 0.6); tp.push(x, -1, z, x, h, z); if (j < n) { const k = j * 2; ti.push(k, k + 1, k + 2, k + 1, k + 3, k + 2); } }
     const tg = new THREE.BufferGeometry(); tg.setAttribute('position', new THREE.Float32BufferAttribute(tp, 3)); tg.setIndex(ti);
-    const tm = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide, uniforms: { uHaze: { value: scene.fog.color }, uGreen: { value: 1 }, uLit: U.uLit },
+    const tm = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide, uniforms: { uHaze: { value: scene.fog.color }, uGreen: { value: 1 }, uLit: U.uLit, uMid: { value: new THREE.Vector2(w.x, w.z) } },
       vertexShader: 'varying vec3 vW; varying float vD; void main() { vW = position; vec4 p = viewMatrix * vec4(position, 1.0); vD = length(p.xyz); gl_Position = projectionMatrix * p; gl_Position.z = min(gl_Position.z, gl_Position.w * 0.99999); }',
-      fragmentShader: `uniform vec3 uHaze; uniform float uGreen, uLit; varying vec3 vW; varying float vD;
-        void main() { vec3 c = mix(vec3(0.20, 0.12, 0.06), vec3(0.045, 0.12, 0.04), uGreen) * (0.7 + 0.03 * vW.y) * uLit; gl_FragColor = vec4(mix(c, uHaze, 0.62 + 0.16 * smoothstep(200.0, 850.0, vD)), smoothstep(150.0, 215.0, vD)); }` });
+      fragmentShader: `uniform vec3 uHaze; uniform vec2 uMid; uniform float uGreen, uLit; varying vec3 vW; varying float vD;
+        void main() { if (dot(vW.xz - cameraPosition.xz, vW.xz - uMid) < 0.0) discard;   // only the far shore: never the near one from behind
+          vec3 c = vec3(0.045, 0.12, 0.04) * (0.7 + 0.03 * vW.y) * uLit; gl_FragColor = vec4(mix(c, uHaze, 0.62 + 0.16 * smoothstep(200.0, 850.0, vD)), smoothstep(150.0, 215.0, vD) * uGreen); }` });
     this.far = new THREE.Mesh(tg, tm); this.far.renderOrder = 1; this.far.frustumCulled = false; scene.add(this.far);
   }
   update() {
-    const w = this.w; this.uLevel.value = w.level; if (this.far) this.far.material.uniforms.uGreen.value = 1 - ss(10, 40, w.front); this.water.visible = w.level > -w.deep - 0.05; this.uDone.value = ss(3, 12, w.t); this.skin.visible = w.sealed > 0 && (w.t < 90 * w.slow || w.rv.some((r) => !r.done));   // (it goes on holding back a river that still runs)
+    const w = this.w; this.uLevel.value = w.level; if (this.far) { this.far.material.uniforms.uGreen.value = 1 - ss(10, 40, w.front); this.far.visible = w.front < 40; }   // (its trees die with the lake)
+    this.water.visible = w.level > -w.deep - 0.05; this.uDone.value = ss(3, 12, w.t); this.skin.visible = w.sealed > 0 && (w.t < 90 * w.slow || w.rv.some((r) => !r.done));   // (it goes on holding back a river that still runs)
     if (!w.dirty && !this.fresh) return; this.fresh = w.dirty = false;
     for (let j = 0; j <= w.seg; j++) { const f = fillAt(w, j / w.seg * TAU), B = this.W.length; this.sf.array.fill(f, j * B, j * B + B); }
     for (let j = 0; j < this.m; j++) { const f = fillAt(w, j / this.m * TAU); for (let i = 0; i < this.rows; i++) this.wf.array[i * this.m + j] = f; }

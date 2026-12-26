@@ -12,17 +12,17 @@ export class Ground {
     return (this.index[n] = new THREE.BufferAttribute(new Uint16Array(a), 1));
   }
   *build(t, n) {
-    const w = n + 3, s = T / n, x0 = t.ci * T, z0 = t.cj * T, H = new Float32Array(w * w), pos = new Float32Array(w * w * 3), nor = new Float32Array(w * w * 3), du = new Float32Array(w * w), rim = new Float32Array(w * w), v = new THREE.Vector3();
-    for (let j = 0; j < w; j++) { for (let i = 0; i < w; i++) H[j * w + i] = soil(x0 + (i - 1) * s, z0 + (j - 1) * s); if (j % 6 === 5) yield; }
+    const w = n + 3, s = T / n, x0 = t.ci * T, z0 = t.cj * T, H = new Float32Array(w * w), D = new Float32Array(w * w), S = new Float32Array(w * w), slope = new Float32Array(w * w * 2), pos = new Float32Array(w * w * 3), nor = new Float32Array(w * w * 3), du = new Float32Array(w * w), rim = new Float32Array(w * w), v = new THREE.Vector3();
+    for (let j = 0; j < w; j++) { for (let i = 0; i < w; i++) { const k = j * w + i, x = x0 + (i - 1) * s, z = z0 + (j - 1) * s; H[k] = soil(x, z); rim[k] = rimDist(x, z); D[k] = dune(x, z); S[k] = dune.filled ? dune.filled(x, z, rim[k]) : 0; } if (j % 6 === 5) yield; }
     for (let j = 0; j < w; j++) {
       for (let i = 0; i < w; i++) {
         const k = j * w + i, a = Math.min(n + 1, Math.max(1, i)), b = Math.min(n + 1, Math.max(1, j)), c = b * w + a, x = x0 + (a - 1) * s, z = z0 + (b - 1) * s;
         pos[k * 3] = x; pos[k * 3 + 1] = H[c] - (a !== i || b !== j ? 1.5 : 0); pos[k * 3 + 2] = z;
-        v.set(H[c - 1] - H[c + 1], 2 * s, H[c - w] - H[c + w]).normalize().toArray(nor, k * 3); du[k] = dune(x, z); rim[k] = rimDist(x, z);
+        v.set(H[c - 1] - H[c + 1], 2 * s, H[c - w] - H[c + w]).normalize().toArray(nor, k * 3); du[k] = D[c]; slope[k * 2] = (S[c + 1] - S[c - 1]) / (2 * s); slope[k * 2 + 1] = (S[c + w] - S[c - w]) / (2 * s);
       }
       if (j % 6 === 5) yield;
     }
-    const g = new THREE.BufferGeometry(); for (const [name, arr, q] of [['position', pos, 3], ['normal', nor, 3], ['aDune', du, 1], ['aRim', rim, 1]]) g.setAttribute(name, new THREE.BufferAttribute(arr, q));
+    const g = new THREE.BufferGeometry(); for (const [name, arr, q] of [['position', pos, 3], ['normal', nor, 3], ['aDune', du, 1], ['aRim', rim, 1], ['aSlope', slope, 2]]) g.setAttribute(name, new THREE.BufferAttribute(arr, q));
     g.setIndex(this.idx(n)); g.computeBoundingSphere(); g.boundingSphere.radius += 2;
     if (t.mesh) { this.scene.remove(t.mesh); t.mesh.geometry.dispose(); }
     t.mesh = new THREE.Mesh(g, this.mat); t.mesh.receiveShadow = true; this.scene.add(t.mesh); t.n = n; const at = t.ci + ',' + t.cj; if (n === 64) drawn.tiles.set(at, { n, pos, du }); else drawn.tiles.delete(at);
