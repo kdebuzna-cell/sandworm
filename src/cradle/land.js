@@ -40,7 +40,7 @@ addWater(-300, -6300, 420, 2.2);
 // What's near a spot, by 256 m squares.
 const GRID = 256, wGrid = new Map(), tGrid = new Map(), gk = (i, j) => i * 4096 + j, NONE = [];
 const put = (g, x0, z0, x1, z1, o) => { for (let i = Math.floor(x0 / GRID); i <= Math.floor(x1 / GRID); i++) for (let j = Math.floor(z0 / GRID); j <= Math.floor(z1 / GRID); j++) { const k = gk(i, j); if (!g.has(k)) g.set(k, []); g.get(k).push(o); } };
-for (const w of waters) { const e = w.max + 99; put(wGrid, w.x - e, w.z - e, w.x + e, w.z + e, w); }
+const chart = (w) => { const e = w.max + 99; put(wGrid, w.x - e, w.z - e, w.x + e, w.z + e, w); }; waters.forEach(chart);
 export const watersAt = (x, z) => wGrid.get(gk(Math.floor(x / GRID), Math.floor(z / GRID))) || NONE;
 
 // ---------------------------------------------------------------- rivers
@@ -88,15 +88,16 @@ export function nearestWater(x, z, want = () => true) {
 // Animal trails: each water is joined to the closest one nearer the start.
 export const trails = [[[7, 50], [2, 40], [5, 30], [2, 21], [13, 14], [20, 3], [22, -9], [14, -22], [3, -34]]];
 {
-  const R = seeded(5150), by = [...waters].sort((a, b) => Math.hypot(a.x, a.z) - Math.hypot(b.x, b.z));
-  by.forEach((w, i) => {
-    if (!i) return;
-    const to = by.slice(0, i).sort((a, b) => Math.hypot(a.x - w.x, a.z - w.z) - a.r - Math.hypot(b.x - w.x, b.z - w.z) + b.r)[0];
+  const near = (a, b) => Math.hypot(a.x, a.z) - Math.hypot(b.x, b.z), by = [...waters].sort(near), join = (w, R) => {
+    const to = waters.filter((o) => near(o, w) < 0).sort((a, b) => Math.hypot(a.x - w.x, a.z - w.z) - a.r - Math.hypot(b.x - w.x, b.z - w.z) + b.r)[0];
     const a = Math.atan2(w.z - to.z, w.x - to.x), A = [to.x + Math.cos(a) * (to.R(a) + 3), to.z + Math.sin(a) * (to.R(a) + 3)], b = a + Math.PI, B = [w.x + Math.cos(b) * (w.R(b) + 3), w.z + Math.sin(b) * (w.R(b) + 3)];
     const L = Math.hypot(B[0] - A[0], B[1] - A[1]), n = Math.max(2, Math.round(L / 22)), p = R() * 9, k = Math.min(16, L * 0.07), line = [];
     for (let s = 0; s <= n; s++) { const t = s / n, o = Math.sin(t * Math.PI) * k * (Math.sin(t * L * 0.021 + p) + 0.5 * Math.sin(t * L * 0.053 + p * 2)); line.push([A[0] + (B[0] - A[0]) * t - Math.sin(a) * o, A[1] + (B[1] - A[1]) * t + Math.cos(a) * o]); }
     trails.push(line);
-  });
+  }, R = seeded(5150);
+  by.slice(1).forEach((w) => join(w, R));
+  // Added later, in a wide empty stretch south of the great lake. Last of all, so that everything above (and every save) stays as it was.
+  const late = addWater(-680, -5060, 36, 4); chart(late); join(late, seeded(5151));
 }
 for (const l of trails) for (let i = 1; i < l.length; i++) { const [a, b] = l[i - 1], [c, d] = l[i]; put(tGrid, Math.min(a, c) - 14, Math.min(b, d) - 14, Math.max(a, c) + 14, Math.max(b, d) + 14, [a, b, c - a, d - b, (c - a) ** 2 + (d - b) ** 2]); }
 export function trailDist(x, z) {
