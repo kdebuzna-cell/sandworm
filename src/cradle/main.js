@@ -331,10 +331,11 @@ function tell(dt) {
 
 // ---------- the map (N): green jungle turning to sand ----------
 let mapOn = false, mapT = 0;
-function showMap(on) { mapOn = on; mapT = 0; $('map').classList.toggle('hidden', !on); if (on) { drawMap(); drawYou(); } }
+// Very small in the corner; N makes it big and small again.
+function showMap(big) { mapOn = big; mapT = 0; $('map').className = big ? '' : 'small'; $('mapc').width = $('mapc').height = big ? 720 : 300; drawMap(); drawYou(); }
 const mapBase = document.createElement('canvas');
 function drawMap() {
-  const c = mapBase, g = c.getContext('2d'); c.width = c.height = $('mapc').width; const S = c.width, k = S / SIZE, px = (x) => (x - MID.x) * k + S / 2, pz = (z) => (z - MID.z) * k + S / 2, dot = (x, z, r, col) => { g.fillStyle = col; g.beginPath(); g.arc(px(x), pz(z), r, 0, 7); g.fill(); };
+  const c = mapBase, g = c.getContext('2d'); c.width = c.height = 720; const S = c.width, k = S / SIZE, px = (x) => (x - MID.x) * k + S / 2, pz = (z) => (z - MID.z) * k + S / 2, dot = (x, z, r, col) => { g.fillStyle = col; g.beginPath(); g.arc(px(x), pz(z), r, 0, 7); g.fill(); };
   g.fillStyle = '#3d6428'; g.fillRect(0, 0, S, S); g.fillStyle = 'rgba(20,45,14,0.35)'; for (let i = 0; i < 1400; i++) { g.beginPath(); g.arc((i * 7919) % S, (i * 6151 + (i >> 3) * 97) % S, 2 + (i % 5), 0, 7); g.fill(); }
   g.strokeStyle = 'rgba(214,178,120,0.55)'; g.lineWidth = 1.4; for (const l of trails) { g.beginPath(); l.forEach(([x, z], i) => g[i ? 'lineTo' : 'moveTo'](px(x), pz(z))); g.stroke(); }
   for (const w of waters) if (w.front > 4) dot(w.x, w.z, (w.max + w.front) * k + 1, '#e2a45f'); dot(START.x, START.z, 2.5, '#e2a45f');
@@ -347,8 +348,8 @@ function drawMap() {
 
 // You on it: every frame, so the arrow turns with you.
 function drawYou() {
-  const c = $('mapc'), g = c.getContext('2d'), S = c.width, k = S / SIZE; g.drawImage(mapBase, 0, 0);
-  g.save(); g.translate((you.x - MID.x) * k + S / 2, (you.z - MID.z) * k + S / 2); g.rotate(Math.PI - you.yaw); g.fillStyle = '#fff'; g.strokeStyle = '#222'; g.lineWidth = 1.5; g.beginPath(); g.moveTo(0, -9); g.lineTo(6, 7); g.lineTo(0, 3); g.lineTo(-6, 7); g.closePath(); g.fill(); g.stroke(); g.restore();
+  const c = $('mapc'), g = c.getContext('2d'), S = c.width, k = S / SIZE; g.imageSmoothingQuality = 'high'; g.drawImage(mapBase, 0, 0, S, S);
+  g.save(); g.translate((you.x - MID.x) * k + S / 2, (you.z - MID.z) * k + S / 2); g.rotate(Math.PI - you.yaw); if (!mapOn) g.scale(1.5, 1.5); g.fillStyle = '#fff'; g.strokeStyle = '#222'; g.lineWidth = 1.5; g.beginPath(); g.moveTo(0, -9); g.lineTo(6, 7); g.lineTo(0, 3); g.lineTo(-6, 7); g.closePath(); g.fill(); g.stroke(); g.restore();
 }
 
 // ---------- your progress, kept in this browser (test pages, ?nosave, only remember it until the tab is closed) ----------
@@ -388,7 +389,7 @@ export function step(dt, draw = true) {
   pond.update(dt, you); friends.update(dt, you, walk); grow(slack); jungle.fall(dt, (b, dx, dz) => { if (b.kind !== 'rock') for (let i = 0; i < (b.kind === 'cane' ? 2 : 8); i++) { const k = Math.random() * b.tall; puffs.add(b.x + dx * k, groundAt(b.x + dx * k, b.z + dz * k) + 0.3, b.z + dz * k, rnd(-1.5, 1.5), rnd(0.4, 1.6), rnd(-1.5, 1.5), rnd(0.8, 2), rnd(1, 2)); } if (b.kind === 'tree') sound.thud(0.4); }); jungle.sink(dt); puffs.step(dt, renderer.domElement.height);
   dryness += (dryRound() - dryness) * Math.min(1, dt * 0.5); const dry = dryness, lift = waterLift(you.x, you.z); groundM.userData.u.uLevel.value = pond.near.level;
   if ((saveT -= dt) < 0) { saveT = 10; save(); }
-  if (mapOn) { if ((mapT += dt) > 1) { mapT = 0; drawMap(); } drawYou(); }
+  if ((mapT += dt) > (mapOn ? 1 : 5)) { mapT = 0; drawMap(); } if (mapOn || frame % 3 === 0) drawYou();
   const big = you.kind === 'worm'; me.m.visible = halo.visible = !big; if (big) worm.update(dt, you); else { me.pose(0, you.x, you.z, you.yaw, you.s, you.ph, lift + 0.02); me.done(); }
   puffs.u.uSun.value.copy(AIR.sandLit);
   halo.position.set(you.x, you.y + 0.05, you.z); halo.material.opacity = 0.28 + 0.1 * Math.sin(U.uTime.value * 3);
@@ -424,7 +425,7 @@ async function begin() {
   let most = 0; for (let left = 1; left;) { left = grow(60); most = Math.max(most, left); $('loading').textContent = `GROWING THE JUNGLE… ${Math.round(100 * (1 - left / most))}%`; await new Promise((r) => { const c = new MessageChannel(); c.port1.onmessage = r; c.port2.postMessage(0); }); }
   if (you.kind === 'worm') { you.o = 0.35 * girth(you.len); you.hy = groundAt(you.x, you.z) + you.o; worm.lay(you.x, you.z, you.yaw, you.o); worm.show(true); rig.dist = 3 + you.len * 1.1; }
   setQuality(2); you.y = groundAt(you.x, you.z); dryness = dryRound(); aim(1); camera.position.copy(cam);
-  step(0.016); $('loading').classList.add('gone'); say(back ? 'Back in the jungle.' : 'Hatched. Somewhere past the trees there is water.', back ? 3 : 7);
+  step(0.016); $('loading').classList.add('gone'); showMap(false); say(back ? 'Back in the jungle.' : 'Hatched. Somewhere past the trees there is water.', back ? 3 : 7);
   last = performance.now(); window.__cradle.ready = true; requestAnimationFrame(loop);
 }
 begin();
