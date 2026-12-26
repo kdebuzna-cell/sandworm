@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cradle of Dust (test patch)</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #26371c; font-family: system-ui, -apple-system, sans-serif; color: #fff7ec; }
+  canvas { display: block; touch-action: none; }
+  .panel { position: fixed; background: rgba(22, 30, 14, 0.55); padding: 10px 14px; border-radius: 10px; pointer-events: none; font-size: 13px; line-height: 1.6; }
+  #hud { left: 12px; top: 12px; min-width: 220px; } #goal { font-weight: 700; color: #ffe0a8; } #info, #fps { opacity: 0.75; font-size: 12px; }
+  #bar { height: 7px; border-radius: 4px; background: rgba(255, 255, 255, 0.18); margin: 5px 0; overflow: hidden; } #bar div { height: 100%; width: 0; background: #e0a45c; }
+  #help { right: 12px; bottom: 12px; } #help kbd { background: rgba(255, 255, 255, 0.17); border-radius: 4px; padding: 0 5px; font-family: inherit; }
+  #msg { position: fixed; left: 50%; bottom: 13%; transform: translateX(-50%); max-width: 80vw; text-align: center; font-size: 19px; font-weight: 600; text-shadow: 0 2px 10px #000, 0 0 3px #000; opacity: 0; transition: opacity 0.7s; pointer-events: none; }
+  #loading { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; background: #26371c; letter-spacing: 0.3em; transition: opacity 1.2s; } #loading.gone { opacity: 0; pointer-events: none; }
+  .hidden { display: none; }
+</style>
+<script type="importmap">
+  { "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+                  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/" } }
+</script>
+</head>
+<body>
+  <div id="hud" class="panel"><div id="goal"></div><div id="bar"><div></div></div><div id="info"></div><div id="fps"></div></div>
+  <div id="help" class="panel"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> swim &nbsp; <kbd>Shift</kbd> dash<br>drag: look round &nbsp; scroll: zoom<br><kbd>G</kbd> graphics &nbsp; <kbd>M</kbd> sound &nbsp; <kbd>R</kbd> start again &nbsp; <kbd>H</kbd> hide this</div>
+  <div id="msg"></div>
+  <div id="loading">GROWING THE JUNGLE…</div>
+  <script type="module" src="src/cradle/main.js"></script>
+</body>
+</html>
