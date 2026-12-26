@@ -20,6 +20,7 @@ import { Player, xpNeeded, bodyLength, levelSize, mouthText, WORM_SENSE_SPAN } f
 import { Rivals } from './rivals.js';
 import { critterTime } from './critters.js';
 import { Weather, STORM_FOG } from './weather.js';
+import { DayNight } from './daynight.js';
 import { Mating } from './mating.js';
 import { Brood } from './brood.js';
 import { Net } from './net.js';
@@ -50,7 +51,7 @@ renderer.toneMappingExposure = 1.0;
 document.body.appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
-const HAZE = new THREE.Color('#e0a27c');
+const HAZE = new THREE.Color('#e0a27c');   // (by day; it changes with the hour: daynight.js)
 scene.background = HAZE.clone();
 scene.fog = new THREE.Fog(HAZE, 1500, 4000);
 
@@ -60,9 +61,10 @@ const camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerH
 const sun = new THREE.DirectionalLight('#ffe6c8', 3.6);
 sun.position.set(-0.55, 0.42, 0.72).multiplyScalar(1000);
 scene.add(sun);
-scene.add(new THREE.HemisphereLight('#ffc9a0', '#8a3a18', 0.7));
+const hemi = new THREE.HemisphereLight('#ffc9a0', '#8a3a18', 0.7);   // (both follow the time of day: daynight.js)
+scene.add(hemi);
 
-const { material, uSeismic, uSpice, uPlank, uPlankRect, uPits, uCaves } = makeTerrainMaterial(renderer);
+const { material, uSeismic, uSpice, uPlank, uPlankRect, uPits, uCaves, uNight } = makeTerrainMaterial(renderer);
 const chunks = new ChunkManager(scene, material);
 
 // ---------- world: stronghold, spice, convoys ----------
@@ -77,6 +79,7 @@ world.fields.uSpice = uSpice;
 const carpet = new PlanktonCarpet({ uPlank, uPlankRect });
 world.convoys = new ConvoyManager(world);
 world.sand = new Particles(scene, 9000);
+world.sky = new DayNight(scene, { sun, hemi, uNight, clouds: [world.dust, world.sand], ratio: () => pixelRatio });   // day and night (daynight.js)
 world.worms = new WormManager(world, material);
 world.debris = new Debris(world);
 world.threats = [...world.worms.list];      // gunships shoot at worms near the surface
@@ -113,7 +116,8 @@ const input = { dirYaw: null, f: 0, r: 0, sprint: false, action: false, hold: fa
 // ---------- camera rig ----------
 // The camera orbits a target point on the ground, always looking down at it.
 // Lowest camera tilt (F, or dragging): about 5° above the sand, a side-on view.
-const PITCH_MIN = 0.09;
+// Past that the camera stays where it is and looks up, at the sky (you usually stay in the picture).
+const PITCH_MIN = 0.09, PITCH_SKY = PITCH_MIN - 0.4;
 const rig = { x: BASE.x, z: BASE.z + 150, y: BASE.h, dist: 2600, yaw: 0.5, pitch: 0.75 };
 let follow = null;          // convoy or worm the camera is tracking (C / N keys)
 let followIndex = -1;
@@ -310,7 +314,7 @@ renderer.domElement.addEventListener('pointermove', (e) => {
   drag.x = e.clientX; drag.y = e.clientY;
   if (drag.button === 2 || e.shiftKey) {           // right-drag: rotate / tilt
     rig.yaw -= dx * 0.013;
-    rig.pitch = THREE.MathUtils.clamp(rig.pitch + dy * 0.008, PITCH_MIN, 1.55);
+    rig.pitch = THREE.MathUtils.clamp(rig.pitch + dy * 0.008, PITCH_SKY, 1.55);
   } else if (!playing) {                            // left-drag: pan
     follow = null;
     const mPerPx = (2 * rig.dist * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2))) / window.innerHeight;
@@ -370,7 +374,7 @@ function updateRig(dt) {
   if (keys.has('q')) rig.yaw += 1.2 * dt;
   if (keys.has('e')) rig.yaw -= 1.2 * dt;
   if (keys.has('r')) rig.pitch = Math.min(1.55, rig.pitch + 0.8 * dt);
-  if (keys.has('f')) rig.pitch = Math.max(PITCH_MIN, rig.pitch - 0.8 * dt);
+  if (keys.has('f')) rig.pitch = Math.max(PITCH_SKY, rig.pitch - 0.8 * dt);
   const zl = playing ? player.camRange() : { min: MIN_DIST, max: MAX_DIST };
   if (keys.has('=')) { rig.dist = rig.dist * (1 - 1.5 * dt); zoomTo = 0; }
   if (keys.has('-')) { rig.dist = rig.dist * (1 + 1.5 * dt); zoomTo = 0; }
@@ -387,7 +391,7 @@ function updateRig(dt) {
   const near = THREE.MathUtils.clamp(rig.dist * 0.02, 0.03, 1);
   if (Math.abs(camera.near - near) > near * 0.2) { camera.near = near; camera.updateProjectionMatrix(); }
 
-  const cp = Math.cos(rig.pitch), sp = Math.sin(rig.pitch);
+  const tilt = Math.max(rig.pitch, PITCH_MIN), cp = Math.cos(tilt), sp = Math.sin(tilt);
   camera.position.set(
     rig.x + Math.sin(rig.yaw) * cp * rig.dist,
     rig.y + sp * rig.dist,
@@ -416,6 +420,10 @@ function updateRig(dt) {
     camera.position.x += Math.sin(t * 37) * amp; camera.position.y += Math.sin(t * 43 + 1) * amp; camera.position.z += Math.sin(t * 31 + 2) * amp;
   }
   camera.lookAt(rig.x, rig.y, rig.z);
+  if (rig.pitch < PITCH_MIN) {   // looking up: all the way takes you to 17° above level, also when a dune has lifted the camera
+    const down = Math.atan2(camera.position.y - rig.y, Math.hypot(camera.position.x - rig.x, camera.position.z - rig.z));
+    camera.rotateX((PITCH_MIN - rig.pitch) / (PITCH_MIN - PITCH_SKY) * (down + 0.3));
+  }
 }
 
 // ---------- HUD ----------
@@ -801,7 +809,10 @@ function step(dt, now, live) {
     const nearS = Math.max(20, rig.dist * 0.35), farS = rig.dist * 1.3 + 160;
     scene.fog.near += (nearS - scene.fog.near) * st; scene.fog.far += (farS - scene.fog.far) * st;
   }
-  scene.fog.color.copy(HAZE).lerp(STORM_FOG, st); scene.background.copy(scene.fog.color);
+  // Day and night: the light, the haze and the sky. (The time is kept with your worm.)
+  world.sky.update(dt, st, STORM_FOG, uSeismic.value > 0.5);
+  scene.fog.color.copy(world.sky.fog); scene.background.copy(scene.fog.color);
+  if (playing && !atHome) (player.stats || (player.stats = {})).sky = Math.round(world.sky.t);
   if (atHome) rig.yaw += dt * 0.04;
   // Autosave.
   if (playing && !atHome && (saveT -= dt) <= 0) { saveT = 10; writeSave(player); }
@@ -866,6 +877,7 @@ function step(dt, now, live) {
     minimap.seismic = uSeismic.value > 0.5; minimap.storms = world.weather.list; minimap.brood = world.brood; minimap.lands = world.lands; minimap.events = world.events; minimap.player = player; minimap.rivals = world.rivals.list; minimap.players = net.mapDots(); minimap.patrols = world.patrols.mapDots(); minimap.senseSpan = player.stage === 'worm' ? WORM_SENSE_SPAN : player.stage === 'maker' ? 1200 : 400; minimap.draw(rig);
     if (slow && playing) scalePanel.update(player);
   }
+  world.sky.light(world, camera, st, farR);
   renderer.render(scene, camera);
   if (player.worm && player.worm.camoSample && player.stage === 'worm') player.worm.camoSample(renderer, camera, dt);
 }
@@ -1056,6 +1068,7 @@ function startGame(save, slot = 1) {
   player.slot = slot;
   atHome = false; home.classList.add('gone'); document.body.classList.remove('at-home');
   if (save) { applySave(player, save); hintsForOldSave(save); } else player.hints = [];
+  if (!net.online || net.mode === 'host') world.sky.set(save && save.stats && Number.isFinite(save.stats.sky) ? save.stats.sky : 150);   // (a guest has the host's time)
   setPlaying(true);
   if (save && save.dead) { player.dead = true; player.deadCause = save.dead; player.hp = 0; showDeath(save.dead, true); return; }
   writeSave(player);

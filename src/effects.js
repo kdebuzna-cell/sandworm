@@ -24,12 +24,13 @@ const VERT = `
     vAlpha = aAlpha; vColor = aColor; vDepth = -mv.z;
   }`;
 const FRAG = `
-  uniform sampler2D uTex; uniform vec3 uFogColor; uniform float uFogNear; uniform float uFogFar;
+  uniform sampler2D uTex; uniform vec3 uFogColor; uniform vec3 uTint; uniform float uFogNear; uniform float uFogFar;
   varying float vAlpha; varying vec3 vColor; varying float vDepth;
   void main() {
     float a = texture2D(uTex, gl_PointCoord).a * vAlpha;
     if (a < 0.004) discard;
-    gl_FragColor = vec4(mix(vColor, uFogColor, smoothstep(uFogNear, uFogFar, vDepth)), a);
+    vec3 c = vColor * mix(uTint, vec3(1.0), smoothstep(0.85, 0.98, vColor.r));   // the light of the hour (fire keeps its own)
+    gl_FragColor = vec4(mix(c, uFogColor, smoothstep(uFogNear, uFogFar, vDepth)), a);
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
   }`;
@@ -55,6 +56,7 @@ export class Particles {
       uniforms: {
         uTex: { value: radialTexture('rgba(255,255,255,1)', 'rgba(255,255,255,0.5)') },
         uScale: { value: 500 },
+        uTint: { value: new THREE.Color(1, 1, 1) },   // (daynight.js)
         uFogColor: { value: new THREE.Color() }, uFogNear: { value: 1000 }, uFogFar: { value: 4000 },
       },
       vertexShader: VERT, fragmentShader: FRAG,

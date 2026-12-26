@@ -41,6 +41,9 @@ export function animateKit(t) {
   M.blinkRed.color.copy((t % 1.6) < 0.35 ? redOn : redOff);
 }
 
+// Lamps shine through the haze: seen from further off than anything else.
+for (const m of [M.glow, M.engine, M.red, M.green, M.beacon, M.blinkRed]) m.onBeforeCompile = (s) => { s.fragmentShader = s.fragmentShader.replace('#include <fog_fragment>', THREE.ShaderChunk.fog_fragment.replace('gl_FragColor.rgb = mix', 'fogFactor *= mix(0.45, 1.0, smoothstep(0.1, 0.4, fogColor.r)); gl_FragColor.rgb = mix')); };
+
 // Thin rod between two points (railings, struts, legs).
 const up = new THREE.Vector3(0, 1, 0), qa = new THREE.Quaternion(), ea = new THREE.Euler();
 export function strut(b, mat, x0, y0, z0, x1, y1, z1, r = 0.3, seg = 5) {
