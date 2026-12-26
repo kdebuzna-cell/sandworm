@@ -167,14 +167,12 @@ export class Waters {
 
 // How far the water's surface is above the ground here.
 export const waterLift = (x, z) => { const g = groundAt(x, z); return rimDist(x, z) < 0 ? Math.max(0, rimWater.level - g) : 0; };
-// The others don't care to get wet: they keep to dry ground, and only swim a river (ford) when you have crossed it.
-const EDGE = 0.1;
-function keepDry(f) {
-  const rd = rimDist(f.x, f.z), w = rimWater; if (rd >= EDGE) return;
-  if (w.river && f.ford === w) return;
-  if (w.done && w.level < groundAt(f.x, f.z) - 0.12) return;   // (sealed: the bed they stand on has dried)
-  const e = 0.3, gx = rimDist(f.x + e, f.z) - rimDist(f.x - e, f.z), gz = rimDist(f.x, f.z + e) - rimDist(f.x, f.z - e), l = Math.hypot(gx, gz) || 1, k = Math.min(EDGE - rd, 0.5) / l;
-  f.x += gx * k; f.z += gz * k;
+// The others don't care to get wet: they turn aside before the water, and only swim a river (ford) when you have crossed it.
+const EDGE = 0.15, bank = { rd: 99, x: 0, z: 0 };
+// How near f is to water it won't enter, and which way is away from it (false: none near, or it may go in).
+function atBank(f) {
+  const rd = bank.rd = rimDist(f.x, f.z), w = rimWater; if (rd > 1.8 || (w.river && f.ford === w) || (w.done && w.level < groundAt(f.x, f.z) - 0.12)) return false;   // (sealed: the bed has dried)
+  const e = 0.3, x = rimDist(f.x + e, f.z) - rimDist(f.x - e, f.z), z = rimDist(f.x, f.z + e) - rimDist(f.x, f.z - e), l = Math.hypot(x, z) || 1; bank.x = x / l; bank.z = z / l; return true;
 }
 // Is the middle of this river still between a and b?
 const between = (r, a, b) => { const d = Math.hypot(b.x - a.x, b.z - a.z), n = Math.min(160, Math.ceil(d)); for (let i = 0; i <= n; i++) { const t = i / Math.max(1, n); if (rimDist(a.x + (b.x - a.x) * t, a.z + (b.z - a.z) * t) < -0.6 * r.half && rimWater === r) return true; } return false; };
@@ -185,7 +183,8 @@ export class Friends {
     this.pond = pond; this.herd = new Herd(scene, MOST); this.wild = n; this.job = null; this.list = [];
     for (let i = 0; i < n; i++) { const a = rnd(0, TAU), r = i < 12 ? rnd(3, 9) : waters[0].R(a) + rnd(1, 4); this.add(Math.cos(a) * r + (i < 12 ? START.x : 0), Math.sin(a) * r + (i < 12 ? START.z : 0), false); }
   }
-  add(x, z, mine) { if (this.list.length >= MOST) return null; const f = { x, z, hx: x, hz: z, yaw: rnd(0, TAU), v: 0, s: rnd(0.42, 0.62), ph: rnd(0, 9), with: mine, off: rnd(0, TAU), far: rnd(1, 2.6), t: rnd(0, 4), tx: x, tz: z, seg: -1, pop: mine ? 0 : 1 }; this.list.push(f); return f; }
+  add(x, z, mine) { if (this.list.length >= MOST) return null; for (let i = 0, p = { x, z }; i < 12 && atBank(p) && bank.rd < EDGE; i++) { x = p.x += bank.x * 0.5; z = p.z += bank.z * 0.5; }   // (never hatched in the water)
+    const f = { x, z, hx: x, hz: z, yaw: rnd(0, TAU), v: 0, s: rnd(0.42, 0.62), ph: rnd(0, 9), with: mine, off: rnd(0, TAU), far: rnd(1, 2.6), t: rnd(0, 4), tx: x, tz: z, seg: -1, pop: mine ? 0 : 1 }; this.list.push(f); return f; }
   // They crawl together into you (binding into a worm): how many are still on their way.
   gather(you, t) { this.list = this.list.filter((f) => !f.with || (Math.hypot(f.x - you.x, f.z - you.z) > 0.9 && t < 1)); while (this.list.length < this.wild) this.add(1e6, 1e6, false); return this.list.filter((f) => f.with).length; }
   update(dt, you, walk) {
@@ -215,11 +214,14 @@ export class Friends {
         if (e < 1.6) P.work(f.x, f.z, dt * 0.2); }
       else if (f.with) { tx = you.x + Math.sin(f.off) * f.far * ring; tz = you.z + Math.cos(f.off) * f.far * ring; const g = Math.hypot(tx - f.x, tz - f.z); want = g > 0.5 ? Math.min(9, 0.6 + g * 1.3) : 0; }
       else { f.t -= dt; if (f.t < 0) { f.t = rnd(2, 6); f.tx = f.hx + rnd(-1.6, 1.6); f.tz = f.hz + rnd(-1.6, 1.6); } want = Math.hypot(tx - f.x, tz - f.z) > 0.3 ? 0.5 : 0; }
+      const shy = !you.binding && atBank(f), rd = bank.rd, nx = bank.x, nz = bank.z, x0 = f.x, z0 = f.z;
+      if (shy && rd < 0) { tx = f.x + nx * 2; tz = f.z + nz * 2; want = Math.max(want, 2.4); }   // in it all the same: swim out
+      else if (shy && want) { const e = Math.hypot(tx - f.x, tz - f.z) || 1; let ux = (tx - f.x) / e, uz = (tz - f.z) / e; const to = -(ux * nx + uz * nz); if (to > 0) { const k = to * (1 - ss(EDGE, 1.6, rd)); ux += nx * k; uz += nz * k; want *= Math.min(1, Math.hypot(ux, uz)); if (want > 0.15) { tx = f.x + ux * e; tz = f.z + uz * e; } else want = 0; } }   // bend along the shore; stop if there's only water ahead
       if (want) f.yaw += clamp(angleTo(f.yaw, Math.atan2(tx - f.x, tz - f.z)), -5 * dt, 5 * dt);
       if (!you.binding) { const ci = Math.floor(f.x), cj = Math.floor(f.z); for (let i = ci - 1; i <= ci + 1; i++) for (let j = cj - 1; j <= cj + 1; j++) for (const o of cells.get(i * 65536 + j) || []) if (o !== f) { const dx = f.x - o.x, dz = f.z - o.z, e = dx * dx + dz * dz; if (e < 0.3 && e > 1e-6) { const k = (0.55 - Math.sqrt(e)) * dt * 2 / Math.sqrt(e); f.x += dx * k; f.z += dz * k; } } }
       f.v += clamp(want - f.v, -8 * dt, 6 * dt); f.ph += dt * (1.5 + f.v * 6);
       if (f.v > 0.01) walk(f, f.v * dt);
-      keepDry(f);
+      if (shy) { const k = -((f.x - x0) * nx + (f.z - z0) * nz) - Math.max(0, rd - EDGE); if (k > 0) { f.x += nx * k; f.z += nz * k; } }   // no step takes it further in
       if (d < 130) this.herd.pose(n++, f.x, f.z, f.yaw, f.s * f.pop, f.ph, waterLift(f.x, f.z) + (1 - f.pop) * f.pop * 2.4, d > 35 ? UP : null);
     }
     this.herd.m.count = n; this.herd.done();

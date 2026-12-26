@@ -81,7 +81,7 @@ function walk(o, step) {
   if (swim(o)) step *= 0.6;   // rivers can be swum, slowly
   let x = o.x + Math.sin(o.yaw) * step, z = o.z + Math.cos(o.yaw) * step; const r = o.s * 0.42;
   for (const b of jungle.blockCells.get(Math.floor(x / 6) + ',' + Math.floor(z / 6)) || []) { const dx = x - b.x, dz = z - b.z, d = Math.hypot(dx, dz) || 0.001, m = b.r + r; if (d < m) { x = b.x + dx / d * m; z = b.z + dz / d * m; } }
-  const rd = rimDist(x, z), w = rimWater; if (rd < -1.3 && !w.river && w.level - soil(x, z) > 0.32) { const d = Math.hypot(x - w.x, z - w.z) || 1, k = (d + (-1.3 - rd)) / d; x = w.x + (x - w.x) * k; z = w.z + (z - w.z) * k; if (o === you) deepT = 2; }
+  const rd = rimDist(x, z), w = rimWater; if (rd < -1.3 && !w.river && w.level - soil(x, z) > 0.32) { const d = Math.hypot(x - w.x, z - w.z) || 1, k = (d + Math.max(0, Math.min(-1.3, rimDist(o.x, o.z)) - rd)) / d; x = w.x + (x - w.x) * k; z = w.z + (z - w.z) * k; if (o === you) deepT = 2; }
   if (!inside(x, z, 60)) { x = clamp(x, MID.x - SIZE / 2 + 60, MID.x + SIZE / 2 - 60); z = clamp(z, MID.z - SIZE / 2 + 60, MID.z + SIZE / 2 - 60); if (o === you) edgeT = 2; }
   o.x = x; o.z = z;
 }
@@ -101,12 +101,11 @@ addEventListener('keydown', (e) => {
   if (k === 'g') setQuality((quality + 1) % 3, true);
   if (k === 'm') sound.mute();
   if (k === 'n') showMap(!mapOn);
-  if (k === 'r' && !e.repeat) { if (againT > 0) { forget(); location.reload(); } else { againT = 4; say('Press R again to start all over (your progress here is lost).', 4); } }
 });
 addEventListener('keyup', (e) => keys.delete(keyOf(e))); addEventListener('blur', () => keys.clear());
 const cv = renderer.domElement; let drag = null;
-cv.addEventListener('pointerdown', (e) => { drag = { x: e.clientX, y: e.clientY }; cv.setPointerCapture(e.pointerId); sound.start(); });
-cv.addEventListener('pointermove', (e) => { if (!drag) return; rig.yaw -= (e.clientX - drag.x) * 0.008; rig.pitch = clamp(rig.pitch + (e.clientY - drag.y) * 0.006, -0.12, 1.45); rig.look = 2.5; drag = { x: e.clientX, y: e.clientY }; });
+cv.addEventListener('pointerdown', (e) => { drag = { x: e.clientX, y: e.clientY, turn: e.button === 2 || e.ctrlKey }; cv.setPointerCapture(e.pointerId); sound.start(); });
+cv.addEventListener('pointermove', (e) => { if (!drag) return; const as = drag.turn && you.kind === 'worm'; rig.yaw -= (e.clientX - drag.x) * (as ? 0.013 : 0.008); rig.pitch = clamp(rig.pitch + (e.clientY - drag.y) * (as ? 0.008 : 0.006), -0.12, 1.45); rig.look = as ? 0 : 2.5; drag.x = e.clientX; drag.y = e.clientY; });
 for (const t of ['pointerup', 'pointercancel']) cv.addEventListener(t, () => { drag = null; });
 cv.addEventListener('contextmenu', (e) => e.preventDefault());
 cv.addEventListener('wheel', (e) => { e.preventDefault(); zoom(Math.exp(e.deltaY * 0.0012)); }, { passive: false });
@@ -115,7 +114,7 @@ const zoom = (k) => { const big = you.kind === 'worm'; rig.dist = clamp(rig.dist
 function steer(dt) {
   const f = (keys.has('w') ? 1 : 0) - (keys.has('s') ? 1 : 0), r = (keys.has('d') ? 1 : 0) - (keys.has('a') ? 1 : 0), dry = dryAt(you.x, you.z), fast = keys.has('shift') && you.stam > 0.05 && (f || r);
   you.stam = clamp(you.stam + (fast ? -0.05 : 0.2) * dt, 0, 1);
-  if (you.kind === 'worm') { slither(dt, f, r, fast); look(dt); return; }
+  if (you.kind === 'worm') { slither(dt, f, r, fast); look(dt, f, r); return; }
   if (you.binding) { you.v = 0; you.yaw += 5 * dt; look(dt); return; }
   let go = 0;
   if (roblox) { if (f || r) { const a = rig.yaw + Math.PI + Math.atan2(-r, f); you.yaw += clamp(angleTo(you.yaw, a), -7 * dt, 7 * dt); go = 1; } }
@@ -126,40 +125,48 @@ function steer(dt) {
   you.y += (groundAt(you.x, you.z) + waterLift(you.x, you.z) - you.y) * Math.min(1, dt * 14);
   look(dt);
 }
-function look(dt) {
-  if (keys.has('q')) { rig.yaw += 1.8 * dt; rig.look = 1; } if (keys.has('e')) { rig.yaw -= 1.8 * dt; rig.look = 1; }
+const turning = () => !!(drag && drag.turn) || keys.has('q') || keys.has('e');
+function look(dt, f, r) {
+  if (keys.has('r')) rig.pitch = Math.min(1.45, rig.pitch + 0.8 * dt); if (keys.has('f')) rig.pitch = Math.max(-0.12, rig.pitch - 0.8 * dt);
+  const big = you.kind === 'worm', q = big ? 1.2 : 1.8; if (keys.has('q')) { rig.yaw += q * dt; rig.look = big ? 0 : 1; } if (keys.has('e')) { rig.yaw -= q * dt; rig.look = big ? 0 : 1; }
   if (keys.has('=')) zoom(1 - dt); if (keys.has('-')) zoom(1 + dt);
   rig.look -= dt;
-  if (!roblox && !drag && rig.look < 0 && Math.abs(you.v) > 0.2) rig.yaw += angleTo(rig.yaw, you.yaw + Math.PI) * Math.min(1, dt * 2.4);
+  if (big) { if (!roblox && !drag && !turning() && rig.look < 0 && (f > 0 || (r && !f))) rig.yaw += angleTo(rig.yaw, you.yaw + Math.PI) * Math.min(1, dt * 2.2); }   // (the desert's)
+  else if (!roblox && !drag && rig.look < 0 && Math.abs(you.v) > 0.2) rig.yaw += angleTo(rig.yaw, you.yaw + Math.PI) * Math.min(1, dt * 2.4);
 }
 
 // ---------- the worm ----------
 // She swims in the sand you made. Wet, living ground wears her down, and open water is deadly.
 let hurtT = 0;
 function slither(dt, f, r, fast) {
-  const L = you.len, R = girth(L), dry = dryAt(you.x, you.z), wet = you.air ? 0 : 1 - ss(0.25, 0.7, dry), turn = clamp(2.6 / Math.sqrt(L * 0.2), 0.5, 2.6) * (you.air ? 0.25 : 1); let go = 0;
-  if (roblox) { if (f || r) { const a = rig.yaw + Math.PI + Math.atan2(-r, f); you.yaw += clamp(angleTo(you.yaw, a), -turn * dt, turn * dt); go = 1; } }
-  else { you.yaw -= r * turn * dt; go = f > 0 ? 1 : f < 0 ? -0.25 : 0; }
+  const L = you.len, R = girth(L), dry = dryAt(you.x, you.z), wet = you.air ? 0 : 1 - ss(0.25, 0.7, dry), turn = clamp(2.6 / Math.sqrt(L * 0.2), 0.5, 2.6) * (you.air ? 0.25 : 1);
+  // Steered just as in the deep desert (player.js steer): W swims on, A/D bring her round in a curve, S turns her to swim toward the camera, and while you turn the camera (two-finger drag, Q/E) she faces where it looks.
+  let to = you.yaw, go = 0;
+  if (roblox) { if (f || r) { to = rig.yaw + Math.PI + Math.atan2(-r, f); go = 1; } }
+  else if (f < 0) { to = rig.yaw - r * 0.6; go = 1; }
+  else { to = turning() ? rig.yaw + Math.PI - r * 0.6 : you.yaw - r * 1.2; go = f ? 1 : r ? 0.35 : 0; }
+  if (you.split == null) you.yaw += clamp(angleTo(you.yaw, to), -turn * dt, turn * dt);
   if (you.split != null) go = 0;
-  const top = cruise(L) * (fast ? 1.7 : 1) * (you.deep ? 1.2 : 1) * (1 - 0.6 * wet);
-  if (!you.air) you.v += clamp(go * top - you.v, -10 * dt, (3 + top * 0.6) * dt);
+  const top = cruise(L) * (fast ? 1.8 : 1) * (you.deep ? 1.2 : 1) * (1 - 0.6 * wet);
+  if (!you.air) { you.v += clamp(go * top - you.v, -2 * top * dt, 1.2 * top * dt); if (you.split == null && Math.abs((you.deep ? -2.6 * R - 0.5 : 0.35 * R) - you.o) > R) you.v = Math.max(you.v, Math.min(0.45 * top, you.v + 2 * top * dt)); }   // (diving or coming up, she keeps moving forward)
   you.ph += dt * (0.6 + Math.abs(you.v) / L * 7);
-  const yaw = you.yaw + Math.sin(you.ph) * 0.16 * Math.min(1, Math.abs(you.v) / 3) * (you.air ? 0 : 1); let x = you.x + Math.sin(yaw) * you.v * dt, z = you.z + Math.cos(yaw) * you.v * dt;
+  let x = you.x + Math.sin(you.yaw) * you.v * dt, z = you.z + Math.cos(you.yaw) * you.v * dt;
   // Dead trees and loose rocks give way to a big enough worm; what still has roots doesn't.
   if (you.o > -2 * R && you.o < 3 * R) {
     const c = Math.ceil((R + 3) / 6), ci = Math.floor(x / 6), cj = Math.floor(z / 6), hit = new Set(); for (let i = ci - c; i <= ci + c; i++) for (let j = cj - c; j <= cj + c; j++) for (const b of jungle.blockCells.get(i + ',' + j) || []) hit.add(b);
     for (const b of hit) { const dx = x - b.x, dz = z - b.z, d = Math.hypot(dx, dz) || 0.001, m = b.r + R * 1.05; if (d > m) continue; if (b.parts && b.r < R * 2.2 + 0.12 && dryAt(b.x, b.z) > 0.6) { jungle.fell(b, -dx, -dz); you.v *= 1 - clamp(b.r / R, 0.05, 0.9) * 0.4; } else { x = b.x + dx / d * m; z = b.z + dz / d * m; } }
   }
   const rd = rimDist(x, z), w = rimWater, water = rd < R * 0.6 + 0.4 && w && w.level > -1.5;
-  if (water && !you.air) { if (rd < rimDist(you.x, you.z)) { x = you.x; z = you.z; you.v = Math.min(you.v, 0.5); } else you.v = Math.min(you.v, 4); hurt(0.3 * dt, 'Water! It burns you. Get back to the sand!'); if (Math.random() < dt * 40) puffs.add(you.x + rnd(-R, R), you.y + R, you.z + rnd(-R, R), rnd(-1, 1), rnd(1, 3), rnd(-1, 1), R * 1.6 + 0.4, 1.6, { steam: 1 }); }
+  if (water && !you.air) { if (rd < rimDist(you.x, you.z)) { const e = 0.5, gx = rimDist(you.x + e, you.z) - rimDist(you.x - e, you.z), gz = rimDist(you.x, you.z + e) - rimDist(you.x, you.z - e), k = (2 + R * 1.5) * dt / (Math.hypot(gx, gz) || 1); x = you.x + gx * k; z = you.z + gz * k; you.v = Math.min(you.v, 0.5); }   // (she shrinks back from it while she turns)
+    else you.v = Math.min(you.v, 4); hurt(0.3 * dt, 'Water! It burns you. Get back to the sand!'); if (Math.random() < dt * 40) puffs.add(you.x + rnd(-R, R), you.y + R, you.z + rnd(-R, R), rnd(-1, 1), rnd(1, 3), rnd(-1, 1), R * 1.6 + 0.4, 1.6, { steam: 1 }); }
   else if (wet > 0.3) hurt(0.05 * wet * dt, 'This ground is still wet and alive. You can\'t stay here long.');
   else { hurtT -= dt; if (hurtT < 0) you.hp = Math.min(1, you.hp + 0.035 * dt); }
   if (!inside(x, z, 60)) { x = you.x; z = you.z; edgeT = 2; }
   you.x = x; you.z = z;
   // Up and down: under the sand, riding on it, or through the air.
   if (you.deep && wet > 0.4) you.deep = false;
-  if (you.air) { you.vo -= 9.8 * dt; you.o += you.vo * dt; if (you.vo < 0 && you.o < -0.6 * R) { you.air = false; you.deep = false; boom(R); } }
-  else { const to = you.deep ? -2.6 * R - 0.5 : 0.35 * R; you.vo = 0; you.o += clamp(to - you.o, -(1 + R * 2) * dt, (1 + R * 2) * dt); }
+  if (you.air) { you.vo -= 9.8 * dt; you.o += you.vo * dt; if (you.vo < 0 && you.o < -0.6 * R) { you.air = false; you.deep = dry > 0.6; boom(R); } }
+  else { const h = you.deep ? -2.6 * R - 0.5 : 0.35 * R; you.vo = 0; you.o += clamp(h - you.o, -(1 + R * 2) * dt, (1 + R * 2) * dt); }
   you.y += (groundAt(you.x, you.z) + Math.max(0, you.o) * (you.air ? 0.6 : 1) - you.y) * Math.min(1, dt * 10);
   // Feeding, and the dust she raises.
   if (!you.air && !you.deep && you.split == null && Math.abs(you.v) > 0.5) { const n = larder.graze(you.x, you.z, 5 + 2 * R); if (n) { you.len = Math.min(LONGEST, you.len + n * 0.3 / (1 + you.len / 12)); you.hp = Math.min(1, you.hp + 0.004 * n); } }
@@ -185,7 +192,7 @@ function bind(dt) {
   const b = you.binding; b.t += dt; const left = friends.gather(you, b.t / 3.2); if (Math.random() < dt * 25) puffs.burst(you.x, you.z, 0.8, 1); shake = Math.max(shake, 0.12);
   if (left && b.t < 3.2 || b.t < 1.6) return;
   you.binding = null; you.kind = 'worm'; you.len = Math.max(6, you.mass * clamp(b.n / partsOf(you.mass), 0.45, 1)); you.hp = 1; you.stam = 1; you.o = -2 * girth(you.len); you.vo = 0; you.deep = you.air = false; you.v = 0;
-  worm.lay(you.x, you.z, you.yaw, you.o); worm.show(true); rig.dist = 5 + you.len * 0.6; boom(girth(you.len)); say(`You are a worm, ${size1(you.len)} long.`, 4); save();
+  worm.lay(you.x, you.z, you.yaw, you.o); worm.show(true); rig.dist = 3 + you.len * 1.1; boom(girth(you.len)); say(`You are a worm, ${size1(you.len)} long.`, 4); save();
 }
 function startSplit(broken) { you.split = 0; you.broken = broken; you.parts = Math.max(NEED + 4, Math.round(partsOf(you.len) * (broken ? 0.6 : 1))); you.born = 0; you.mass = you.len * (broken ? 0.4 : 0.6); if (broken) say('You break apart. But your sandlings live on…', 5); sound.thud(1); }
 function comeApart(dt) {
@@ -198,7 +205,7 @@ const size1 = (m) => (m < 10 ? m.toFixed(1) : Math.round(m)) + ' m'; let shake =
 const at = new THREE.Vector3(), cam = new THREE.Vector3();
 function aim(dt) {
   const big = you.kind === 'worm'; shake *= Math.exp(-3 * dt);
-  at.set(you.x, you.y + (big ? girth(you.len) * 0.8 : 0.28) + rig.dist * 0.06, you.z); if (big) { const k = you.len * 0.12; at.x -= Math.sin(you.yaw) * k; at.z -= Math.cos(you.yaw) * k; }
+  at.set(you.x, you.y + (big ? girth(you.len) * 0.8 : 0.28) + rig.dist * 0.06, you.z); 
   const c = Math.cos(rig.pitch); cam.set(at.x + Math.sin(rig.yaw) * c * rig.dist, at.y + Math.sin(rig.pitch) * rig.dist, at.z + Math.cos(rig.yaw) * c * rig.dist);
   cam.y = Math.max(cam.y, groundAt(cam.x, cam.z) + waterLift(cam.x, cam.z) + 0.32);
   camera.position.lerp(cam, dt > 0.5 ? 1 : Math.min(1, dt * 16)); camera.lookAt(at); if (shake > 0.01) { camera.rotation.x += rnd(-1, 1) * shake * 0.02; camera.rotation.z += rnd(-1, 1) * shake * 0.02; } U.uYou.value.set(you.x, you.y + 0.15, you.z);
@@ -307,6 +314,7 @@ function restore() {
   return true;
 }
 addEventListener('pagehide', () => { if (!gone && window.__cradle.ready) save(); }); addEventListener('visibilitychange', () => { if (document.hidden && !gone && window.__cradle.ready) save(); });
+$('again').onclick = () => { $('again').blur(); if (againT > 0) { forget(); location.reload(); } else { againT = 4; say('Click again to start all over (your progress here is lost).', 4); } };   // (not a key: R tilts the camera, as in the desert)
 $('home').onclick = () => { save(); location.href = 'index.html' + (STORE === sessionStorage ? '?nosave' : ''); };
 
 // ---------- the loop ----------
@@ -360,7 +368,7 @@ async function begin() {
   if (you.saved) for (let i = 0; !you.saved.worm && i < you.saved.n; i++) { const a = rnd(0, 6.28), r = rnd(1, 2 + Math.sqrt(you.saved.n) * 0.4); friends.add(you.x + Math.cos(a) * r, you.z + Math.sin(a) * r, true); }
   pond.update(0.01, you); moveWindow(you.x, you.z, true);
   let most = 0; for (let left = 1; left;) { left = grow(60); most = Math.max(most, left); $('loading').textContent = `GROWING THE JUNGLE… ${Math.round(100 * (1 - left / most))}%`; await new Promise((r) => { const c = new MessageChannel(); c.port1.onmessage = r; c.port2.postMessage(0); }); }
-  if (you.kind === 'worm') { you.o = 0.35 * girth(you.len); worm.lay(you.x, you.z, you.yaw, you.o); worm.show(true); rig.dist = 5 + you.len * 0.6; }
+  if (you.kind === 'worm') { you.o = 0.35 * girth(you.len); worm.lay(you.x, you.z, you.yaw, you.o); worm.show(true); rig.dist = 3 + you.len * 1.1; }
   setQuality(2); you.y = groundAt(you.x, you.z); dryness = dryRound(); aim(1); camera.position.copy(cam);
   step(0.016); $('loading').classList.add('gone'); say(back ? 'Back in the jungle.' : 'Hatched. Somewhere past the trees there is water.', back ? 3 : 7);
   last = performance.now(); window.__cradle.ready = true; requestAnimationFrame(loop);

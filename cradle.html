@@ -14,7 +14,7 @@
   #msg { position: fixed; left: 50%; bottom: 13%; transform: translateX(-50%); max-width: 80vw; text-align: center; font-size: 19px; font-weight: 600; text-shadow: 0 2px 10px #000, 0 0 3px #000; opacity: 0; transition: opacity 0.7s; pointer-events: none; }
   #loading { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; background: #26371c; letter-spacing: 0.3em; transition: opacity 1.2s; } #loading.gone { opacity: 0; pointer-events: none; }
   #map { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); background: rgb(22, 30, 14); padding: 12px; z-index: 5; border-radius: 12px; text-align: center; font-size: 14px; pointer-events: none; } #mapc { width: min(74vh, 80vw); border-radius: 8px; } #mapt { margin-top: 6px; font-weight: 600; }
-  #home { pointer-events: auto; cursor: pointer; font: inherit; font-weight: 600; margin-top: 6px; padding: 3px 12px; border: none; border-radius: 6px; background: rgba(255, 224, 168, 0.22); color: #ffe0a8; } #home:hover { background: rgba(255, 224, 168, 0.36); }
+  #home, #again { pointer-events: auto; cursor: pointer; font: inherit; font-weight: 600; margin-top: 6px; padding: 3px 12px; border: none; border-radius: 6px; background: rgba(255, 224, 168, 0.22); color: #ffe0a8; } #home:hover, #again:hover { background: rgba(255, 224, 168, 0.36); }
   .hidden { display: none; }
 </style>
 <script type="importmap">
@@ -24,7 +24,7 @@
 </head>
 <body>
   <div id="hud" class="panel"><div id="goal"></div><div id="bar"><div></div></div><div id="info"></div><div id="fps"></div></div>
-  <div id="help" class="panel"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> swim &nbsp; <kbd>Shift</kbd> dash<br>drag: look round &nbsp; scroll: zoom<br><kbd>T</kbd> bind into a worm / split up &nbsp; <kbd>Z</kbd> dive &nbsp; <kbd>Space</kbd> launch<br><kbd>N</kbd> map &nbsp; <kbd>G</kbd> graphics &nbsp; <kbd>M</kbd> sound &nbsp; <kbd>R</kbd> start again &nbsp; <kbd>H</kbd> hide this<br><button id="home">Home screen</button></div>
+  <div id="help" class="panel"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> swim &nbsp; <kbd>Shift</kbd> dash<br>drag: look round &nbsp; scroll: zoom<br><kbd>T</kbd> bind into a worm / split up &nbsp; <kbd>Z</kbd> dive &nbsp; <kbd>Space</kbd> launch<br><kbd>N</kbd> map &nbsp; <kbd>G</kbd> graphics &nbsp; <kbd>M</kbd> sound &nbsp; <kbd>R</kbd><kbd>F</kbd> tilt &nbsp; <kbd>H</kbd> hide this<br><button id="home">Home screen</button> <button id="again">Start again</button></div>
   <div id="msg"></div>
   <div id="map" class="hidden"><canvas id="mapc" width="720" height="720"></canvas><div id="mapt"></div></div>
   <div id="loading">GROWING THE JUNGLE…</div>
