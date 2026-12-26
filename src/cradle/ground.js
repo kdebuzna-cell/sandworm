@@ -1,6 +1,6 @@
 // Cradle of Dust: the ground, in 64 m tiles: fine near you, coarse further off.
 import * as THREE from 'three';
-import { soil, dune, rimDist } from './land.js';
+import { soil, dune, rimDist, drawn } from './land.js';
 
 const T = 64, FAR = 285;
 export class Ground {
@@ -25,13 +25,13 @@ export class Ground {
     const g = new THREE.BufferGeometry(); for (const [name, arr, q] of [['position', pos, 3], ['normal', nor, 3], ['aDune', du, 1], ['aRim', rim, 1]]) g.setAttribute(name, new THREE.BufferAttribute(arr, q));
     g.setIndex(this.idx(n)); g.computeBoundingSphere(); g.boundingSphere.radius += 2;
     if (t.mesh) { this.scene.remove(t.mesh); t.mesh.geometry.dispose(); }
-    t.mesh = new THREE.Mesh(g, this.mat); t.mesh.receiveShadow = true; this.scene.add(t.mesh); t.n = n;
+    t.mesh = new THREE.Mesh(g, this.mat); t.mesh.receiveShadow = true; this.scene.add(t.mesh); t.n = n; const at = t.ci + ',' + t.cj; if (n === 64) drawn.tiles.set(at, { n, pos, du }); else drawn.tiles.delete(at);
   }
   update(x, z, ms) {
     const ci = Math.floor(x / 16), cj = Math.floor(z / 16);
     if (ci !== this.ci || cj !== this.cj) {
       this.ci = ci; this.cj = cj; const a = Math.floor(x / T), b = Math.floor(z / T), n = Math.ceil(FAR / T) + 1, off = (i, j) => Math.hypot(Math.max(0, Math.abs(x - (i + 0.5) * T) - T / 2), Math.max(0, Math.abs(z - (j + 0.5) * T) - T / 2));
-      for (const [k, t] of this.tiles) if (off(t.ci, t.cj) > FAR + 40) { if (t.mesh) { this.scene.remove(t.mesh); t.mesh.geometry.dispose(); } this.tiles.delete(k); t.gone = true; }
+      for (const [k, t] of this.tiles) if (off(t.ci, t.cj) > FAR + 40) { if (t.mesh) { this.scene.remove(t.mesh); t.mesh.geometry.dispose(); } this.tiles.delete(k); drawn.tiles.delete(k); t.gone = true; }
       for (let i = a - n; i <= a + n; i++) for (let j = b - n; j <= b + n; j++) {
         const d = off(i, j), k = i + ',' + j; if (d > FAR) continue;
         let t = this.tiles.get(k); if (!t) this.tiles.set(k, t = { ci: i, cj: j, want: 0 });

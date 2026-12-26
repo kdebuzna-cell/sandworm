@@ -220,7 +220,16 @@ function look(a, x, z) {
 }
 export const sandAt = (x, z) => look(F.sand, x, z);
 export const dryAt = (x, z) => Math.max(look(F.sand, x, z), ss(0, 18, look(F.dry, x, z)));
-export const groundAt = (x, z) => soil(x, z) + dune(x, z) * dryAt(x, z);
+// The ground underfoot is the one that's drawn: near you, the very triangles of its tile (ground.js puts them here), or things would sink where a riverbed is sharper than they are.
+export const drawn = { size: 64, tiles: new Map() };
+const corner3 = (t, k) => { const p = t.pos, y = p[k * 3 + 1], d = t.du[k]; return d ? y + d * dryAt(p[k * 3], p[k * 3 + 2]) : y; };
+export function groundAt(x, z) {
+  const T = drawn.size, ci = Math.floor(x / T), cj = Math.floor(z / T), t = drawn.tiles.get(ci + ',' + cj);
+  if (!t) return soil(x, z) + dune(x, z) * dryAt(x, z);
+  const u = (x / T - ci) * t.n, v = (z / T - cj) * t.n, i = Math.min(t.n - 1, u | 0), j = Math.min(t.n - 1, v | 0), a = u - i, b = v - j, w = t.n + 3, k = (j + 1) * w + i + 1, p = corner3(t, k + 1), q = corner3(t, k + w);
+  if (a + b < 1) { const o = corner3(t, k); return o + (p - o) * a + (q - o) * b; }
+  const o = corner3(t, k + w + 1); return o + (q - o) * (1 - a) + (p - o) * (1 - b);
+}
 export function normalAt(x, z, out, e = 0.35) {
   return out.set(groundAt(x - e, z) - groundAt(x + e, z), 2 * e, groundAt(x, z - e) - groundAt(x, z + e)).normalize();
 }
