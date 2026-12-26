@@ -277,7 +277,8 @@ export class Jungle {
     if (below && !b.high) { b.high = 0.3; for (const p of b.parts) { const e = p.m.elements; b.high = Math.max(b.high, p.im.geometry.boundingBox.max.y * Math.hypot(e[4], e[5], e[6]) + 0.3); } }
     if (b.down) return; b.down = true; this.felled.add(tag(b)); const l = Math.hypot(dx, dz) || 1;
     for (let i = Math.floor((b.x - b.r - 1) / 6); i <= Math.floor((b.x + b.r + 1) / 6); i++) for (let j = Math.floor((b.z - b.r - 1) / 6); j <= Math.floor((b.z + b.r + 1) / 6); j++) { const k = i + ',' + j, c = this.blockCells.get(k); if (c) this.blockCells.set(k, c.filter((o) => o !== b)); }
-    this.falling.push({ b, ax: dz / l, az: -dx / l, y: soil(b.x, b.z), t: 0, below: below && b.kind !== 'rock' });
+    const side = below ? (Math.random() - 0.5) * 2.4 : 0, c = Math.cos(side), s = Math.sin(side), ax = dz / l, az = -dx / l;   // (sinking, each leans its own way)
+    this.falling.push({ b, ax: ax * c - az * s, az: ax * s + az * c, y: soil(b.x, b.z), t: 0, below: below && b.kind !== 'rock', lean: 0.25 + Math.random() * 0.2 });
   }
   fall(dt, thud) {
     if (!this.falling.length) return;
@@ -285,7 +286,7 @@ export class Jungle {
       f.t += dt; const { b } = f, rock = b.kind === 'rock', T = rock ? 1.6 : b.kind === 'cane' ? 1 : 1.9, slow = rock ? 0 : b.kind === 'cane' ? 45 : 80, q = Math.min(1, f.t / T); if (b.cell && b.cell.gone) return false;
       if (f.below) {
         const k = Math.min(1, f.t / (3 + b.high * 0.3));
-        fm.makeTranslation(b.x, f.y - b.high * k ** 1.5, b.z).multiply(fr.makeRotationAxis(axis.set(f.ax, 0, f.az), 0.12 * k)).multiply(fr.makeTranslation(-b.x, -f.y, -b.z)); if (k >= 1) fm.makeScale(0, 0, 0);
+        fm.makeTranslation(b.x, f.y - b.high * k ** 1.5, b.z).multiply(fr.makeRotationAxis(axis.set(f.ax, 0, f.az), f.lean * ss(0, 0.65, k))).multiply(fr.makeTranslation(-b.x, -f.y, -b.z)); if (k >= 1) fm.makeScale(0, 0, 0);
         for (const p of b.parts) { p.im.setMatrixAt(p.i, fr.multiplyMatrices(fm, p.m)); p.im.instanceMatrix.needsUpdate = true; }
         return k < 1;
       }
