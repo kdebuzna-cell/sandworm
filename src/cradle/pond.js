@@ -34,6 +34,9 @@ const bankAt = (bed, o, f) => { const g = ss(0, 1, f), top = WATER - 0.12 + 0.2 
 // How sealed its shore is in this direction.
 const fillAt = (w, a) => { if (!w.fill) return 0; const s = ((a / TAU + 1) % 1) * w.seg - 0.5, i = Math.floor(s), t = s - i, n = w.seg; return w.fill[(i + n) % n] * (1 - t) + w.fill[(i + 1) % n] * t; };
 
+// How many sandlings it takes to hold a wall round this water.
+export const needed = (w) => (w.r < 25 ? 0 : w.r < 40 ? 30 : w.r < 60 ? 60 : w.r < 90 ? 100 : w.r < 200 ? 150 : 200);
+
 // The water's surface. flow: how fast it runs (m/s; rivers).
 function waterMaterial(env, uLevel, flow) {
   const mat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.06, metalness: 0, transparent: true, envMap: env, envMapIntensity: 1.5 });
@@ -138,7 +141,7 @@ export class Waters {
   seg(w, x, z) { return ((Math.floor((Math.atan2(z - w.z, x - w.x) / TAU + 1) * w.seg) % w.seg) + w.seg) % w.seg; }
   // Someone at the shore adds their skin to the wall. True while there's something to do here.
   work(x, z, amt) {
-    const w = watersAt(x, z).find((q) => !q.done && Math.abs(q.rim(x, z) + 0.3) < 1.7); if (!w) return false;
+    const w = watersAt(x, z).find((q) => !q.done && Math.abs(q.rim(x, z) + 0.3) < 1.7); if (!w || (this.helpers || 0) < needed(w)) return false;
     if (!w.fill) w.fill = new Float32Array(w.seg);
     const i = this.seg(w, x, z); let did = false;
     for (const [k, q] of [[0, 1], [1, 0.45], [-1, 0.45]]) { const j = (i + k + w.seg) % w.seg; if (w.fill[j] < 1) { w.fill[j] = Math.min(1, w.fill[j] + amt * q); did = w.dirty = w.moved = true; } }
@@ -192,7 +195,7 @@ export const waterLift = (x, z) => {
 const EDGE = 0.15, bank = { rd: 99, x: 0, z: 0 };
 // How near f is to water it won't enter, and which way is away from it (false: none near, or it may go in).
 function atBank(f) {
-  const rd = bank.rd = rimDist(f.x, f.z), w = rimWater; if (rd > 1.8 || (w.river && f.ford === w) || (w.done && w.level < groundAt(f.x, f.z) - 0.12)) return false;   // (sealed: the bed has dried)
+  const rd = bank.rd = rimDist(f.x, f.z), w = rimWater; if (rd > 1.8 || (w.river && (f.ford === w || (f.busy && (w.from === f.job || w.to === f.job)))) || (w.done && w.level < groundAt(f.x, f.z) - 0.12)) return false;   // (sealed: the bed has dried)
   const e = 0.3, x = rimDist(f.x + e, f.z) - rimDist(f.x - e, f.z), z = rimDist(f.x, f.z + e) - rimDist(f.x, f.z - e), l = Math.hypot(x, z) || 1; bank.x = x / l; bank.z = z / l; return true;
 }
 // Is the middle of this river still between a and b?
@@ -213,17 +216,21 @@ export class Friends {
   }
   bound() { this.list = this.list.filter((f) => !f.slot); while (this.list.length < this.wild) this.add(1e6, 1e6, false); }   // they're part of her now
   update(dt, you, walk) {
-    this.count = 0; const P = this.pond, w = P.near, small = you.kind === 'sand', ring = 1 + Math.sqrt(this.list.length) * 0.14;
-    if (small && P.nearD < 4.5 && !w.done) this.job = w; else if (this.job && (this.job.done || !small || this.job.rim(you.x, you.z) > 40)) this.job = null;
+    const had = this.count || 0; this.count = 0; const P = this.pond, w = P.near, small = you.kind === 'sand', ring = 1 + Math.sqrt(this.list.length) * 0.14;
+    if (small && P.nearD < 4.5 && !w.done && had >= needed(w)) this.job = w; else if (this.job && (this.job.done || !small || had < needed(this.job) || this.job.rim(you.x, you.z) > 40)) this.job = null;
     const job = this.job, taken = new Set(), cells = new Map(); let n = 0;
     for (const f of this.list) { if (!job) f.seg = -1; else if (f.seg >= 0) { if (f.seg >= job.seg || (job.fill && job.fill[f.seg] >= 1)) f.seg = -1; else taken.add(f.seg); } const k = Math.floor(f.x) * 65536 + Math.floor(f.z); if (!cells.has(k)) cells.set(k, []); cells.get(k).push(f); }
-    if (this.list.length > this.wild) { let extra = this.list.length - this.wild; this.list = this.list.filter((f) => f.with || extra <= 0 || Math.hypot(you.x - f.x, you.z - f.z) < 90 || !extra--); }   // the ones you left behind
+    // Wild ones: up to 46 in all while you're few; with a bigger family, only as many as it has lost.
+    const alone = this.list.reduce((s, f) => s + !f.with, 0), free = small && !you.binding && you.split == null ? clamp(Math.max(this.wild, you.family || 0) - had, 0, this.wild) : this.wild;
+    for (let i = alone; i < free && this.list.length < MOST; i++) this.add(1e6, 1e6, false);
+    if (alone > free) { let extra = alone - free; this.list = this.list.filter((f) => f.with || extra <= 0 || Math.hypot(you.x - f.x, you.z - f.z) < 90 || !extra--); }   // the ones you left behind
     const yr = rimDist(you.x, you.z) < -1 && rimWater.river && !rimWater.done ? rimWater : null;
     let seek = 12;   // looking for a gap takes a while: a few of them each frame
     for (const f of this.list) {
       const d = Math.hypot(you.x - f.x, you.z - f.z); let want = 0, tx = f.tx, tz = f.tz;
       if (small && !you.binding && !f.with && d < 6.5) f.with = true;
-      if (f.with && d > (f.seg >= 0 ? 1200 : 160)) f.with = false;
+      if (f.seg >= 0) f.out = true; else if (d < 60) f.out = false;   // (at work far along the shore: it finds its way back to you)
+      if (f.with && d > (f.out ? 1200 : 160)) f.with = f.out = false;
       if (!f.with && d > 75) {   // the wild ones wait by the next water you come to
         if (P.nearD > 60 || P.nearD < 25 || w.done) continue;
         const a = rnd(0, TAU), r = w.R(a) + rnd(1, 4); f.x = f.hx = f.tx = w.x + Math.cos(a) * r; f.z = f.hz = f.tz = w.z + Math.sin(a) * r;
@@ -232,7 +239,7 @@ export class Friends {
       f.pop = Math.min(1, f.pop + dt * 1.6);
       if (yr && f.with) f.ford = yr; else if (f.ford && (!f.with || (Math.random() < dt * 4 && !between(f.ford, f, you)))) f.ford = null;
       if (f.with && job && f.seg < 0 && seek > 0 && Math.abs(job.rim(f.x, f.z)) < 9) { seek--; f.seg = P.gap(job, f.x, f.z, taken); if (f.seg >= 0) taken.add(f.seg); }
-      f.busy = f.with && job && f.seg >= 0;
+      f.busy = f.with && job && f.seg >= 0; f.job = f.busy ? job : null;
       let swell = 1;
       if (you.binding) { if (f.slot) {   // to its place, then pressed close until her skin closes over it
         const b = you.binding, s = f.slot, e = Math.hypot(s.x - f.x, s.z - f.z); tx = s.x; tz = s.z; want = e > 0.25 ? clamp(e / Math.max(0.5, b.tGather * 0.8 - b.t), Math.min(3, 1 + e), 20) : 0;
@@ -242,7 +249,10 @@ export class Friends {
       else if (f.loose && you.split != null) { tx = f.hx; tz = f.hz; want = Math.hypot(tx - f.x, tz - f.z) > 0.3 ? 1.7 : 0; }   // just come out of her: it wriggles free
       else if (f.busy) { const g = P.spot(job, f.seg); tx = g.x; tz = g.z; const e = Math.hypot(tx - f.x, tz - f.z); want = e > 0.35 ? Math.min(8, 2.2 + e * 0.6) : 0;
         if (e > 5) { const a = Math.atan2(f.z - job.z, f.x - job.x), b = Math.atan2(g.z - job.z, g.x - job.x), q = a + Math.sign(angleTo(a, b)) * Math.min(3.5 / job.r, 0.4), r = job.R(q) + 0.3 + (f.far - 1) * 0.8; tx = job.x + Math.cos(q) * r; tz = job.z + Math.sin(q) * r; }   // round along the shore
-        if (e < 1.6) P.work(f.x, f.z, dt * 0.2); }
+        const left = e > 5 ? Math.abs(angleTo(Math.atan2(f.z - job.z, f.x - job.x), Math.atan2(g.z - job.z, g.x - job.x))) * job.r : e;
+        if (f.for !== f.seg || left < f.left - 0.3) { f.for = f.seg; f.left = left; f.jam = 0; } else f.jam += dt;   // no nearer for a while: something's in the way
+        if (e < 1.6) P.work(f.x, f.z, dt * 0.2); else if (e < 5 && f.jam > 3) P.work(g.x, g.z, dt * 0.2);   // (a stone lies on its spot: it reaches round)
+        else if (f.jam > 1.2) { const a = Math.atan2(tx - f.x, tz - f.z) + (Math.floor(f.jam / 1.5) % 2 ? 1.3 : -1.3); tx = f.x + Math.sin(a) * 3; tz = f.z + Math.cos(a) * 3; } }
       else if (f.with) { tx = you.x + Math.sin(f.off) * f.far * ring; tz = you.z + Math.cos(f.off) * f.far * ring; const g = Math.hypot(tx - f.x, tz - f.z); want = g > 0.5 ? Math.min(9, 0.6 + g * 1.3) : 0; }
       else { f.t -= dt; if (f.t < 0) { f.t = rnd(2, 6); f.tx = f.hx + rnd(-1.6, 1.6); f.tz = f.hz + rnd(-1.6, 1.6); } want = Math.hypot(tx - f.x, tz - f.z) > 0.3 ? 0.5 : 0; }
       const shy = !you.binding && atBank(f), rd = bank.rd, nx = bank.x, nz = bank.z, x0 = f.x, z0 = f.z;
@@ -255,6 +265,6 @@ export class Friends {
       if (shy) { const k = -((f.x - x0) * nx + (f.z - z0) * nz) - Math.max(0, rd - EDGE); if (k > 0) { f.x += nx * k; f.z += nz * k; } }   // no step takes it further in
       if (d < 130) this.herd.pose(n++, f.x, f.z, f.yaw, f.s * f.pop * swell, f.ph, waterLift(f.x, f.z) + (1 - f.pop) * f.pop * 2.4, d > 35 ? UP : null);
     }
-    this.herd.m.count = n; this.herd.done();
+    this.herd.m.count = n; this.herd.done(); P.helpers = this.count;
   }
 }

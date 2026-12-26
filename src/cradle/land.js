@@ -19,7 +19,7 @@ export const noise = (x, z, s = 1) => nSoft(x * s, z * s);
 // Uneven circles. Small ponds near the start, bigger lakes further on.
 export const waters = [];
 function addWater(x, z, r, p) {
-  const w = { id: waters.length, x, z, r, p, name: r > 300 ? 'the great lake' : r > 55 ? 'a lake' : 'a pond' };
+  const w = { id: waters.length, x, z, r, p, name: r > 300 ? 'the great lake' : r >= 40 ? 'a lake' : 'a pond' };
   w.R = (a) => r * (1 + 0.124 * Math.sin(2 * a + p) + 0.076 * Math.sin(3 * a + p * 0.4) + 0.034 * Math.sin(5 * a + p - 1));
   w.rim = (px, pz) => Math.hypot(px - x, pz - z) - w.R(Math.atan2(pz - z, px - x));   // metres outside its edge (negative: in it)
   w.max = r * 1.24; w.range = 95 + r * 2.6;                                            // how far the land dries once it's sealed

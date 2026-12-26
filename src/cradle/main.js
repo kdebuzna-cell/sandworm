@@ -13,7 +13,7 @@ import { U, SIZE, MID, START, waters, rivers, trails, soil, rimDist, rimWater, n
 import { ray, dot, broad } from './textures.js';
 import { groundMaterial } from './materials.js';
 import { Jungle } from './plants.js';
-import { Waters, Friends, Herd, waterLift } from './pond.js';
+import { Waters, Friends, Herd, waterLift, needed } from './pond.js';
 import { Ground } from './ground.js';
 import { jungleKey } from '../worlds.js';
 import { Worm, Puffs, Larder, CELL, girth, cruise } from './worm.js';
@@ -227,7 +227,7 @@ function change() {
   if (you.kind === 'worm') { if (you.air || you.deep) say('Come up and lie on the sand first.', 2.5); else startSplit(false); return; }
   if (dryAt(you.x, you.z) < 0.85 || rimDist(you.x, you.z) < 3 && !rimWater.done) return say('You can only bind into a worm on dry sand. Seal a water and wait for the land to dry.', 5);
   if (friends.count < NEED) return say(`It takes at least ${NEED} sandlings to make a worm. You have ${friends.count} with you.`, 4);
-  const n = friends.count, len = Math.max(6, you.mass * clamp(n / partsOf(you.mass), 0.45, 1)), R = girth(len), line = bed(len), side = (s, k) => { const p = line(s), q = line(s + 0.5), l = Math.hypot(p.x - q.x, p.z - q.z) || 1; return { x: p.x + (p.z - q.z) / l * k * R, z: p.z - (p.x - q.x) / l * k * R }; }, h = line(0), h2 = line(0.5);
+  const n = friends.count, len = clamp(you.mass * clamp(n / partsOf(you.mass), 0.45, 1), 6, LONGEST), R = girth(len), line = bed(len), side = (s, k) => { const p = line(s), q = line(s + 0.5), l = Math.hypot(p.x - q.x, p.z - q.z) || 1; return { x: p.x + (p.z - q.z) / l * k * R, z: p.z - (p.x - q.x) / l * k * R }; }, h = line(0), h2 = line(0.5);
   const tGather = clamp(2 + len * 0.05, 2.6, 4.6), tJoin = 3.4 + Math.min(len, 100) * 0.018;
   you.binding = { t: 0, n, len, tGather, tJoin, from: 1.05, ring: 103, press: Math.sqrt(2 * R * len / n), head: { x: h.x, z: h.z, yaw: Math.atan2(h.x - h2.x, h.z - h2.z) }, line, dist: rig.dist }; friends.job = null; friends.lineUp((u, k) => side(u * len, k), n); you.v = 0; say('Skin to skin, you bind together…', 4); sound.thud(0.6);
 }
@@ -271,7 +271,7 @@ function wake(dt) {
   if (t >= T) { you.wake = null; worm.open = 1; worm.shiver = 0; }
 }
 // She comes apart: 1 she settles into the sand, 2 her skin ripples, 3 ring by ring from the tail she is sandlings again. Broken (no health left), it's over in three seconds.
-function startSplit(broken) { you.split = 0; you.wake = null; worm.open = 1; worm.shiver = 0; you.apart = { t: 0, rest: broken ? 0.9 : 2.8, T: broken ? 2.1 : 3.4 + Math.min(you.len, 100) * 0.036, dist: rig.dist }; you.broken = broken; you.parts = Math.max(NEED + 4, Math.round(partsOf(you.len) * (broken ? 0.6 : 1))); you.born = 0; you.mass = you.len * (broken ? 0.4 : 0.6); if (broken) say('You break apart. But your sandlings live on…', 5); sound.thud(1); }
+function startSplit(broken) { you.split = 0; you.wake = null; worm.open = 1; worm.shiver = 0; you.apart = { t: 0, rest: broken ? 0.9 : 2.8, T: broken ? 2.1 : 3.4 + Math.min(you.len, 100) * 0.036, dist: rig.dist }; you.broken = broken; you.parts = Math.max(NEED + 4, Math.round(partsOf(you.len) * (broken ? 0.6 : 1))); you.born = 0; you.mass = you.len * (broken ? 0.4 : 1); if (broken) say('You break apart. But your sandlings live on…', 5); sound.thud(1); }
 function comeApart(dt) {
   const a = you.apart, R = girth(you.len), last = worm.spine.length - 1; a.t += dt; you.v = 0; you.split = clamp((a.t - a.rest) / a.T, 0, 1); const s = you.split, u = 1 - s;
   worm.sunk = 0.6 * ss(0, a.rest * 0.55, a.t); worm.ripple = ss(a.rest * 0.35, a.rest, a.t); worm.cut = s > 0 ? u : 1; worm.open = Math.max(0.02, ss(0, 0.14, u)); quake = 0.5 * worm.ripple; shake = Math.max(shake, 0.12 * worm.ripple);
@@ -332,12 +332,12 @@ addEventListener('resize', size);
 // ---------- words on screen ----------
 let msgT = 0, step1 = 0; const say = (t, s = 6) => { $('msg').textContent = t; $('msg').style.opacity = 1; msgT = s; };
 const wayTo = (w) => { const a = Math.atan2(w.x - you.x, w.z - you.z), d = angleTo(rig.yaw + Math.PI, a), s = Math.abs(d); return s < 0.5 ? 'ahead' : s > 2.4 ? 'behind you' : (s < 1.2 ? 'ahead, ' : '') + (d > 0 ? 'left' : 'right'); };
-let againT = 0, swimT = 0;
+let againT = 0, swimT = 0, shortOf = null;
 // The green bar. A worm: how far she has eaten her way to the next 10 m. Sandlings: how much of the worm they could bind into is here.
 function eatBar() {
   let k, s;
   if (you.kind === 'worm') { const a = Math.floor(you.len / 10) * 10, b = Math.min(LONGEST, a + 10); k = (you.len - a) / (b - a); s = you.len >= LONGEST ? 'fully grown' : `eating: ${Math.floor(k * 100)}% of the way to ${b} m`; s += ` · ${partsOf(you.len)} sandlings if you split`; }
-  else { const n = you.binding ? you.binding.n : friends.count, all = partsOf(you.mass); k = Math.min(1, n / all); s = n < NEED ? `${n} of the ${NEED} sandlings it takes to make a worm` : `together: a ${size1(Math.max(6, you.mass * clamp(n / all, 0.45, 1)))} worm${n < all ? ` (${all} sandlings: ${size1(Math.max(6, you.mass))})` : ''}`; if (n < NEED) k = n / NEED; }
+  else { const n = you.binding ? you.binding.n : friends.count, all = partsOf(you.mass); k = Math.min(1, n / all); s = n < NEED ? `${n} of the ${NEED} sandlings it takes to make a worm` : `together: a ${size1(clamp(you.mass * clamp(n / all, 0.45, 1), 6, LONGEST))} worm${n < all ? ` (${all} sandlings: ${size1(clamp(you.mass, 6, LONGEST))})` : ''}`; if (n < NEED) k = n / NEED; }
   $('eat').firstElementChild.style.width = clamp(k, 0, 1) * 100 + '%'; $('grown').textContent = s;
 }
 function tell(dt) {
@@ -347,6 +347,7 @@ function tell(dt) {
   if (you.kind === 'sand') {
     if (friends.count > 0) tip(1, 'Other sandlings follow you. Take them along the trail to the water.', 7);
     if (rd < 7) tip(2, 'Water. Swim along its edge: your skin joins the others\' and walls it off.', 7);
+    if (rd > 30) shortOf = null; else if (rd < 5 && !w.done && shortOf !== w && friends.count < needed(w)) { shortOf = w; say(`The wall won't hold: ${w.name.replace(/^a /, 'this ')} needs ${needed(w)} sandlings, and you have ${friends.count}. Find wild ones, or split a longer worm.`, 8); }
     if (pc >= 50) tip(3, 'Half the pond is walled off. The jungle is starting to feel it…', 5);
   }
   if (pond.just) { const s = pond.just, n = pond.sealed; pond.just = null; you.mass += 1.5 + s.r * 0.035; if (n > 1) say(waters.every((q) => q.done) ? 'The last water is gone. All of Arakkis is desert.' : pond.cut ? 'Sealed! The river that ran out of it is drying up: its bed will be a road of sand.' : `Sealed! ${n} of ${waters.length} waters are walled off.`, 7); pond.cut = null; save(); }
@@ -368,7 +369,8 @@ function tell(dt) {
     $('info').textContent = `health ${Math.ceil(you.hp * 100)}% · ${!e ? 'no fresh sand near: split up (T) to seal more water' : e.d < 22 ? 'feeding on fresh sand' : `fresh sand ${Math.round(e.d / 5) * 5} m ${wayTo(e)}`}${you.stam < 0.98 ? ` · surge ${Math.round(you.stam * 100)}%` : ''}`; return;
   }
   const next = nearestWater(you.x, you.z, (q) => !q.done);
-  $('goal').textContent = !next ? 'All the water is gone' : next.d < 12 ? `${next.w.name[0].toUpperCase() + next.w.name.slice(1)}: ${Math.floor(next.w.sealed * 100)}% walled off` : `Nearest water: ${next.w.name}, ${Math.round(next.d / 5) * 5} m ${wayTo(next.w)}`;
+  const need = next ? needed(next.w) : 0, few = friends.count < need;
+  $('goal').textContent = !next ? 'All the water is gone' : next.d < 12 && few ? `${next.w.name.replace(/^a /, 'This ').replace(/^t/, 'T')} needs ${need} sandlings. You have ${friends.count}.` : next.d < 12 ? `${next.w.name[0].toUpperCase() + next.w.name.slice(1)}: ${Math.floor(next.w.sealed * 100)}% walled off` : `Nearest water: ${next.w.name}, ${Math.round(next.d / 5) * 5} m ${wayTo(next.w)}${few ? ` (needs ${need} sandlings)` : ''}`;
   $('bar').firstElementChild.style.width = (next && next.d < 12 ? next.w.sealed * 100 : 0) + '%';
   $('info').textContent = `${friends.count} sandlings with you · ${pond.sealed} of ${waters.length} waters sealed${you.stam < 0.98 ? ` · dash ${Math.round(you.stam * 100)}%` : ''}`;
 }
@@ -430,7 +432,7 @@ export function step(dt, draw = true) {
   U.uTime.value += dt; critterTime.value = U.uTime.value; frame++;
   steer(dt); if (you.binding) bind(dt); else if (you.wake != null) wake(dt); if (you.split != null) comeApart(dt);
   if (you.kind === 'sand' && pond.work(you.x, you.z, dt * 1.6)) you.ph += dt * 6;
-  pond.update(dt, you); friends.update(dt, you, walk); grow(slack); jungle.fall(dt, (b, dx, dz) => { if (b.kind !== 'rock') for (let i = 0; i < (b.kind === 'cane' ? 2 : 8); i++) { const k = Math.random() * b.tall; puffs.add(b.x + dx * k, groundAt(b.x + dx * k, b.z + dz * k) + 0.3, b.z + dz * k, rnd(-1.5, 1.5), rnd(0.4, 1.6), rnd(-1.5, 1.5), rnd(0.8, 2), rnd(1, 2)); } if (b.kind === 'tree') sound.thud(0.4); }); jungle.sink(dt); puffs.step(dt, renderer.domElement.height);
+  pond.update(dt, you); you.family = partsOf(you.mass); friends.update(dt, you, walk); grow(slack); jungle.fall(dt, (b, dx, dz) => { if (b.kind !== 'rock') for (let i = 0; i < (b.kind === 'cane' ? 2 : 8); i++) { const k = Math.random() * b.tall; puffs.add(b.x + dx * k, groundAt(b.x + dx * k, b.z + dz * k) + 0.3, b.z + dz * k, rnd(-1.5, 1.5), rnd(0.4, 1.6), rnd(-1.5, 1.5), rnd(0.8, 2), rnd(1, 2)); } if (b.kind === 'tree') sound.thud(0.4); }); jungle.sink(dt); puffs.step(dt, renderer.domElement.height);
   dryness += (dryRound() - dryness) * Math.min(1, dt * 0.5); const dry = dryness, lift = waterLift(you.x, you.z); groundM.userData.u.uLevel.value = pond.near.level;
   if ((saveT -= dt) < 0) { saveT = 10; save(); }
   if ((mapT += dt) > (mapOn ? 1 : 5)) { mapT = 0; drawMap(); } if (mapOn || frame % 3 === 0) drawYou();
