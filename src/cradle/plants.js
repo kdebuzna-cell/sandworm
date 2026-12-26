@@ -149,9 +149,10 @@ for (const f of finds) if (f.ruin && rimDist(f.ruin.x, f.ruin.z) < 2.5) f.ruin =
 const ruins = finds.map((f) => f.ruin).filter(Boolean);
 
 const tag = (o) => o.x.toFixed(1) + ',' + o.z.toFixed(1), fm = new THREE.Matrix4(), fr = new THREE.Matrix4(), axis = new THREE.Vector3();
+const spotId = (x, z) => (Math.floor(x / 2) + 8192) * 16384 + Math.floor(z / 2) + 8192;   // the 2 m square a buried plant stood in
 export class Jungle {
   constructor(scene) {
-    this.scene = scene; this.big = new Map(); this.small = new Map(); this.queue = []; this.meshes = new Set(); this.blockCells = new Map(); this.felled = new Set(); this.falling = [];
+    this.scene = scene; this.big = new Map(); this.small = new Map(); this.queue = []; this.meshes = new Set(); this.blockCells = new Map(); this.felled = new Set(); this.falling = []; this.buried = new Set(); this.sinking = [];
     reseed(77); this.shapes();
   }
   shapes() {
@@ -197,7 +198,7 @@ export class Jungle {
       const im = new THREE.InstancedMesh(geos[v], mat.m || mat, l.length);
       l.forEach((s, i) => { dummy.position.set(s.x, s.y ?? soil(s.x, s.z) - 0.02, s.z); dummy.rotation.set(s.rx || 0, s.yaw ?? rand() * TAU, s.rz || 0); dummy.scale.set(s.s, s.s * (s.h || 1), s.s); dummy.updateMatrix(); im.setMatrixAt(i, dummy.matrix); if (s.b) s.b.parts.push({ im, i, m: dummy.matrix.clone() }); im.setColorAt(i, tint.set(s.c || '#ffffff').multiplyScalar(s.k || 1)); });
       if (mat.depth) im.customDepthMaterial = mat.depth;
-      im.castShadow = cast; im.receiveShadow = true; im.computeBoundingSphere(); im.visible = false;
+      im.castShadow = cast; im.receiveShadow = true; im.computeBoundingSphere(); if (!geos[v].boundingBox) geos[v].computeBoundingBox(); im.visible = false;
       im.userData = { far, full: l.length, thin, c: im.boundingSphere.center.clone(), r: im.boundingSphere.radius };
       this.scene.add(im); cell.meshes.push(im); this.meshes.add(im);
     }
@@ -262,7 +263,7 @@ export class Jungle {
         if (grid) { const a = Math.floor(x / o.gap), b = Math.floor(z / o.gap); let ok = true; for (let i2 = -1; i2 <= 1 && ok; i2++) for (let j2 = -1; j2 <= 1; j2++) { const q = grid.get((a + i2) * 65536 + b + j2); if (q && Math.hypot(q.x - x, q.z - z) < o.gap) { ok = false; break; } } if (!ok) continue; grid.set(a * 65536 + b, { x, z }); }
         out.push({ x, z, y: soil(x, z) - 0.02, yaw: rand() * TAU, c: pick(cGreens), k: rr(0.8, 1.2), ...one(p) });
       }
-      this.plant(cell, geos, mat, out, o); if (o.shade) for (const s of out) shade.push([s.x, s.z, o.shade * s.s, 0.22]);
+      this.plant(cell, geos, mat, this.buried.size ? out.map((s, v) => ({ ...s, v })).filter((s) => !this.buried.has(spotId(s.x, s.z))) : out, o); if (o.shade) for (const s of out) shade.push([s.x, s.z, o.shade * s.s, 0.22]);
       yield;
     }
     addShade('s' + cell.k, shade); cell.done = true;
@@ -272,21 +273,58 @@ export class Jungle {
     for (const b of cell.blocks) for (let i = Math.floor((b.x - b.r - 1) / 6); i <= Math.floor((b.x + b.r + 1) / 6); i++) for (let j = Math.floor((b.z - b.r - 1) / 6); j <= Math.floor((b.z + b.r + 1) / 6); j++) { const k = i + ',' + j; if (!this.blockCells.has(k)) this.blockCells.set(k, []); this.blockCells.get(k).push(b); b.cell = cell; cell.bk.add(k); }
   }
   // The worm runs into something: a dead tree topples away from her, a rock sinks into the sand.
-  fell(b, dx, dz) {
+  fell(b, dx, dz, below = false) {   // below: she swims deep under it, and it's pulled straight down
+    if (below && !b.high) { b.high = 0.3; for (const p of b.parts) { const e = p.m.elements; b.high = Math.max(b.high, p.im.geometry.boundingBox.max.y * Math.hypot(e[4], e[5], e[6]) + 0.3); } }
     if (b.down) return; b.down = true; this.felled.add(tag(b)); const l = Math.hypot(dx, dz) || 1;
     for (let i = Math.floor((b.x - b.r - 1) / 6); i <= Math.floor((b.x + b.r + 1) / 6); i++) for (let j = Math.floor((b.z - b.r - 1) / 6); j <= Math.floor((b.z + b.r + 1) / 6); j++) { const k = i + ',' + j, c = this.blockCells.get(k); if (c) this.blockCells.set(k, c.filter((o) => o !== b)); }
-    this.falling.push({ b, ax: dz / l, az: -dx / l, y: soil(b.x, b.z), t: 0 });
+    this.falling.push({ b, ax: dz / l, az: -dx / l, y: soil(b.x, b.z), t: 0, below: below && b.kind !== 'rock' });
   }
   fall(dt, thud) {
     if (!this.falling.length) return;
     this.falling = this.falling.filter((f) => {
       f.t += dt; const { b } = f, rock = b.kind === 'rock', T = rock ? 1.6 : b.kind === 'cane' ? 1 : 1.9, slow = rock ? 0 : b.kind === 'cane' ? 45 : 80, q = Math.min(1, f.t / T); if (b.cell && b.cell.gone) return false;
+      if (f.below) {
+        const k = Math.min(1, f.t / (3 + b.high * 0.3));
+        fm.makeTranslation(b.x, f.y - b.high * k ** 1.5, b.z).multiply(fr.makeRotationAxis(axis.set(f.ax, 0, f.az), 0.12 * k)).multiply(fr.makeTranslation(-b.x, -f.y, -b.z)); if (k >= 1) fm.makeScale(0, 0, 0);
+        for (const p of b.parts) { p.im.setMatrixAt(p.i, fr.multiplyMatrices(fm, p.m)); p.im.instanceMatrix.needsUpdate = true; }
+        return k < 1;
+      }
       if (q >= 1 && f.hit && f.t < (f.next || 0)) return true; f.next = f.t + 0.1;   // (once it's down it sinks so slowly that ten steps a second will do)
       const end = f.t >= T + 4 + slow, a = rock ? 0 : 1.5 * q * q * q + (q >= 1 ? 0 : 0.04 * q), sink = rock ? b.tall * q * q : (b.kind === 'cane' ? 1.8 : 0.18 * b.tall + 4.5 * b.r) * Math.max(0, Math.min(1, (f.t - T - 4) / slow)) ** 1.3;   // the sand slowly takes it
       fm.makeTranslation(b.x, f.y - sink, b.z).multiply(fr.makeRotationAxis(axis.set(f.ax, 0, f.az), a)).multiply(fr.makeTranslation(-b.x, -f.y, -b.z)); if (end) fm.makeScale(0, 0, 0);
       for (const p of b.parts) { p.im.setMatrixAt(p.i, fr.multiplyMatrices(fm, p.m)); p.im.instanceMatrix.needsUpdate = true; }
       if (q >= 1 && !f.hit) { f.hit = true; thud(b, -f.az, f.ax); }
       return !end;
+    });
+  }
+  // Small plants the worm touches at (x, z), within r: swum over they're pressed flat and the sand closes over them, from below they're pulled under. ok(x, z): is it sand there? Returns where some of them were.
+  bury(x, z, r, dx, dz, below, ok) {
+    const out = [], q = r + 1.5, l = Math.hypot(dx, dz) || 1;
+    for (let i = Math.floor((x - q) / SMALL); i <= Math.floor((x + q) / SMALL); i++) for (let j = Math.floor((z - q) / SMALL); j <= Math.floor((z + q) / SMALL); j++) {
+      const cell = this.small.get(i + ',' + j); if (!cell) continue;
+      for (const im of cell.meshes) {
+        const a = im.instanceMatrix.array, u = im.userData, g = im.geometry, wide = Math.min(1.5, g.boundingSphere.radius * 0.35);
+        for (let n = 0, k = 12; n < u.full; n++, k += 16) {
+          const ex = a[k] - x; if (ex > q || ex < -q) continue; const ez = a[k + 2] - z; if (ez > q || ez < -q || (u.hit && u.hit[n])) continue;
+          const s = Math.hypot(a[k - 12], a[k - 11], a[k - 10]), m = r + wide * s; if (ex * ex + ez * ez > m * m || !ok(a[k], a[k + 2])) continue;
+          (u.hit || (u.hit = new Uint8Array(u.full)))[n] = 1; this.buried.add(spotId(a[k], a[k + 2]));
+          this.sinking.push({ im, n, cell, below, t: 0, T: below ? rr(2, 3.2) : rr(3, 4.5), x: a[k], y: a[k + 1], z: a[k + 2], ax: dz / l, az: -dx / l, tall: g.boundingBox.max.y * s + 0.15, m: new THREE.Matrix4().fromArray(a, k - 12) });
+          out.push({ x: a[k], z: a[k + 2], s });
+        }
+      }
+    }
+    if (this.buried.size > 25000) for (const id of this.buried) { this.buried.delete(id); if (this.buried.size <= 24000) break; }   // (the oldest are forgotten, so a save stays small)
+    return out;
+  }
+  sink(dt) {
+    if (!this.sinking.length) return;
+    this.sinking = this.sinking.filter((p) => {
+      if (p.cell.gone) return false;
+      p.t += dt; const q = Math.min(1, p.t / p.T), flat = p.below ? 0 : ss(0, 0.45, p.t), h = 1 - 0.75 * flat, down = p.tall * h * (p.below ? q * q : ss(0.15, 1, q));
+      fm.makeTranslation(p.x, p.y - down, p.z).multiply(fr.makeRotationAxis(axis.set(p.ax, 0, p.az), p.below ? 0.35 * q : 0.12 * flat)).multiply(fr.makeScale(1, h, 1)).multiply(fr.makeTranslation(-p.x, -p.y, -p.z)); if (q >= 1) fm.makeScale(0, 0, 0);
+      const b = p.im.instanceMatrix, u = b.updateRanges, at = p.n * 16; p.im.setMatrixAt(p.n, fr.multiplyMatrices(fm, p.m)); b.needsUpdate = true;
+      if (u.length) { const e = Math.max(u[0].start + u[0].count, at + 16); u[0].start = Math.min(u[0].start, at); u[0].count = e - u[0].start; } else b.addUpdateRange(at, 16);
+      return q < 1;
     });
   }
   drop(map, k, tag) {
