@@ -284,6 +284,7 @@ export class Net {
     else if (m.t === 'msg' && m.m && typeof m.m === 'object') this.fromPlayer(String(m.from), m.m);
     else if (m.t === 'all' && Array.isArray(m.list)) {
       const now = performance.now() / 1000, seen = new Set();
+      if (this.world.sky) this.world.sky.hear(m.sky);   // everyone has the host's time of day
       for (const e of m.list) {
         if (!e || e.id === this.myId || e.id === (this.peer && this.peer.id) || !e.s) continue;
         seen.add(e.id); this.see(e.id, cleanName(e.name), e.s, now);
@@ -358,7 +359,7 @@ export class Net {
           if (now - p.t > STALE) { this.dropGuest(id); continue; }
           if (p.s) { list.push({ id, name: p.name, s: p.s }); this.see(id, p.name, p.s, p.t); }
         }
-        for (const c of this.conns.values()) if (c.open) c.send({ t: 'all', list });
+        for (const c of this.conns.values()) if (c.open) c.send({ t: 'all', list, sky: this.world.sky ? r2(this.world.sky.t) : undefined });
       }
     }
     // The wild worms: yours near them, theirs near you.

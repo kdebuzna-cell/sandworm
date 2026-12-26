@@ -90,7 +90,10 @@ export function makeTerrainMaterial(renderer) {
   // is cut away inside each tunnel so you see into it. Unused: floor -1e5.
   const uCaves = { value: Array.from({ length: 16 }, () => new THREE.Vector4(0, 0, 0, -1e5)) };
 
+  const uNight = { value: 0 };   // 1 at night: the spice glows (daynight.js)
+
   material.onBeforeCompile = (shader) => {
+    shader.uniforms.uNight = uNight;
     shader.uniforms.uSeismic = uSeismic;
     shader.uniforms.uSpice = uSpice;
     shader.uniforms.uPlank = uPlank;
@@ -118,6 +121,8 @@ export function makeTerrainMaterial(renderer) {
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>
         uniform float uSeismic;
+        uniform float uNight;
+        float spiceLit = 0.0;
         uniform vec4 uSpice[8];
         uniform sampler2D uPlank;
         uniform vec4 uPlankRect;
@@ -217,6 +222,7 @@ export function makeTerrainMaterial(renderer) {
           float m = 0.5 + 0.5 * (0.65 * vnoise(vWorldXZ / 30.0 + 9.0) + 0.35 * vnoise(vWorldXZ / 7.0));
           vec3 spice = mix(vec3(0.196, 0.018, 0.004), vec3(0.539, 0.068, 0.009), m);   // #7a240c … #c24a18, linear
           diffuseColor.rgb = mix(diffuseColor.rgb, spice, a);
+          spiceLit = max(spiceLit, a * m * m);
         }
         // Plankton carpet: tiny sunlit specks, many where the sand is rich.
         if (uPlankRect.w > 0.01) {
@@ -262,6 +268,8 @@ export function makeTerrainMaterial(renderer) {
           diffuseColor.rgb *= mix(1.0, m, vRock * far);
         }
         if (uSeismic > 0.5) diffuseColor.rgb = seismicColor(vDepth, vRock);`)
+      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+        totalEmissiveRadiance += vec3(0.2, 0.052, 0.01) * spiceLit * uNight;   // spice glows like embers in the dark`)
       .replace('#include <normal_fragment_maps>',
         THREE.ShaderChunk.normal_fragment_maps.replace(
           'mapN.xy *= normalScale;',
@@ -304,5 +312,5 @@ export function makeTerrainMaterial(renderer) {
         }`);
   };
 
-  return { material, uSeismic, uSpice, uPlank, uPlankRect, uPits, uCaves };
+  return { material, uSeismic, uSpice, uPlank, uPlankRect, uPits, uCaves, uNight };
 }
