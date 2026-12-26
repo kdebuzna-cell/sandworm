@@ -28,11 +28,15 @@ for (const w of waters) { w.seg = Math.max(72, Math.round(TAU * w.r / 1.27)); w.
 // Where the shore is sealed it rises out of the water as a bank of drying mud, and the water draws back from it. o: metres outside the water's edge, f: how sealed it is here. The bank's height (the bed's own where there's no bank); the shaders do the same.
 const BANK = `
 float bankAt(float bed, float o, float f, vec2 p) {
-  float g = smoothstep(0.0, 1.0, f), rag = (vnoise(p * 0.9) - 0.5) * 0.7, top = ${WATER.toFixed(2)} - 0.12 + 0.2 * g + 0.05 * (vnoise(p * 1.9) - 0.5) - 0.3 * max(0.0, -o - 1.5 * g - rag * g);
-  return mix(bed, max(bed, top), smoothstep(0.02, 0.3, f) * smoothstep(1.1, 0.4, o) * smoothstep(-3.2, -2.6, o)); }`;
-const bankAt = (bed, o, f) => { const g = ss(0, 1, f), top = WATER - 0.12 + 0.2 * g - 0.3 * Math.max(0, -o - 1.5 * g); return bed + (Math.max(bed, top) - bed) * ss(0.02, 0.3, f) * ss(1.1, 0.4, o) * ss(-3.2, -2.6, o); };
+  float g = smoothstep(0.0, 1.0, f), rag = (vnoise(p * 0.9) - 0.5) * 0.7, top = ${WATER.toFixed(2)} - 0.12 + 0.2 * g + 0.05 * (vnoise(p * 1.9) - 0.5) - 0.3 * max(0.0, -o - 1.5 * g - rag * g) - 0.55 * max(0.0, o - 0.35);   // (outside it slopes down into a river's bed)
+  return mix(bed, max(bed, top), smoothstep(0.02, 0.3, f) * smoothstep(-3.2, -2.6, o)); }`;
+const bankAt = (bed, o, f) => { const g = ss(0, 1, f), top = WATER - 0.12 + 0.2 * g - 0.3 * Math.max(0, -o - 1.5 * g) - 0.55 * Math.max(0, o - 0.35); return bed + (Math.max(bed, top) - bed) * ss(0.02, 0.3, f) * ss(-3.2, -2.6, o); };
 // How sealed its shore is in this direction.
 const fillAt = (w, a) => { if (!w.fill) return 0; const s = ((a / TAU + 1) % 1) * w.seg - 0.5, i = Math.floor(s), t = s - i, n = w.seg; return w.fill[(i + n) % n] * (1 - t) + w.fill[(i + 1) % n] * t; };
+
+// Where a river meets a lake: how far outside the lake's edge the lake's water gives way to the river's (behind a wall, at the wall), and how high the lake's water still stands o metres out in a bed that has run dry.
+const cutAt = (f) => 1.4 - 1.5 * ss(0.3, 0.9, f), tongue = (w, o, f) => w.level - 0.25 * Math.max(0, o - 1.4) - 4 * f;
+for (const w of waters) w.rv = rivers.filter((r) => r.from === w || r.to === w);
 
 // How many sandlings it takes to hold a wall round this water.
 export const needed = (w) => (w.r < 25 ? 0 : w.r < 40 ? 30 : w.r < 60 ? 60 : w.r < 90 ? 100 : w.r < 200 ? 150 : 200);
@@ -42,12 +46,12 @@ function waterMaterial(env, uLevel, flow) {
   const mat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.06, metalness: 0, transparent: true, envMap: env, envMapIntensity: 1.5 });
   mat.onBeforeCompile = (s) => {
     Object.assign(s.uniforms, U, { uLevel, uFlow: { value: flow } });
-    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\n' + (flow ? 'uniform float uTime;' : GLSL + BANK + 'attribute float aOut, aFill;') + 'attribute float aBed; attribute vec2 aFlow; uniform float uFlow; varying float vDeep; varying vec2 vP; uniform float uLevel;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvDeep = uLevel - ' + (flow ? 'aBed' : 'bankAt(aBed, aOut, aFill, position.xz)') + '; vP = aFlow - vec2(0.0, uTime * uFlow); transformed.y = uLevel - 0.02 * step(0.01, uFlow);');
-    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\n' + GLSL + `varying float vDeep; varying vec2 vP;
+    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\n' + (flow ? 'uniform float uTime;' : GLSL + BANK + 'attribute float aOut, aFill;') + (flow ? 'attribute float aRise, aCut; ' : '') + 'varying float vCut; attribute float aBed; attribute vec2 aFlow; uniform float uFlow; varying float vDeep; varying vec2 vP; uniform float uLevel;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nfloat top = ' + (flow ? 'max(uLevel, aRise)' : 'uLevel') + '; vCut = ' + (flow ? 'aCut' : '1.4 - 1.5 * smoothstep(0.3, 0.9, aFill) - aOut') + '; vDeep = top - ' + (flow ? 'aBed' : 'bankAt(aBed, aOut, aFill, position.xz)') + '; vP = aFlow - vec2(0.0, uTime * uFlow); transformed.y = top - 0.02 * step(0.01, uFlow);');
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\n' + GLSL + `varying float vDeep, vCut; varying vec2 vP;
       float wv(vec2 p) { return vnoise(p * 1.6 + uTime * vec2(0.35, 0.2)) * 0.5 + vnoise(p * 3.7 - uTime * vec2(0.3, 0.5)) * 0.3 + vnoise(p * 9.0 + uTime * 0.8) * 0.12; }`)
       .replace('#include <color_fragment>', `
-        if (vDeep < 0.0) discard;
+        if (vDeep < 0.0 || vCut < 0.0) discard;
         vec3 deep = mix(vec3(0.10, 0.17, 0.07), vec3(0.012, 0.055, 0.045), smoothstep(0.1, 1.6, vDeep));
         float lily = 0.0;
         diffuseColor = vec4(deep, clamp(0.25 + 0.72 * (1.0 - exp(-vDeep * 2.2)), 0.0, 1.0) * smoothstep(0.0, 0.05, vDeep));`)
@@ -61,7 +65,7 @@ function waterMaterial(env, uLevel, flow) {
 
 class Look {   // a water's surface and the bank along its shore, drawn while you're near
   constructor(scene, env, w) {
-    this.w = w; this.uLevel = { value: w.level };
+    this.w = w; this.uLevel = { value: w.level }; this.uDone = { value: 0 };
     // Water: a disc a little wider than the pond; what's above the ground's height isn't drawn.
     const { uLevel } = this, SEG = w.seg, cuts = [1.5, 0.7, 0, -0.5, -1, -1.6, -2.4, -3.5, -5, -7.5, -11].filter((c) => -c < w.r * 0.7), m = Math.max(96, Math.round(w.r * 5)), rows = cuts.length, pos = [], bed = [], out = [], idx = [];
     for (const c of cuts) for (let j = 0; j < m; j++) { const a = (j / m) * TAU, r = w.R(a) + c, x = w.x + Math.cos(a) * r, z = w.z + Math.sin(a) * r; pos.push(x, 0, z); bed.push(soil(x, z)); out.push(c); }
@@ -74,24 +78,24 @@ class Look {   // a water's surface and the bank along its shore, drawn while yo
     this.water = new THREE.Mesh(g, mat); this.water.receiveShadow = true; this.water.renderOrder = 2; this.water.frustumCulled = false; scene.add(this.water);
 
     // The bank of drying mud between the linked sandlings, along the shore.
-    const sp = [], sb = [], si = [], W = this.W = [1.2, 0.8, 0.4, 0, -0.4, -0.8, -1.2, -1.6, -2, -2.5, -3.1], B = W.length;
+    const sp = [], sb = [], si = [], W = this.W = [4.6, 3.6, 2.8, 2, 1.5, 1.1, 0.8, 0.4, 0, -0.4, -0.8, -1.2, -1.6, -2, -2.5, -3.1], B = W.length;
     for (let j = 0; j <= SEG; j++) W.forEach((o) => { const a = (j / SEG) * TAU, r = w.R(a) + o, x = w.x + Math.cos(a) * r, z = w.z + Math.sin(a) * r; sp.push(x, 0, z); sb.push(soil(x, z), o); });
     for (let j = 0; j < SEG; j++) for (let k = 0; k < B - 1; k++) { const a = j * B + k; si.push(a, a + 1, a + B, a + 1, a + B + 1, a + B); }
     const sg = new THREE.BufferGeometry(); sg.setAttribute('position', new THREE.Float32BufferAttribute(sp, 3)); sg.setAttribute('aBed', new THREE.Float32BufferAttribute(sb, 2)); this.sf = new THREE.BufferAttribute(new Float32Array(sp.length / 3), 1); sg.setAttribute('aFill', this.sf); sg.setIndex(si);
     sg.setAttribute('normal', new THREE.Float32BufferAttribute(sp.map((_, i) => (i % 3 === 1 ? 1 : 0)), 3));
     const sm = new THREE.MeshStandardMaterial({ roughness: 0.95, transparent: true, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1 });
     sm.onBeforeCompile = (s) => {
-      Object.assign(s.uniforms, U, { uLevel, uDirt: { value: tex.dirt }, uCrack: { value: tex.cracks } });
+      Object.assign(s.uniforms, U, { uLevel, uDirt: { value: tex.dirt }, uCrack: { value: tex.cracks }, uDone: this.uDone });
       s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\n' + GLSL + BANK + 'attribute vec2 aBed; attribute float aFill; varying float vF, vO, vUp; varying vec3 vWP;')
         .replace('#include <begin_vertex>', '#include <begin_vertex>\nvF = aFill; vO = aBed.y; transformed.y = bankAt(aBed.x, vO, aFill, position.xz); vUp = transformed.y - aBed.x; transformed.y += 0.012; vWP = transformed;');
-      s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\n' + GLSL + 'uniform sampler2D uDirt, uCrack; uniform float uLevel; varying float vF, vO, vUp; varying vec3 vWP; float gH, gWet;')
+      s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\n' + GLSL + 'uniform sampler2D uDirt, uCrack; uniform float uLevel, uDone; varying float vF, vO, vUp; varying vec3 vWP; float gH, gWet;')
         .replace('#include <color_fragment>', `
           { vec2 p = vWP.xz; float n = vnoise(p * 1.7) * 0.6 + vnoise(p * 5.0) * 0.4, up = vWP.y - uLevel;
             vec4 d = texture2D(uDirt, p * 0.36), c = texture2D(uCrack, p * 0.8 + n * 0.04); c.rgb = mix(c.rgb * vec3(0.72, 0.68, 0.62), d.rgb, 0.3);
             gWet = 1.0 - smoothstep(-0.02, 0.09, up + (n - 0.5) * 0.06);                      // dark and shining at the water's edge, pale and cracked above it
             vec4 m = mix(vec4(d.rgb * 0.8, d.a), c, smoothstep(0.45, 0.95, vF) * (1.0 - gWet) * 0.9);
             gH = m.a; diffuseColor.rgb = m.rgb * (1.0 - 0.5 * gWet);
-            diffuseColor.a = smoothstep(0.03, 0.09, vUp + (n - 0.5) * 0.05) * (1.0 - smoothstep(0.55, 1.05, vO + (n - 0.5) * 0.5)) * (1.0 - smoothstep(0.5, 0.9, dryOf(landAt(p), 0.0)));
+            diffuseColor.a = smoothstep(0.03, 0.09, vUp + (n - 0.5) * 0.05) * (1.0 - smoothstep(0.55, 1.05, vO + (n - 0.5) * 0.5) * smoothstep(0.3, 0.12, vUp)) * (1.0 - uDone * smoothstep(0.5, 0.9, dryOf(landAt(p), 0.0)));
             if (diffuseColor.a < 0.04) discard; }`)
         .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 0.3, gWet * 0.85);')
         .replace('#include <normal_fragment_maps>', `{ vec3 P = -vViewPosition, dx = dFdx(P), dy = dFdy(P), n = normalize(cross(dx, dy)); if (dot(n, (viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz) < 0.0) n = -n;
@@ -111,7 +115,7 @@ class Look {   // a water's surface and the bank along its shore, drawn while yo
     this.far = new THREE.Mesh(tg, tm); this.far.renderOrder = 1; this.far.frustumCulled = false; scene.add(this.far);
   }
   update() {
-    const w = this.w; this.uLevel.value = w.level; if (this.far) this.far.material.uniforms.uGreen.value = 1 - ss(10, 40, w.front); this.water.visible = w.level > -3.35; this.skin.visible = w.sealed > 0 && w.t < 90 * w.slow;
+    const w = this.w; this.uLevel.value = w.level; if (this.far) this.far.material.uniforms.uGreen.value = 1 - ss(10, 40, w.front); this.water.visible = w.level > -3.35; this.uDone.value = ss(3, 12, w.t); this.skin.visible = w.sealed > 0 && (w.t < 90 * w.slow || w.rv.some((r) => !r.done));   // (it goes on holding back a river that still runs)
     if (!w.dirty && !this.fresh) return; this.fresh = w.dirty = false;
     for (let j = 0; j <= w.seg; j++) { const f = fillAt(w, j / w.seg * TAU), B = this.W.length; this.sf.array.fill(f, j * B, j * B + B); }
     for (let j = 0; j < this.m; j++) { const f = fillAt(w, j / this.m * TAU); for (let i = 0; i < this.rows; i++) this.wf.array[i * this.m + j] = f; }
@@ -122,17 +126,23 @@ class Look {   // a water's surface and the bank along its shore, drawn while yo
 
 class RiverLook {   // a river's surface: a ribbon along its course
   constructor(scene, env, r) {
-    this.w = r; this.uLevel = { value: r.level }; const pos = [], bed = [], flow = [], idx = [], C = 9, line = r.line, pts = []; let run = 0;
+    this.w = r; this.uLevel = { value: r.level }; const pos = [], bed = [], flow = [], idx = [], C = 9, line = r.line, pts = [], ends = this.ends = []; let run = 0;
     for (let i = 1; i < line.length; i++) { const [a, b] = line[i - 1], [c, d] = line[i], n = Math.round(Math.hypot(c - a, d - b) / 3.4); for (let k = 0; k < n; k++) pts.push([a + (c - a) * k / n, b + (d - b) * k / n]); } pts.push(line[line.length - 1]);
     pts.forEach(([x, z], i) => {
       const p = pts[Math.max(0, i - 3)], q = pts[Math.min(pts.length - 1, i + 3)], l = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1, nx = (q[1] - p[1]) / l, nz = -(q[0] - p[0]) / l; if (i) run += Math.hypot(x - pts[i - 1][0], z - pts[i - 1][1]);
-      for (let c = 0; c < C; c++) { const o = (c / (C - 1) * 2 - 1) * (r.half + 2.4), u = x + nx * o, v = z + nz * o; pos.push(u, 0, v); bed.push(Math.min(r.from.rim(u, v), r.to.rim(u, v)) < -1.2 ? 9 : soil(u, v)); flow.push(o * 1.3, run * 0.55); }
+      for (let c = 0; c < C; c++) { const o = (c / (C - 1) * 2 - 1) * (r.half + 2.4), u = x + nx * o, v = z + nz * o; pos.push(u, 0, v); { const i = bed.length, a = r.from.rim(u, v), b = r.to.rim(u, v), w = a < b ? r.from : r.to, o = Math.min(a, b); if (o < 16) ends.push([i, w, o, Math.atan2(v - w.z, u - w.x)]); } bed.push(soil(u, v)); flow.push(o * 1.3, run * 0.55); }
       if (i) for (let c = 0; c < C - 1; c++) { const a = (i - 1) * C + c; idx.push(a, a + 1, a + C, a + 1, a + C + 1, a + C); }
     });
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(pos.map((_, i) => (i % 3 === 1 ? 1 : 0)), 3)); g.setAttribute('aBed', new THREE.Float32BufferAttribute(bed, 1)); g.setAttribute('aFlow', new THREE.Float32BufferAttribute(flow, 2)); g.setIndex(idx);
+    g.setAttribute('aRise', this.rise = new THREE.BufferAttribute(new Float32Array(bed.length).fill(-99), 1)); g.setAttribute('aCut', this.cut = new THREE.BufferAttribute(new Float32Array(bed.length).fill(9), 1));
     const m = waterMaterial(env, this.uLevel, 0.9); m.side = THREE.DoubleSide; this.water = new THREE.Mesh(g, m); this.water.receiveShadow = true; this.water.renderOrder = 2; this.water.frustumCulled = false; scene.add(this.water);
   }
-  update() { this.uLevel.value = this.w.level; this.water.visible = this.w.level > -2.5; }
+  update() {
+    const r = this.w, { from: a, to: b } = r, now = a.sealed * 7 + b.sealed * 13 + a.level + b.level * 3; this.uLevel.value = r.level; this.water.visible = r.level > -2.5 || !a.done || !b.done;
+    if (Math.abs(now - this.was) < 0.004) return; this.was = now;
+    for (const [i, w, o, t] of this.ends) { const f = fillAt(w, t); this.cut.array[i] = o - cutAt(f); this.rise.array[i] = tongue(w, o, f); }
+    this.cut.needsUpdate = this.rise.needsUpdate = true;
+  }
   drop(scene) { scene.remove(this.water); this.water.geometry.dispose(); this.water.material.dispose(); }
 }
 
@@ -188,8 +198,15 @@ export class Waters {
 
 // How far the water's surface is above the ground here.
 export const waterLift = (x, z) => {
-  const g = groundAt(x, z), rd = rimDist(x, z), w = rimWater, top = rd < 0 ? Math.max(g, w.level) : g; if (!w || w.river || !w.fill || rd > 1.1 || rd < -3.2) return top - g;
-  return Math.max(top, bankAt(soil(x, z), rd, fillAt(w, Math.atan2(z - w.z, x - w.x)))) - g;   // (or the bank's top)
+  const g = groundAt(x, z), rd = rimDist(x, z), r = rd < 0 && rimWater.river ? rimWater : null; let top = g, bank = g, lake = false; if (rd > 4.6) return 0;
+  for (const w of watersAt(x, z)) {
+    if (Math.hypot(x - w.x, z - w.z) - w.max > 16) continue;
+    const o = w.rim(x, z); if (o > 16) continue; const f = fillAt(w, Math.atan2(z - w.z, x - w.x));
+    if (o < 0 || (r && o < cutAt(f))) { if (o < cutAt(f) || !r) { lake = true; top = Math.max(top, w.level); } } else if (r) top = Math.max(top, tongue(w, o, f));
+    if (f && o < 4.6 && o > -3.2) { const b = bankAt(soil(x, z), o, f); bank = Math.max(bank, g + Math.max(0, b - g) * (1 - ss(3, 12, w.t) * ss(0.5, 0.9, dryAt(x, z)))); }   // (or the bank's top)
+  }
+  if (r && !lake) top = Math.max(top, r.level);
+  return Math.max(top, bank) - g;
 };
 // The others don't care to get wet: they turn aside before the water, and only swim a river (ford) when you have crossed it.
 const EDGE = 0.15, bank = { rd: 99, x: 0, z: 0 };

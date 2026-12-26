@@ -137,7 +137,8 @@ const X = (i) => (i + 0.5) * CELL;
 function margin(ws, x, z, e, rd, rw) {
   let m = LO; for (const w of ws) { const d = Math.hypot(x - w.x, z - w.z) - w.max; if (w.front - d - 3 - e < m) continue; m = Math.max(m, w.front - Math.max(0, w.rim(x, z) + 5) - e); }
   // A river that has run dry spreads a little of its own; one that still flows, or a lake that isn't sealed, keeps its banks green.
-  if (rw) { if (rw.done) { if (rw.river && rw.front > 0) m = Math.max(m, rw.front - Math.max(0, rd + 5) - e * 0.5); } else m = Math.min(m, rd - 8 + e * 0.3); }
+  if (rw) { if (rw.done) { if (rw.river) { if (rw.front > 0) m = Math.max(m, rw.front - Math.max(0, rd + 5) - e * 0.5); for (const q of [rw.from, rw.to]) if (!q.done) m = Math.min(m, q.rim(x, z) * 6 - 6); } }   // (its sand stops at the edge of a lake that's still full)
+    else m = Math.min(m, rd - 8 + e * 0.3); }
   return Math.max(LO, Math.min(m, LO + SPAN));
 }
 // The same, roughly, for places outside the window: is it desert there?
