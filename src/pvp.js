@@ -106,7 +106,7 @@ export class PvP {
   take(id, n, yaw, kick, hx, hz, text) {
     const P = this.player, pw = P.worm, f = this.foe(id);
     if (!pw || P.stage !== 'worm' || P.dead) return;
-    n *= P.maxHp / 100 * (P.scarArmor ? P.scarArmor() : 1);   // as with wild worms: a hit costs the same share of anyone's health
+    n *= P.maxHp / P.tk('hardy') / 100 * P.tk('hide');   // as with wild worms: a hit costs the same share of anyone's health, less for Hardy or Thick hide
     P.hp -= n;
     P.kickX = (P.kickX || 0) + Math.sin(yaw) * kick; P.kickZ = (P.kickZ || 0) + Math.cos(yaw) * kick;
     P.shake = Math.max(P.shake || 0, Math.min(1.5, 0.9 + (n / P.maxHp) * 3)); P.hitFrom = { x: hx, z: hz, t: 1.3 };

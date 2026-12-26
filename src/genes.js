@@ -32,7 +32,7 @@ export const TRAITS = {
   hardy:    { name: 'Hardy',       text: '+10% health',                    k: 1.10, color: '#58c05a', icon: 'heart' },
   swift:    { name: 'Swift',       text: '+10% speed',                     k: 1.10, color: '#43a8e8', icon: 'bolt' },
   glutton:  { name: 'Glutton',     text: '+15% growth rate',               k: 1.15, color: '#e8b43a', icon: 'grow' },
-  hide:     { name: 'Thick hide',  text: '−15% damage from people',        k: 0.85, color: '#9a7a5a', icon: 'shield' },
+  hide:     { name: 'Thick hide',  text: '−15% damage from people and worms', k: 0.85, color: '#9a7a5a', icon: 'shield' },
   healer:   { name: 'Quick healer', text: '+50% healing',                  k: 1.50, color: '#e872b0', icon: 'cross' },
   tireless: { name: 'Tireless',    text: '+20% stamina',                   k: 1.20, color: '#9a7af0', icon: 'wind' },
 };

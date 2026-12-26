@@ -1377,7 +1377,7 @@ export class Rivals {
   hurtPlayer(n, yaw, kick, text) {
     const P = this.player;
     if (this.current && this.current.trapped) return;   // stuck in a pit: it can't strike
-    n *= P.maxHp / 100 * (P.scarArmor ? P.scarArmor() : 1);   // rival fights stay as hard as before: hits scale with your health
+    n *= P.maxHp / P.tk('hardy') / 100 * P.tk('hide');   // a share of your health at any level; Hardy's extra health is on top, Thick hide (and 11+ scars) softens it (user, 2026-12-26)
     P.hp -= n;
     const from = this.current || this.engaged;
     this.logHit(from, n);
