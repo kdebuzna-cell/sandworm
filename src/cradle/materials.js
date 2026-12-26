@@ -9,14 +9,16 @@ const THIN = THREE.ShaderChunk.lights_physical_pars_fragment.replace('float dotN
   'float nl = dot( geometryNormal, directLight.direction ); float dotNL = max( saturate( nl ), saturate( -nl ) * 0.7 );')
   .replace('reflectedLight.directSpecular += irradiance *', 'reflectedLight.directSpecular += saturate( nl ) * directLight.color * 0.5 *');
 
-// Leaves and branches between the camera and you melt away.
-const CLEAR = `
+// Whatever stands between the camera and you melts away: trees always, the rest (rocks, ferns, flowers) only when you're the worm.
+// As a sandling you see those whole, but for a leaf right against the lens.
+const CLEAR = (tree) => `
   { vec3 ab = uYou - cameraPosition; float t = clamp(dot(vWP - cameraPosition, ab) / dot(ab, ab), 0.0, 1.0), L = length(ab);
     float off = length(vWP - cameraPosition - ab * t), r = L * mix(0.16, 0.13, t) + 0.12;
     float keep = max(smoothstep(r * 0.72, r, off), smoothstep(0.93, 1.0, t)) * smoothstep(0.25, 0.9, distance(vWP, cameraPosition));
+    ${tree ? '' : 'keep = max(keep, uSolid * smoothstep(0.12, 0.35, distance(vWP, cameraPosition)));'}
     if (keep < 0.99 && keep <= fract(52.9829189 * fract(dot(floor(gl_FragCoord.xy), vec2(0.06711056, 0.00583715))))) discard; }`;
 
-const VARS = 'varying float vDry; varying vec3 vWP;\n';
+const VARS = 'varying float vDry; varying vec3 vWP; uniform float uSolid;\n';
 function patch(m, key, vert, frag, thin) {
   m.onBeforeCompile = (s) => {
     Object.assign(s.uniforms, U, m.userData.u || {});
@@ -59,8 +61,8 @@ const GLOWS = {
 };
 
 // A plant. sway: how far the wind bends it; wilt: how much it sinks as it dies; shed: leaf cards drop one by one.
-export function living({ map = null, sway = 0.02, wilt = 0, shed = false, rough = 0.6, clear = true, glow = '' }) {
-  const key = [sway, wilt, shed, clear, !!map, glow].join();
+export function living({ map = null, sway = 0.02, wilt = 0, shed = false, rough = 0.6, tree = false, glow = '' }) {
+  const key = [sway, wilt, shed, tree, !!map, glow].join();
   const vert = {
     pars: (shed ? 'attribute float aR;\n' : '') + (glow ? 'varying vec4 vGl; varying vec3 vHue;\n' : ''),
     main: (glow ? 'vGl = vec4(0.0); vHue = vec3(0.0); if (uNight > 0.0) { float al = 1.0 - smoothstep(0.05, 0.45, vDry); vGl = vec4(grove(org.xz) * al, touched(org.xz) * al, position.y, rnd0); vHue = glowHue(org.xz); }\n' : '') + `float hgt = max(position.y, 0.0);
@@ -73,7 +75,7 @@ export function living({ map = null, sway = 0.02, wilt = 0, shed = false, rough 
       ${shed ? 'if (vDry * 1.12 > 0.12 + aR) transformed = vec3(0.0);' : ''}`,
   };
   const m = patch(new THREE.MeshStandardMaterial({ map, alphaTest: map ? 0.42 : 0, vertexColors: true, side: THREE.DoubleSide, roughness: rough, metalness: 0 }), 'live' + key, vert, {
-    start: (clear ? CLEAR : '') + (shed ? 'if (abs(dot(normalize(cross(dFdx(vWP), dFdy(vWP))), normalize(cameraPosition - vWP))) < 0.2) discard;' : ''),
+    start: CLEAR(tree) + (shed ? 'if (abs(dot(normalize(cross(dFdx(vWP), dFdy(vWP))), normalize(cameraPosition - vWP))) < 0.2) discard;' : ''),
     color: `{ float l = dot(diffuseColor.rgb, vec3(0.3, 0.6, 0.1)); vec3 g = diffuseColor.rgb;
       g = mix(g, vec3(1.0, 0.62, 0.12) * l * 2.0, smoothstep(0.06, 0.4, vDry));
       g = mix(g, vec3(0.62, 0.32, 0.13) * l * 1.7, smoothstep(0.4, 0.75, vDry));
@@ -92,12 +94,12 @@ const TRI = `
     vec3 g = sign(d) * (dFdx(h) * a + dFdy(h) * b); return normalize(max(abs(d), 1e-12) * n - k * g); }
   float gHgt;`;
 // Rock, bark and old stone, with moss where it's flat or damp and sand settling on it later.
-export function mossy({ tile = tex.rock, scale = 0.4, moss = 0.5, bump = 0.05, uv = false, tint = '#ffffff', clear = true, sway = 0, dryTint = '1.3' }) {
+export function mossy({ tile = tex.rock, scale = 0.4, moss = 0.5, bump = 0.05, uv = false, tint = '#ffffff', tree = false, sway = 0, dryTint = '1.3' }) {
   const m = new THREE.MeshStandardMaterial({ color: tint, vertexColors: true, roughness: 0.92, metalness: 0 });
   m.userData.u = { uTile: { value: tile }, uMoss: { value: tex.moss }, uSand: { value: tex.sand } };
   if (uv) m.defines = { ...m.defines, USE_UV: '' };
-  return patch(m, ['mossy', scale, moss, bump, uv, clear, sway, dryTint].join(), { main: sway ? `transformed.xz += sin(uTime * 1.3 + org.x * 0.21 + org.z * 0.17) * ${sway.toFixed(4)} * max(position.y, 0.0);` : '' }, {
-    pars: TRI, start: clear ? CLEAR : '',
+  return patch(m, ['mossy', scale, moss, bump, uv, tree, sway, dryTint].join(), { main: sway ? `transformed.xz += sin(uTime * 1.3 + org.x * 0.21 + org.z * 0.17) * ${sway.toFixed(4)} * max(position.y, 0.0);` : '' }, {
+    pars: TRI, start: CLEAR(tree),
     color: `{ vec3 wn = normalize(inverseTransformDirection(normalize(vNormal), viewMatrix));
       vec4 r = ${uv ? 'texture2D(uTile, vUv)' : `tri(uTile, vWP * ${scale.toFixed(3)}, wn)`};
       vec4 ms = tri(uMoss, vWP * 0.55, wn);
@@ -118,7 +120,7 @@ export function mossy({ tile = tex.rock, scale = 0.4, moss = 0.5, bump = 0.05, u
 export function cragRock() {
   const m = new THREE.MeshStandardMaterial({ roughness: 0.94, metalness: 0 }); m.userData.u = { uTile: { value: tex.rock }, uMoss: { value: tex.moss }, uSand: { value: tex.sand } };
   return patch(m, 'crag', { pars: 'varying float vH;\n', main: 'vH = position.y;' }, {
-    pars: TRI + 'varying float vH;', start: CLEAR,
+    pars: TRI + 'varying float vH;', start: CLEAR(false),
     color: `{ vec3 wn = normalize(inverseTransformDirection(normalize(vNormal), viewMatrix)), p = vWP;
       float steep = smoothstep(0.25, 0.6, 1.0 - abs(wn.y)), sy = p.y / 0.8 + 1.5 * vnoise(p.xz / 9.0) + 0.5 * vnoise(p.xz / 2.4), fs = fract(sy);
       float layer = vnoise(vec2(floor(sy) * 1.7, 4.3)), band = 0.5 + 0.5 * sin(p.y * 1.1 + vnoise(p.xz * 0.05) * 6.0), n = vnoise(p.xz * 0.9 + p.y * 0.7);

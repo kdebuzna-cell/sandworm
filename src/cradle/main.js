@@ -292,7 +292,7 @@ function aim(dt) {
   at.set(you.x, you.y + (big ? girth(you.len) * 0.8 * (you.split ? 1 - you.split : 1) : you.binding && you.binding.body ? 0.28 + girth(you.binding.len) * 0.8 * clamp(1 - you.binding.from, 0, 1) : 0.28) + rig.dist * 0.06, you.z); 
   const c = Math.cos(rig.pitch); cam.set(at.x + Math.sin(rig.yaw) * c * rig.dist, at.y + Math.sin(rig.pitch) * rig.dist, at.z + Math.cos(rig.yaw) * c * rig.dist);
   cam.y = Math.max(cam.y, groundAt(cam.x, cam.z) + waterLift(cam.x, cam.z) + 0.32);
-  camera.position.lerp(cam, dt > 0.5 ? 1 : Math.min(1, dt * 16)); camera.lookAt(at); if (shake > 0.01) { camera.rotation.x += rnd(-1, 1) * shake * 0.02; camera.rotation.z += rnd(-1, 1) * shake * 0.02; } U.uYou.value.set(you.x, you.y + 0.15, you.z);
+  camera.position.lerp(cam, dt > 0.5 ? 1 : Math.min(1, dt * 16)); camera.lookAt(at); if (shake > 0.01) { camera.rotation.x += rnd(-1, 1) * shake * 0.02; camera.rotation.z += rnd(-1, 1) * shake * 0.02; } U.uYou.value.set(you.x, you.y + 0.15, you.z); U.uSolid.value += ((big && you.split == null) || you.binding ? -1 : 1) * Math.min(1, dt * 1.5); U.uSolid.value = clamp(U.uSolid.value, 0, 1);
 }
 
 // ---------- sound: birds and lapping water, fading to wind ----------

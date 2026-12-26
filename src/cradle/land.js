@@ -138,7 +138,7 @@ let F = make(), G = make();
 const data = new Uint8Array(N * N * 4);
 export const map = new THREE.DataTexture(data, N, N, THREE.RGBAFormat);
 map.magFilter = map.minFilter = THREE.LinearFilter;
-export const U = { uMap: { value: map }, uWin: { value: new THREE.Vector2() }, uTime: { value: 0 }, uYou: { value: new THREE.Vector3() }, uNight: { value: 0 }, uLit: { value: 1 }, uTouch: { value: null } };   // (the last three: sky.js)
+export const U = { uMap: { value: map }, uWin: { value: new THREE.Vector2() }, uTime: { value: 0 }, uYou: { value: new THREE.Vector3() }, uNight: { value: 0 }, uLit: { value: 1 }, uTouch: { value: null }, uSolid: { value: 1 } };   // (uNight, uLit, uTouch: sky.js; uSolid: 1 as a sandling, 0 as the worm)
 const X = (i) => (i + 0.5) * CELL;
 // Between sealed waters the land dries too, so their deserts grow together: wherever the two nearest waters are both sealed, once the dryness has crept that far (w.far) from each. With every water sealed that's everywhere.
 export function joined(x, z) {

@@ -185,16 +185,16 @@ export class Jungle {
   }
   shapes() {
     const live = (o) => living(o), S = this.S = {};
-    const crown = live({ map: T.canopy, sway: 0.004, shed: true, rough: 0.55 }), red = live({ glow: 'crown', map: T.maple, sway: 0.004, shed: true, rough: 0.6 }), grass = live({ glow: 'tips', sway: 0.07, wilt: 0.5, rough: 0.55 }), fernM = live({ glow: 'fern', map: T.fern, sway: 0.03, wilt: 0.75 });
-    S.bark = mossy({ tile: T.bark, uv: true, moss: 0.36, bump: 0.045, tint: '#efe2cd' });
+    const crown = live({ tree: true, map: T.canopy, sway: 0.004, shed: true, rough: 0.55 }), red = live({ tree: true, glow: 'crown', map: T.maple, sway: 0.004, shed: true, rough: 0.6 }), grass = live({ glow: 'tips', sway: 0.07, wilt: 0.5, rough: 0.55 }), fernM = live({ glow: 'fern', map: T.fern, sway: 0.03, wilt: 0.75 });
+    S.bark = mossy({ tree: true, tile: T.bark, uv: true, moss: 0.36, bump: 0.045, tint: '#efe2cd' });
     S.trees = {
       tall: { v: some(3, () => tree({ h: rr(21, 27), r: rr(0.55, 0.8), lean: 2, crown: 5.6, puffs: 9, size: 2.1, bare: 0.5, roots: 7 })), mat: crown, cols: ['#3f7a24', '#4d8a2a', '#5f9630', '#356f2a'], wide: 1.25 },
       gold: { v: some(2, () => tree({ h: rr(16, 20), r: rr(0.38, 0.5), lean: 1.6, crown: 4.4, puffs: 9, size: 1.7, bare: 0.36, roots: 5 })), mat: crown, cols: ['#d99a18', '#e0ad24', '#c97f14', '#a9a02a'], wide: 0.8 },
       red: { v: some(2, () => tree({ h: rr(8, 10.5), r: rr(0.2, 0.27), lean: 1.5, crown: 3.1, puffs: 8, size: 1.15, bare: 0.28, roots: 4 })), mat: red, cols: ['#b3203a', '#c4322e', '#a51c48', '#d1552a'], wide: 0.42 },
       small: { v: some(2, () => tree({ h: rr(7, 10), r: rr(0.16, 0.24), lean: 1.8, crown: 2.7, puffs: 8, size: 1.25, bare: 0.3, roots: 4 })), mat: crown, cols: cGreens, wide: 0.36 },
     };
-    S.vines = { g: some(3, vine), m: live({ glow: 'drip', map: T.ivy, sway: 0.02, shed: true }) };
-    S.cane = some(3, bambooCane); S.caneM = live({ sway: 0.012, rough: 0.35 }); S.caneL = live({ map: T.bamboo, sway: 0.012, shed: true });
+    S.vines = { g: some(3, vine), m: live({ tree: true, glow: 'drip', map: T.ivy, sway: 0.02, shed: true }) };
+    S.cane = some(3, bambooCane); S.caneM = live({ tree: true, sway: 0.012, rough: 0.35 }); S.caneL = live({ tree: true, map: T.bamboo, sway: 0.012, shed: true });
     S.rocks = { g: [1, 2, 3, 4].map((s) => rockGeo(s * 3.7, rr(0.62, 0.95))), m: mossy({ scale: 0.36, moss: 0.5, bump: 0.11 }) };
     S.crags = { g: [1, 2, 3, 4, 5].map(cragGeo), m: cragRock() };
     S.pebbles = { g: [rockGeo(21, 0.6, 1), rockGeo(23, 0.55, 1)], m: mossy({ scale: 1.6, moss: 0.24, bump: 0.02 }) };
