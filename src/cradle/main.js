@@ -443,7 +443,7 @@ export function step(dt, draw = true) {
   U.uTime.value += dt; critterTime.value = U.uTime.value; frame++;
   steer(dt); if (you.binding) bind(dt); else if (you.wake != null) wake(dt); if (you.split != null) comeApart(dt);
   if (you.kind === 'sand' && pond.work(you.x, you.z, dt * 1.6)) you.ph += dt * 6;
-  pond.update(dt, you); you.family = partsOf(you.mass); friends.update(dt, you, walk); grow(slack); jungle.fall(dt, (b, dx, dz) => { if (b.kind !== 'rock') for (let i = 0; i < (b.kind === 'cane' ? 2 : 8); i++) { const k = Math.random() * b.tall; puffs.add(b.x + dx * k, groundAt(b.x + dx * k, b.z + dz * k) + 0.3, b.z + dz * k, rnd(-1.5, 1.5), rnd(0.4, 1.6), rnd(-1.5, 1.5), rnd(0.8, 2), rnd(1, 2)); } if (b.kind === 'tree') sound.thud(0.4); }); jungle.sink(dt); puffs.step(dt, renderer.domElement.height);
+  pond.update(dt, you); you.family = partsOf(you.mass); friends.update(dt, you, walk); grow(slack); jungle.reclaim(dt, you.x, you.z, (b) => puffs.burst(b.x, b.z, clamp(b.r * 2, 0.4, 2.5), b.kind === 'cane' ? 1 : 6)); jungle.fall(dt, (b, dx, dz) => { if (b.kind !== 'rock') for (let i = 0; i < (b.kind === 'cane' ? 2 : 8); i++) { const k = Math.random() * b.tall; puffs.add(b.x + dx * k, groundAt(b.x + dx * k, b.z + dz * k) + 0.3, b.z + dz * k, rnd(-1.5, 1.5), rnd(0.4, 1.6), rnd(-1.5, 1.5), rnd(0.8, 2), rnd(1, 2)); } if (b.kind === 'tree') sound.thud(0.4); }); jungle.sink(dt); puffs.step(dt, renderer.domElement.height);
   dryness += (dryRound() - dryness) * Math.min(1, dt * 0.5); const dry = dryness, lift = waterLift(you.x, you.z); groundM.userData.u.uLevel.value = pond.near.level;
   if ((saveT -= dt) < 0) { saveT = 10; save(); }
   drawJoins(1); if ((mapT += dt) > (mapOn ? 1 : 5)) { mapT = 0; drawMap(); } if (mapOn || frame % 3 === 0) drawYou();

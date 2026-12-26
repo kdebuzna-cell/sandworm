@@ -4,7 +4,7 @@ import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometr
 import * as T from './textures.js';
 import { rand, rr, reseed } from './textures.js';
 import { living, mossy } from './materials.js';
-import { START, TAU, waters, WATER, dune, soil, noise, rimDist, trailDist, sand0At, addShade, shades, seeded, ss } from './land.js';
+import { START, TAU, waters, WATER, dune, soil, noise, rimDist, trailDist, sand0At, addShade, shades, seeded, ss, isDesert, deadly } from './land.js';
 
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
 
@@ -152,7 +152,7 @@ const tag = (o) => o.x.toFixed(1) + ',' + o.z.toFixed(1), fm = new THREE.Matrix4
 const spotId = (x, z) => (Math.floor(x / 2) + 8192) * 16384 + Math.floor(z / 2) + 8192;   // the 2 m square a buried plant stood in
 export class Jungle {
   constructor(scene) {
-    this.scene = scene; this.sunk = new Set(); this.big = new Map(); this.small = new Map(); this.queue = []; this.meshes = new Set(); this.blockCells = new Map(); this.felled = new Set(); this.falling = []; this.buried = new Set(); this.sinking = [];
+    this.scene = scene; this.sunk = new Set(); this.big = new Map(); this.small = new Map(); this.queue = []; this.meshes = new Set(); this.blockCells = new Map(); this.felled = new Set(); this.falling = []; this.pause = 0; this.buried = new Set(); this.sinking = [];
     reseed(77); this.shapes();
   }
   shapes() {
@@ -196,10 +196,10 @@ export class Jungle {
     for (let v = 0; v < geos.length; v++) {
       const l = spots.filter((s, i) => (s.v ?? i) % geos.length === v); if (!l.length) continue;
       const im = new THREE.InstancedMesh(geos[v], mat.m || mat, l.length);
-      l.forEach((s, i) => { dummy.position.set(s.x, s.y ?? soil(s.x, s.z) - 0.02, s.z); dummy.rotation.set(s.rx || 0, s.yaw ?? rand() * TAU, s.rz || 0); dummy.scale.set(s.s, s.s * (s.h || 1), s.s); dummy.updateMatrix(); im.setMatrixAt(i, dummy.matrix); if (s.b) s.b.parts.push({ im, i, m: dummy.matrix.clone() }); im.setColorAt(i, tint.set(s.c || '#ffffff').multiplyScalar(s.k || 1)); });
+      l.forEach((s, i) => { dummy.position.set(s.x, s.y ?? soil(s.x, s.z) - 0.02, s.z); dummy.rotation.set(s.rx || 0, s.yaw ?? rand() * TAU, s.rz || 0); dummy.scale.set(s.s, s.s * (s.h || 1), s.s); dummy.updateMatrix(); im.setMatrixAt(i, dummy.matrix); if (s.b) { const p = { im, i, m: dummy.matrix.clone() }; s.b.parts.push(p); (im.userData.own || (im.userData.own = []))[i] = p; } im.setColorAt(i, tint.set(s.c || '#ffffff').multiplyScalar(s.k || 1)); });
       if (mat.depth) im.customDepthMaterial = mat.depth;
       im.castShadow = cast; im.receiveShadow = true; im.computeBoundingSphere(); if (!geos[v].boundingBox) geos[v].computeBoundingBox(); im.visible = false;
-      im.userData = { far, full: l.length, thin, c: im.boundingSphere.center.clone(), r: im.boundingSphere.radius };
+      im.userData = { own: im.userData.own, far, full: l.length, thin, c: im.boundingSphere.center.clone(), r: im.boundingSphere.radius };
       this.scene.add(im); cell.meshes.push(im); this.meshes.add(im);
     }
   }
@@ -223,15 +223,16 @@ export class Jungle {
       if (rand() > p.o(2.6, 6.5) * (Math.hypot(x - START.x, z - START.z) < START.r + 2 ? 0 : 1) * (0.35 + 0.65 * ss(4, 34, p.rd)) * 0.75 || trees.some((t) => Math.hypot(t.x - x, t.z - z) < 5.4)) continue;
       const g = patchy(x, z, 0.018, 1, 0.45, 0.7), kind = q < 0.36 ? 'tall' : q < 0.36 + 0.34 * g ? 'gold' : q < 0.68 && patchy(x, z, 0.03, 2, 0.5, 0.7) > 0.3 ? 'red' : 'small', K = S.trees[kind];
       const t = { x, z, y: soil(x, z) - 0.02, kind, v: (rand() * K.v.length) | 0, s: rr(0.82, 1.2), yaw: rand() * TAU, leaf: pick(K.cols), k: rr(0.85, 1.15) };
-      trees.push(t); t.b = { x, z, r: K.wide * t.s, kind: 'tree', tall: 14 * t.s, parts: [] }; if (this.felled.has(tag(t))) t.gone = true; else blocks.push(t.b); shade.push([x, z, 5, 0.35]);
+      trees.push(t); t.b = { x, z, r: K.wide * t.s, kind: 'tree', tall: 14 * t.s, parts: [] }; t.gone = this.felled.has(tag(t)); shade.push([x, z, 5, 0.35]);
     }
+    for (let i = 0; i < trees.length; i++) { const t = trees[i]; if (i % 12 === 11) yield; if (!t.gone && !(t.gone = swallowed(t.x, t.z))) blocks.push(t.b); }
     yield;
     for (const [k, K] of Object.entries(S.trees)) { const l = trees.filter((t) => t.kind === k && !t.gone); this.plant(cell, K.v.map((v) => v[0]), S.bark, l.map((t) => ({ ...t, k: 1 })), all); this.plant(cell, K.v.map((v) => v[1]), K.mat, l.map((t) => ({ ...t, c: t.leaf })), all); }
-    next(); this.plant(cell, S.vines.g, S.vines.m, trees.filter((t) => t.kind === 'tall').flatMap((t) => some(5, () => { const a = rand() * TAU, r = rr(1.2, 4.6); return { x: t.x + Math.cos(a) * r, z: t.z + Math.sin(a) * r, y: t.y + rr(10, 14.5) * t.s, s: rr(1, 1.5), c: pick(cGreens), k: 0.9 }; })), { far: 130 });
+    next(); this.plant(cell, S.vines.g, S.vines.m, trees.filter((t) => t.kind === 'tall').flatMap((t) => some(5, () => { const a = rand() * TAU, r = rr(1.2, 4.6); return { x: t.x + Math.cos(a) * r, z: t.z + Math.sin(a) * r, y: t.y + rr(10, 14.5) * t.s, s: rr(1, 1.5), c: pick(cGreens), k: 0.9, gone: t.gone }; })).filter((v) => !v.gone), { far: 130 });
     yield; next();
     const canes = [], groves = ci === -1 && cj === 0 ? [[-19, 9], [-24, 25]] : ci === 0 && cj === 0 ? [[24, 20]] : some(rand() < 0.55 ? 1 : rand() < 0.4 ? 2 : 0, () => [x0 + rr(8, BIG - 8), z0 + rr(8, BIG - 8)]);
     for (const [gx, gz] of groves) for (let i = 0; i < 46; i++) { const a = rand() * TAU, r = Math.sqrt(rand()) * 6.5, x = gx + Math.cos(a) * r, z = gz + Math.sin(a) * r; if (this.spot(x, z).o(1.4, 1.5) < 0.5 || canes.some((c) => Math.hypot(c.x - x, c.z - z) < 0.42)) continue; const c = { x, z, s: rr(0.75, 1.35), yaw: rand() * TAU, v: canes.length % 3 }; c.b = { x, z, r: 0.12 * c.s, kind: 'cane', tall: 8, parts: [] }; canes.push(c); }
-    for (let i = canes.length; i--;) if (this.felled.has(tag(canes[i]))) canes.splice(i, 1);
+    for (let i = canes.length; i--;) if (this.felled.has(tag(canes[i])) || swallowed(canes[i].x, canes[i].z)) canes.splice(i, 1);
     this.plant(cell, S.cane.map((c) => c[0]), S.caneM, canes.map((c) => ({ ...c, c: pick(['#6f9a3c', '#86a544', '#5d8a3a']) })), { far: 170, thin: false }); this.plant(cell, S.cane.map((c) => c[1]), S.caneL, canes.map((c) => ({ ...c, c: '#7ea93a' })), { far: 170, thin: false });
     for (const c of canes) { blocks.push(c.b); shade.push([c.x, c.z, 1.6, 0.16]); }
     yield; next();
@@ -273,29 +274,49 @@ export class Jungle {
     for (const b of cell.blocks) for (let i = Math.floor((b.x - b.r - 1) / 6); i <= Math.floor((b.x + b.r + 1) / 6); i++) for (let j = Math.floor((b.z - b.r - 1) / 6); j <= Math.floor((b.z + b.r + 1) / 6); j++) { const k = i + ',' + j; if (!this.blockCells.has(k)) this.blockCells.set(k, []); this.blockCells.get(k).push(b); b.cell = cell; cell.bk.add(k); }
   }
   // The worm runs into something: a dead tree topples away from her, a rock sinks into the sand.
-  fell(b, dx, dz, below = false) {   // below: she swims deep under it, and it's pulled straight down
+  fell(b, dx, dz, below = false, desert = false) {   // below: she swims deep under it, and it's pulled straight down (desert: the desert takes it; that needn't be saved)
     if (below && !b.high) { b.high = 0.3; for (const p of b.parts) { const e = p.m.elements; b.high = Math.max(b.high, p.im.geometry.boundingBox.max.y * Math.hypot(e[4], e[5], e[6]) + 0.3); } }
-    if (b.down) return; b.down = true; this.felled.add(tag(b)); const l = Math.hypot(dx, dz) || 1;
+    if (b.down) return; b.down = true; if (!desert) this.felled.add(tag(b)); const l = Math.hypot(dx, dz) || 1;
     for (let i = Math.floor((b.x - b.r - 1) / 6); i <= Math.floor((b.x + b.r + 1) / 6); i++) for (let j = Math.floor((b.z - b.r - 1) / 6); j <= Math.floor((b.z + b.r + 1) / 6); j++) { const k = i + ',' + j, c = this.blockCells.get(k); if (c) this.blockCells.set(k, c.filter((o) => o !== b)); }
     const side = below ? (Math.random() - 0.5) * 2.4 : 0, c = Math.cos(side), s = Math.sin(side), ax = dz / l, az = -dx / l;   // (sinking, each leans its own way)
     this.falling.push({ b, ax: ax * c - az * s, az: ax * s + az * c, y: soil(b.x, b.z), t: 0, below: below && b.kind !== 'rock', lean: 0.25 + Math.random() * 0.2 });
   }
+  // It's gone for good: its place in the mesh goes to the last one, so there's one less to draw.
+  gone(f) {
+    for (const p of f.b.parts) {
+      const { im } = p, { own } = im.userData, n = im.count - 1, q = own[n];
+      if (q !== p) { im.getMatrixAt(n, fr); im.setMatrixAt(p.i, fr); im.getColorAt(n, tint); im.setColorAt(p.i, tint); im.instanceColor.needsUpdate = true; own[p.i] = q; q.i = p.i; }
+      im.instanceMatrix.needsUpdate = true; own.length = im.count = n; if (!n) im.visible = false;
+    }
+    f.b.parts = [];
+  }
+  // Far enough inside the desert the sand takes every dead tree: looks at a few each frame. dust(b): one near you starts to go.
+  reclaim(dt, x, z, dust) {
+    if ((this.pause -= dt) > 0) return;   // (one after another, not in waves)
+    for (let i = 0; i < 14; i++) {
+      if (!this.look || this.look.done) this.look = this.standing(); const b = this.look.next().value; if (!b) { this.look = null; return; }
+      if (b.down || !swallowed(b.x, b.z)) continue; const d = Math.hypot(b.x - x, b.z - z);
+      if (d > 170) { this.fell(b, 1, 0, true, true); this.falling[this.falling.length - 1].t = 99; }   // (too far off to see it go)
+      else { this.pause = 0.2 * Math.random(); const a = Math.random() * TAU; this.fell(b, Math.cos(a), Math.sin(a), true, true); if (d < 70) dust(b); return; }
+    }
+  }
+  *standing() { for (const c of [...this.big.values()]) if (c.done && !c.gone) for (const b of [...c.blocks]) if (b.parts && b.kind !== 'rock' && !b.down) yield b; }
   fall(dt, thud) {
     if (!this.falling.length) return;
     this.falling = this.falling.filter((f) => {
       f.t += dt; const { b } = f, rock = b.kind === 'rock', T = rock ? 1.6 : b.kind === 'cane' ? 1 : 1.9, slow = rock ? 0 : b.kind === 'cane' ? 45 : 80, q = Math.min(1, f.t / T); if (b.cell && b.cell.gone) return false;
       if (f.below) {
         const k = Math.min(1, f.t / (6 + b.high * 0.6));
-        fm.makeTranslation(b.x, f.y - b.high * k ** 1.5, b.z).multiply(fr.makeRotationAxis(axis.set(f.ax, 0, f.az), f.lean * ss(0, 0.65, k))).multiply(fr.makeTranslation(-b.x, -f.y, -b.z)); if (k >= 1) fm.makeScale(0, 0, 0);
+        fm.makeTranslation(b.x, f.y - b.high * k ** 1.5, b.z).multiply(fr.makeRotationAxis(axis.set(f.ax, 0, f.az), f.lean * ss(0, 0.65, k))).multiply(fr.makeTranslation(-b.x, -f.y, -b.z)); if (k >= 1) { this.gone(f); return false; }
         for (const p of b.parts) { p.im.setMatrixAt(p.i, fr.multiplyMatrices(fm, p.m)); p.im.instanceMatrix.needsUpdate = true; }
-        return k < 1;
+        return true;
       }
       if (q >= 1 && f.hit && f.t < (f.next || 0)) return true; f.next = f.t + 0.1;   // (once it's down it sinks so slowly that ten steps a second will do)
       const end = f.t >= T + 4 + slow, a = rock ? 0 : 1.5 * q * q * q + (q >= 1 ? 0 : 0.04 * q), sink = rock ? b.tall * q * q : (b.kind === 'cane' ? 1.8 : 0.18 * b.tall + 4.5 * b.r) * Math.max(0, Math.min(1, (f.t - T - 4) / slow)) ** 1.3;   // the sand slowly takes it
-      fm.makeTranslation(b.x, f.y - sink, b.z).multiply(fr.makeRotationAxis(axis.set(f.ax, 0, f.az), a)).multiply(fr.makeTranslation(-b.x, -f.y, -b.z)); if (end) fm.makeScale(0, 0, 0);
+      fm.makeTranslation(b.x, f.y - sink, b.z).multiply(fr.makeRotationAxis(axis.set(f.ax, 0, f.az), a)).multiply(fr.makeTranslation(-b.x, -f.y, -b.z)); if (end) { this.gone(f); return false; }
       for (const p of b.parts) { p.im.setMatrixAt(p.i, fr.multiplyMatrices(fm, p.m)); p.im.instanceMatrix.needsUpdate = true; }
       if (q >= 1 && !f.hit) { f.hit = true; thud(b, -f.az, f.ax); }
-      return !end;
+      return true;
     });
   }
   // Small plants the worm touches at (x, z), within r: swum over they're pressed flat and the sand closes over them, from below they're pulled under. ok(x, z): is it sand there? Returns where some of them were.
@@ -331,7 +352,7 @@ export class Jungle {
   drop(map, k, tag) {
     const cell = map.get(k); map.delete(k); cell.gone = true; shades.delete(tag + k);
     for (const m of cell.meshes) { this.scene.remove(m); this.meshes.delete(m); if (m.isInstancedMesh) m.dispose(); if (this.sunk.delete(m)) m.geometry.dispose(); }
-    if (cell.bk) for (const b of cell.bk) { const l = this.blockCells.get(b).filter((o) => o.cell !== cell); if (l.length) this.blockCells.set(b, l); else this.blockCells.delete(b); }
+    if (cell.bk) for (const b of cell.bk) { const l = (this.blockCells.get(b) || []).filter((o) => o.cell !== cell); if (l.length) this.blockCells.set(b, l); else this.blockCells.delete(b); }
   }
   // Grow what's coming into reach and clear what's far behind; ms: time to spend on it this frame.
   update(x, z, ms) {
@@ -373,11 +394,18 @@ export class Jungle {
   cull(p, dense, reach) {
     for (const m of this.meshes) {
       const u = m.userData, d = Math.hypot(u.c.x - p.x, u.c.z - p.z) - u.r;
-      m.visible = d < u.far * (u.thin ? reach : 1);
+      m.visible = d < u.far * (u.thin ? reach : 1) && m.count !== 0;
       if (u.thin && m.visible) m.count = Math.max(1, Math.round(u.full * dense * (d > u.far * reach * 0.55 ? 0.6 : 1)));
     }
   }
 }
+
+// Is there nothing but sand around a tree? How far: 40 to 60 m, each its own, so the last ones standing don't make a neat line.
+const swallowed = (x, z) => {
+  if (!isDesert(x, z)) return false; const h = Math.sin(x * 12.9898 + z * 78.233) * 43758.5453, r = 40 + 20 * (h - Math.floor(h));
+  for (const [k, n] of [[1, 12], [0.5, 6]]) for (let i = 0; i < n; i++) { const a = i / n * TAU + k, u = x + Math.cos(a) * r * k, v = z + Math.sin(a) * r * k; if (!isDesert(u, v) || deadly(u, v)) return false; }
+  return true;
+};
 
 // The ground a skeleton will lie on once its water is gone, and its bones bent to follow it: every rib's end stands a little way in the sand.
 const bedAt = (b, x, z) => { const c = Math.cos(b.yaw), s = Math.sin(b.yaw), u = b.x + b.s * (x * c + z * s), v = b.z + b.s * (z * c - x * s); return soil(u, v) + dune(u, v); };
