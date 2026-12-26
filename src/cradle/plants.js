@@ -4,7 +4,7 @@ import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometr
 import * as T from './textures.js';
 import { rand, rr, reseed } from './textures.js';
 import { living, mossy } from './materials.js';
-import { START, TAU, waters, soil, noise, rimDist, trailDist, sand0At, addShade, shades, seeded, ss } from './land.js';
+import { START, TAU, waters, WATER, dune, soil, noise, rimDist, trailDist, sand0At, addShade, shades, seeded, ss } from './land.js';
 
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
 
@@ -142,7 +142,7 @@ const patchy = (x, z, s, o, lo = 0.35, hi = 0.65) => ss(lo, hi, noise(x + o * 37
 export const finds = waters.map((w, i) => {
   const R = seeded(700 + i * 31), a = i ? R() * TAU : -0.68, kind = !i ? 'both' : R() < 0.45 ? 'bones' : R() < 0.65 ? 'ruin' : '';
   const d = i ? w.R(a) + 9 : 27, b = i ? R() * TAU : 2.5, rb = i ? w.R(b) - 5 : 9.2;
-  return { ruin: (kind === 'ruin' || kind === 'both') && { x: i ? w.x + Math.cos(a) * d : 21, z: i ? w.z + Math.sin(a) * d : -17, turn: i ? R() * TAU : 0 },
+  return { w, ruin: (kind === 'ruin' || kind === 'both') && { x: i ? w.x + Math.cos(a) * d : 21, z: i ? w.z + Math.sin(a) * d : -17, turn: i ? R() * TAU : 0 },
     bones: (kind === 'bones' || kind === 'both') && { x: i ? w.x + Math.cos(b) * rb : -7.4, z: i ? w.z + Math.sin(b) * rb : 5.5, yaw: i ? -b + Math.PI / 2 + (R() - 0.5) : 0.85, s: i ? 0.8 + R() * 0.9 : 1 } };
 });
 for (const f of finds) if (f.ruin && rimDist(f.ruin.x, f.ruin.z) < 2.5) f.ruin = false;   // (a river runs there)
@@ -152,7 +152,7 @@ const tag = (o) => o.x.toFixed(1) + ',' + o.z.toFixed(1), fm = new THREE.Matrix4
 const spotId = (x, z) => (Math.floor(x / 2) + 8192) * 16384 + Math.floor(z / 2) + 8192;   // the 2 m square a buried plant stood in
 export class Jungle {
   constructor(scene) {
-    this.scene = scene; this.big = new Map(); this.small = new Map(); this.queue = []; this.meshes = new Set(); this.blockCells = new Map(); this.felled = new Set(); this.falling = []; this.buried = new Set(); this.sinking = [];
+    this.scene = scene; this.sunk = new Set(); this.big = new Map(); this.small = new Map(); this.queue = []; this.meshes = new Set(); this.blockCells = new Map(); this.felled = new Set(); this.falling = []; this.buried = new Set(); this.sinking = [];
     reseed(77); this.shapes();
   }
   shapes() {
@@ -246,7 +246,7 @@ export class Jungle {
     for (const f of finds) {
       const r = f.ruin, b = f.bones;
       if (r && Math.floor(r.x / BIG) === ci && Math.floor(r.z / BIG) === cj) { next(); this.ruin(cell, r, shade); }
-      if (b && Math.floor(b.x / BIG) === ci && Math.floor(b.z / BIG) === cj) { const m = new THREE.Mesh(S.bones.g, S.bones.m); m.position.set(b.x, -1.5 + 0.1 * (b.s - 1), b.z); m.rotation.set(0.05, b.yaw, 0.12); m.scale.setScalar(b.s); m.castShadow = m.receiveShadow = true; m.userData = { keep: true, far: 230, full: 1, c: m.position.clone(), r: 16 * b.s }; this.scene.add(m); cell.meshes.push(m); this.meshes.add(m); }
+      if (b && Math.floor(b.x / BIG) === ci && Math.floor(b.z / BIG) === cj) { const m = new THREE.Mesh(settle(S.bones.g, b), S.bones.m); m.position.set(b.x, 0, b.z); m.rotation.y = b.yaw; m.scale.setScalar(b.s); this.sunk.add(m); m.userData.w = f.w; m.castShadow = m.receiveShadow = true; Object.assign(m.userData, { keep: true, far: 230, full: 1, c: m.position.clone(), r: 16 * b.s, up: Math.max(0, WATER + 0.15 - bedAt(b, 0, -4.5) - 1.75 * b.s) }); this.scene.add(m); cell.meshes.push(m); this.meshes.add(m); }
     }
     addShade('b' + cell.k, shade); this.block(cell); cell.done = true;
   }
@@ -330,11 +330,12 @@ export class Jungle {
   }
   drop(map, k, tag) {
     const cell = map.get(k); map.delete(k); cell.gone = true; shades.delete(tag + k);
-    for (const m of cell.meshes) { this.scene.remove(m); this.meshes.delete(m); if (m.isInstancedMesh) m.dispose(); }
+    for (const m of cell.meshes) { this.scene.remove(m); this.meshes.delete(m); if (m.isInstancedMesh) m.dispose(); if (this.sunk.delete(m)) m.geometry.dispose(); }
     if (cell.bk) for (const b of cell.bk) { const l = this.blockCells.get(b).filter((o) => o.cell !== cell); if (l.length) this.blockCells.set(b, l); else this.blockCells.delete(b); }
   }
   // Grow what's coming into reach and clear what's far behind; ms: time to spend on it this frame.
   update(x, z, ms) {
+    for (const m of this.sunk) m.position.y = Math.max(0, m.userData.up + m.userData.w.level - WATER);   // its back shows above the water, and it sinks to the bed as the water goes
     const ci = Math.floor(x / SMALL), cj = Math.floor(z / SMALL);
     if (ci !== this.ci || cj !== this.cj) {
       this.ci = ci; this.cj = cj;
@@ -378,6 +379,14 @@ export class Jungle {
   }
 }
 
+// The ground a skeleton will lie on once its water is gone, and its bones bent to follow it: every rib's end stands a little way in the sand.
+const bedAt = (b, x, z) => { const c = Math.cos(b.yaw), s = Math.sin(b.yaw), u = b.x + b.s * (x * c + z * s), v = b.z + b.s * (z * c - x * s); return soil(u, v) + dune(u, v); };
+function settle(bones, b) {
+  const clamp = THREE.MathUtils.clamp, g = bones.clone(), p = g.attributes.position, row = [];
+  for (let z = -17; z <= 4; z++) { let h = 0; for (const o of [-1.5, 0, 1.5]) h += bedAt(b, 0, z + o) / 3; row.push([h, clamp((bedAt(b, 1.2, z) - bedAt(b, -1.2, z)) / 2.4, -0.3 * b.s, 0.3 * b.s)]); }
+  for (let i = 0; i < p.count; i++) { const t = clamp(p.getZ(i) + 17, 0, 20.99), k = Math.floor(t), e = t - k, at = (q) => row[k][q] * (1 - e) + row[k + 1][q] * e; p.setY(i, p.getY(i) - 0.55 - 0.3 * ss(-8, -15, p.getZ(i)) + (at(0) + at(1) * p.getX(i)) / b.s); }
+  return g;
+}
 // A great beast's skeleton, lying mostly under a water: only its back shows until the water goes.
 function skeleton() {
     const m = new Mesh3(), bone = (p, s = 7, sh = 1) => limb(m, p, s, 0.05, 0.3, sh), L = 15;

@@ -16,7 +16,8 @@ export class Herd {
     this.m = new THREE.InstancedMesh(g, makerMaterial(), n); this.m.frustumCulled = false; this.m.castShadow = this.m.receiveShadow = true; scene.add(this.m);
   }
   pose(i, x, z, yaw, size, phase, lift = 0, tilt = null) {
-    q.setFromUnitVectors(UP, tilt || normalAt(x, z, n3)); q.multiply(qy.setFromAxisAngle(UP, yaw));
+    q.setFromUnitVectors(UP, tilt || normalAt(x, z, n3).lerp(UP, ss(0.02, 0.2, lift)).normalize());   // (flat on the water, whatever the bed below does)
+    q.multiply(qy.setFromAxisAngle(UP, yaw));
     this.m.setMatrixAt(i, m4.compose(p3.set(x, groundAt(x, z) + 0.015 + lift, z), q, s3.setScalar(Math.max(size, 0.0001)))); this.ph.array[i] = phase;
   }
   done() { this.m.instanceMatrix.needsUpdate = true; this.ph.needsUpdate = true; }
@@ -206,6 +207,7 @@ export const waterLift = (x, z) => {
     if (f && o < 4.6 && o > -3.2) { const b = bankAt(soil(x, z), o, f); bank = Math.max(bank, g + Math.max(0, b - g) * (1 - ss(3, 12, w.t) * ss(0.5, 0.9, dryAt(x, z)))); }   // (or the bank's top)
   }
   if (r && !lake) top = Math.max(top, r.level);
+  if (top > bank) top = Math.max(bank, top - 0.07 * ss(0, 0.25, top - bank));   // swimmers lie in the water, not on it
   return Math.max(top, bank) - g;
 };
 // The others don't care to get wet: they turn aside before the water, and only swim a river (ford) when you have crossed it.
