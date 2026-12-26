@@ -100,7 +100,7 @@ export class Share {
   step(dt) {
     const W = this.world, now = performance.now();
     // Other players count as threats, like you.
-    for (const [id, f] of this.foes) if (!this.net.avatars.has(id)) { this.foes.delete(id); W.threats.splice(W.threats.indexOf(f), 1); this.quicks.delete(id); this.wild.delete(id); W.pits.netDrop(id); W.convoys.netFlights(id, []); }
+    for (const [id, f] of this.foes) if (!this.net.avatars.has(id)) { this.foes.delete(id); W.threats.splice(W.threats.indexOf(f), 1); this.quicks.delete(id); this.wild.delete(id); W.pits.netDrop(id); W.convoys.netFlights(id, []); W.folk.netSeePeople([], id); }   // (their riders go with them)
     for (const id of this.net.avatars.keys()) if (!this.foes.has(id)) W.threats.push(this.foe(id));
     if ((this.sendT -= dt) > 0) return;
     this.sendT = EVERY; this.tick++;
