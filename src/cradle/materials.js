@@ -38,19 +38,32 @@ function patch(m, key, vert, frag, thin) {
       .replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>\n' + (frag.start || ''))
       .replace('#include <color_fragment>', '#include <color_fragment>\n' + (frag.color || ''))
       .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n' + (frag.normal || ''))
-      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n' + (frag.rough || ''));
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n' + (frag.rough || ''))
+      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n' + (frag.glow || ''));
     if (thin) s.fragmentShader = s.fragmentShader.replace('#include <lights_physical_pars_fragment>', THIN);
   };
   m.customProgramCacheKey = () => key;
   return m;
 }
 
+// What glows on a plant at night, 0 … 1 (tx: its texture, vGl: grove, touched, height, its own number).
+const mid = 'smoothstep(0.045, 0.0, abs(vMapUv.x - 0.5))';
+const GLOWS = {
+  fern: `float g = ${mid} + smoothstep(0.24, 0.42, abs(vMapUv.x - 0.5)) * 0.55;`,
+  veins: 'float g = smoothstep(0.6, 0.78, sampledDiffuseColor.r);',
+  dots: 'vec2 gq = vMapUv * 4.0, gi = floor(gq); float g = smoothstep(0.3, 0.12, length(fract(gq) - 0.5)) * step(0.55, hash2(gi + floor(vGl.w * 40.0)));',
+  petals: 'float g = smoothstep(0.24, 0.3, vGl.z); hue = mix(diffuseColor.rgb, vec3(1.0, 0.16, 0.75), 0.45) * 1.1; vGlow.x = max(vGlow.x, 0.6);',
+  drip: 'float g = pow(0.5 + 0.5 * sin(vGl.z * 1.4 + uTime * 0.9 + vGl.w * 6.28), 4.0) * sampledDiffuseColor.r * 0.9; hue = mix(hue, vec3(0.45, 0.25, 1.0), 0.65); vGlow.x = max(vGlow.x, 0.35 * step(0.5, vGl.w));',
+  crown: 'float g = sampledDiffuseColor.r * 0.3; hue = vec3(0.95, 0.12, 0.6); vGlow = vec2(step(0.6, vGl.w) * vNear, 0.0);',
+  tips: 'float g = smoothstep(0.22, 0.6, vGl.z) * step(0.6, vGl.w) * 0.5;',
+};
+
 // A plant. sway: how far the wind bends it; wilt: how much it sinks as it dies; shed: leaf cards drop one by one.
-export function living({ map = null, sway = 0.02, wilt = 0, shed = false, rough = 0.6, clear = true }) {
-  const key = [sway, wilt, shed, clear, !!map].join();
+export function living({ map = null, sway = 0.02, wilt = 0, shed = false, rough = 0.6, clear = true, glow = '' }) {
+  const key = [sway, wilt, shed, clear, !!map, glow].join();
   const vert = {
-    pars: shed ? 'attribute float aR;\n' : '',
-    main: `float hgt = max(position.y, 0.0);
+    pars: (shed ? 'attribute float aR;\n' : '') + (glow ? 'varying vec4 vGl; varying vec3 vHue;\n' : ''),
+    main: (glow ? 'vGl = vec4(0.0); vHue = vec3(0.0); if (uNight > 0.0) { float al = 1.0 - smoothstep(0.05, 0.45, vDry); vGl = vec4(grove(org.xz) * al, touched(org.xz) * al, position.y, rnd0); vHue = glowHue(org.xz); }\n' : '') + `float hgt = max(position.y, 0.0);
       float gust = sin(uTime * 1.3 + org.x * 0.21 + org.z * 0.17) * 0.6 + sin(uTime * 2.9 + org.x * 0.9 + position.y * 1.4 + position.x) * 0.4;
       #ifdef USE_INSTANCING
         gust *= smoothstep(0.3, 0.95, normalize(instanceMatrix[1].xyz).y);   // (once it's knocked over, the wind lets it lie)
@@ -65,6 +78,8 @@ export function living({ map = null, sway = 0.02, wilt = 0, shed = false, rough 
       g = mix(g, vec3(1.0, 0.62, 0.12) * l * 2.0, smoothstep(0.06, 0.4, vDry));
       g = mix(g, vec3(0.62, 0.32, 0.13) * l * 1.7, smoothstep(0.4, 0.75, vDry));
       diffuseColor.rgb = mix(g, vec3(0.78, 0.5, 0.29) * (0.25 + l), smoothstep(0.75, 1.0, vDry) * 0.8); }`,
+    pars: glow ? 'varying vec4 vGl; varying vec3 vHue;\n' : '',
+    glow: glow ? `if (uNight > 0.0) { vec3 hue = vHue; vec2 vGlow = vGl.xy; float vNear = 1.0 - smoothstep(0.05, 0.45, vDry); ${GLOWS[glow]} g = mix(g, 0.15, smoothstep(9.0, 36.0, length(vViewPosition)) * ${glow === 'crown' || glow === 'petals' ? '0.0' : '0.85'}); totalEmissiveRadiance += hue * g * uNight * (vGlow.x * 0.9 + vGlow.y * 2.4); }` : '',
   }, true);
   const depth = patch(new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map, alphaTest: map ? 0.42 : 0, side: THREE.DoubleSide }), 'liveD' + key, vert, {});
   return { m, depth };
@@ -127,7 +142,7 @@ export function groundMaterial() {
     pars: 'attribute float aDune; varying float vRim; attribute float aRim;\n',
     main: 'vRim = aRim; { vec4 mp = landAt(position.xz); transformed.y += aDune * dryOf(mp, 0.0); }',
   }, {
-    pars: TRI + `uniform sampler2D uDirt, uCrack; uniform float uLevel; varying float vRim; float gWet;`,
+    pars: TRI + `uniform sampler2D uDirt, uCrack; uniform float uLevel; varying float vRim; float gWet, gLive;`,
     color: `{ vec2 p = vWP.xz; vec4 mp = landAt(p); float n1 = vnoise(p * 0.23), n2 = vnoise(p * 1.7 + 9.0), n3 = vnoise(p * 7.0);
       float dry = dryOf(mp, (n2 - 0.5) * 9.0);
       vec4 lt = mix(texture2D(uTile, p * 0.42), texture2D(uTile, p.yx * 0.31 + 0.37), smoothstep(0.35, 0.65, n2));
@@ -149,9 +164,10 @@ export function groundMaterial() {
       float sk = smoothstep(0.52, 0.8, dry + (n2 - 0.5) * 0.25 + (0.5 - cr.a) * 0.2);
       float rip = sin((p.x * 0.42 + p.y * 0.9 + vnoise(p * 0.6) * 1.9) * 10.0) * 0.5 + 0.5;
       c = mix(c, vec4(sd.rgb * vec3(1.0, 0.86, 0.7) * mix(0.82, 0.98, n1), sd.a * 0.35 + rip * 0.4), sk);
-      gHgt = c.a * mix(1.0, 0.6, sk);
+      gHgt = c.a * mix(1.0, 0.6, sk); gLive = (1.0 - smoothstep(0.05, 0.4, dry)) * (0.12 + 2.2 * n3 * c.a * c.a);
       diffuseColor.rgb = c.rgb; }`,
     rough: 'roughnessFactor = mix(roughnessFactor, 0.28, gWet * 0.85);',
+    glow: 'if (uNight > 0.0) { vec2 p = vWP.xz; totalEmissiveRadiance += glowHue(p) * uNight * gLive * (grove(p) * 0.06 + touched(p) * 0.2); }',   // (the plants\' light on it, and footsteps)
     normal: 'normal = relief(normal, -vViewPosition, gHgt, 0.055);',
   });
 }

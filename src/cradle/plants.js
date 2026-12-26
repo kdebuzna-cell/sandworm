@@ -169,7 +169,7 @@ export class Jungle {
   }
   shapes() {
     const live = (o) => living(o), S = this.S = {};
-    const crown = live({ map: T.canopy, sway: 0.004, shed: true, rough: 0.55 }), red = live({ map: T.maple, sway: 0.004, shed: true, rough: 0.6 }), grass = live({ sway: 0.07, wilt: 0.5, rough: 0.55 }), fernM = live({ map: T.fern, sway: 0.03, wilt: 0.75 });
+    const crown = live({ map: T.canopy, sway: 0.004, shed: true, rough: 0.55 }), red = live({ glow: 'crown', map: T.maple, sway: 0.004, shed: true, rough: 0.6 }), grass = live({ glow: 'tips', sway: 0.07, wilt: 0.5, rough: 0.55 }), fernM = live({ glow: 'fern', map: T.fern, sway: 0.03, wilt: 0.75 });
     S.bark = mossy({ tile: T.bark, uv: true, moss: 0.36, bump: 0.045, tint: '#efe2cd' });
     S.trees = {
       tall: { v: some(3, () => tree({ h: rr(21, 27), r: rr(0.55, 0.8), lean: 2, crown: 5.6, puffs: 9, size: 2.1, bare: 0.5, roots: 7 })), mat: crown, cols: ['#3f7a24', '#4d8a2a', '#5f9630', '#356f2a'], wide: 1.25 },
@@ -177,25 +177,25 @@ export class Jungle {
       red: { v: some(2, () => tree({ h: rr(8, 10.5), r: rr(0.2, 0.27), lean: 1.5, crown: 3.1, puffs: 8, size: 1.15, bare: 0.28, roots: 4 })), mat: red, cols: ['#b3203a', '#c4322e', '#a51c48', '#d1552a'], wide: 0.42 },
       small: { v: some(2, () => tree({ h: rr(7, 10), r: rr(0.16, 0.24), lean: 1.8, crown: 2.7, puffs: 8, size: 1.25, bare: 0.3, roots: 4 })), mat: crown, cols: cGreens, wide: 0.36 },
     };
-    S.vines = { g: some(3, vine), m: live({ map: T.ivy, sway: 0.02, shed: true }) };
+    S.vines = { g: some(3, vine), m: live({ glow: 'drip', map: T.ivy, sway: 0.02, shed: true }) };
     S.cane = some(3, bambooCane); S.caneM = live({ sway: 0.012, rough: 0.35 }); S.caneL = live({ map: T.bamboo, sway: 0.012, shed: true });
     S.rocks = { g: [1, 2, 3, 4].map((s) => rockGeo(s * 3.7, rr(0.62, 0.95))), m: mossy({ scale: 0.36, moss: 0.5, bump: 0.11 }) };
     S.crags = { g: [1, 2, 3, 4, 5].map(cragGeo), m: cragRock() };
     S.pebbles = { g: [rockGeo(21, 0.6, 1), rockGeo(23, 0.55, 1)], m: mossy({ scale: 1.6, moss: 0.24, bump: 0.02 }) };
-    S.wall = { g: [blockGeo(31), blockGeo(33), blockGeo(35)], m: mossy({ scale: 0.9, moss: 0.4, bump: 0.05 }) }; S.fernTop = { g: [fern()], m: fernM }; S.ivy = { g: [vine()], m: live({ map: T.ivy, sway: 0.01, shed: true }) };
+    S.wall = { g: [blockGeo(31), blockGeo(33), blockGeo(35)], m: mossy({ scale: 0.9, moss: 0.4, bump: 0.05 }) }; S.fernTop = { g: [fern()], m: fernM }; S.ivy = { g: [vine()], m: live({ glow: 'drip', map: T.ivy, sway: 0.01, shed: true }) };
     S.bones = { g: skeleton(), m: mossy({ tile: T.rock, scale: 0.7, moss: 0.34, bump: 0.03, tint: '#fff0d4', dryTint: '2.3' }) };
     const broadM = (o) => live({ map: T.broad, ...o });
     // Undergrowth: [tries per m², shapes, material, how welcome at p, one plant, options]. p: x, z, rd (to water), td (to the trail), o(trail, rim) openness.
     this.under = [
       [0.128, [bush(), bush()], live({ map: T.canopy, sway: 0.02, shed: true }), (p) => p.o(2.4, 5) * patchy(p.x, p.z, 0.05, 3, 0.4, 0.7), () => ({ s: rr(0.8, 1.9) }), { far: 125, gap: 2.4, shade: 1 }],
-      [0.074, [cycad(), cycad()], live({ map: T.palm, sway: 0.02, wilt: 0.55 }), (p) => p.o(2.2, 3.4) * 0.75, () => ({ s: rr(0.75, 1.7), c: pick(['#3f7a26', '#5b8f2c', '#8a9a30']) }), { far: 115, gap: 3.8, shade: 1.1 }],
-      [0.172, [giantLeaf(), giantLeaf()], broadM({ sway: 0.03, wilt: 0.7, rough: 0.52 }), (p) => p.o(1.7, 1.8) * Math.max(patchy(p.x, p.z, 0.07, 4, 0.45, 0.65), 0.5 * ss(9, 2, p.rd)), () => ({ s: rr(0.8, 1.5), c: pick(['#3f8a2c', '#2f7a34', '#5fa032']) }), { far: 90, gap: 1.7, shade: 0.9 }],
+      [0.074, [cycad(), cycad()], live({ glow: 'fern', map: T.palm, sway: 0.02, wilt: 0.55 }), (p) => p.o(2.2, 3.4) * 0.75, () => ({ s: rr(0.75, 1.7), c: pick(['#3f7a26', '#5b8f2c', '#8a9a30']) }), { far: 115, gap: 3.8, shade: 1.1 }],
+      [0.172, [giantLeaf(), giantLeaf()], broadM({ glow: 'veins', sway: 0.03, wilt: 0.7, rough: 0.52 }), (p) => p.o(1.7, 1.8) * Math.max(patchy(p.x, p.z, 0.07, 4, 0.45, 0.65), 0.5 * ss(9, 2, p.rd)), () => ({ s: rr(0.8, 1.5), c: pick(['#3f8a2c', '#2f7a34', '#5fa032']) }), { far: 90, gap: 1.7, shade: 0.9 }],
       [1.13, some(3, fern), fernM, (p) => p.o(1.3, 0.6) * (0.2 + 0.8 * patchy(p.x, p.z, 0.06, 7, 0.3, 0.55)), () => ({ s: rr(0.45, 1.25) }), { far: 75, gap: 0.8, shade: 0.7 }],
-      [1.38, some(3, broad), broadM({ sway: 0.03, wilt: 0.8, rough: 0.55 }), (p) => p.o(1.0, 0.4) * (0.18 + 0.82 * patchy(p.x, p.z, 0.075, 8, 0.33, 0.58)), () => ({ s: rr(0.4, 0.95), c: pick(['#3f8a2c', '#4f9636', '#2f7a34', '#6fa436']) }), { far: 65, gap: 0.62, shade: 0.5 }],
-      [2.7, some(2, creeper), broadM({ sway: 0.02, wilt: 0.85, rough: 0.58 }), (p) => p.o(0.7, 0.2) * (0.3 + 0.7 * patchy(p.x, p.z, 0.05, 9, 0.3, 0.6)), () => ({ s: rr(0.5, 1.05), c: pick(['#3f7d3a', '#4f8f3c', '#3a7440', '#67983a']) }), { far: 50, cast: false, shade: 0.4 }],
+      [1.38, some(3, broad), broadM({ glow: 'veins', sway: 0.03, wilt: 0.8, rough: 0.55 }), (p) => p.o(1.0, 0.4) * (0.18 + 0.82 * patchy(p.x, p.z, 0.075, 8, 0.33, 0.58)), () => ({ s: rr(0.4, 0.95), c: pick(['#3f8a2c', '#4f9636', '#2f7a34', '#6fa436']) }), { far: 65, gap: 0.62, shade: 0.5 }],
+      [2.7, some(2, creeper), broadM({ glow: 'dots', sway: 0.02, wilt: 0.85, rough: 0.58 }), (p) => p.o(0.7, 0.2) * (0.3 + 0.7 * patchy(p.x, p.z, 0.05, 9, 0.3, 0.6)), () => ({ s: rr(0.5, 1.05), c: pick(['#3f7d3a', '#4f8f3c', '#3a7440', '#67983a']) }), { far: 50, cast: false, shade: 0.4 }],
       [2.2, [blades(16, 0.5, 0.022, 0.12), blades(18, 0.62, 0.02, 0.16)], grass, (p) => (p.sand > 0.55 || p.rd < 0 ? 0 : ss(0.5, 1.1, p.td) * Math.max(0.75 * ss(3.2, 1.2, p.td), 0.65 * patchy(p.x, p.z, 0.09, 10, 0.5, 0.7), 0.7 * ss(3.5, 0.6, p.rd))), () => ({ s: rr(0.5, 1.15), c: pick(['#6f9a2c', '#8aa838', '#557f28', '#a3a83e']) }), { far: 50, cast: false }],
       [1.03, [blades(12, 1.7, 0.034, 0.14), blades(10, 1.4, 0.04, 0.12)], grass, (p) => (p.rd > -1.9 && p.rd < 0.7 ? patchy(p.x, p.z, 0.1, 11, 0.5, 0.62) : 0), () => ({ s: rr(0.7, 1.2), c: pick(['#6d9440', '#839c42', '#557f36']) }), { far: 90 }],
-      [0.49, [flower(), flower()], live({ sway: 0.05, wilt: 0.8, rough: 0.7 }), (p) => p.o(0.8, 0.3) * patchy(p.x, p.z, 0.11, 12, 0.6, 0.72), (p) => ({ s: rr(0.7, 1.3), c: patchy(p.x, p.z, 0.04, 13) > 0.5 ? pick(['#ffffff', '#f3e7b0', '#ffd6ea']) : pick(['#e0508a', '#f08a2c', '#c04ad0', '#ffd23a']), k: 1 }), { far: 40, cast: false }],
+      [0.49, [flower(), flower()], live({ glow: 'petals', sway: 0.05, wilt: 0.8, rough: 0.7 }), (p) => p.o(0.8, 0.3) * patchy(p.x, p.z, 0.11, 12, 0.6, 0.72), (p) => ({ s: rr(0.7, 1.3), c: patchy(p.x, p.z, 0.04, 13) > 0.5 ? pick(['#ffffff', '#f3e7b0', '#ffd6ea']) : pick(['#e0508a', '#f08a2c', '#c04ad0', '#ffd23a']), k: 1 }), { far: 40, cast: false }],
       [0.7, S.pebbles.g, S.pebbles.m, (p) => (p.sand > 0.5 ? 0 : Math.max(p.td > 0.6 && p.td < 2 ? 0.75 * patchy(p.x, p.z, 0.2, 5) : 0.02, p.rd > -2 && p.rd < 0.8 ? 0.9 * patchy(p.x, p.z, 0.15, 6) : 0)), () => ({ s: 0.035 + 0.15 * Math.pow(rand(), 3), c: pick(['#ffffff', '#d9cdbd', '#b7ada0']), k: 1 }), { far: 40 }],
     ];
   }

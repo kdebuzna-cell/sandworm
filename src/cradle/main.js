@@ -15,6 +15,7 @@ import { groundMaterial } from './materials.js';
 import { Jungle } from './plants.js';
 import { Waters, Friends, Herd, waterLift, needed } from './pond.js';
 import { Ground } from './ground.js';
+import { sky as air, turnSky, touch, fade, DOME } from './sky.js';
 import { jungleKey } from '../worlds.js';
 import { Worm, Puffs, Larder, CELL, girth, cruise } from './worm.js';
 
@@ -25,18 +26,16 @@ document.body.prepend(renderer.domElement);
 const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(55, 1, 0.06, 600);
 
 // ---------- light and air: soft green shade now, hard orange desert later ----------
-const AIR = { green: new THREE.Color('#a9c49a'), dust: new THREE.Color('#e0a27c'), sunG: new THREE.Color('#fff1cf'), sunD: new THREE.Color('#ffe2bd'), topG: new THREE.Color('#4d93d6'), topD: new THREE.Color('#c98d63'), skyG: new THREE.Color('#f3f4d8'), skyD: new THREE.Color('#ffc9a0'), gndG: new THREE.Color('#7f8f3c'), gndD: new THREE.Color('#9a4e24'), sandLit: new THREE.Color('#d99a62') };
+const AIR = { green: new THREE.Color('#a9c49a'), dust: new THREE.Color('#e0a27c'), sunG: new THREE.Color('#fff1cf'), sunD: new THREE.Color('#ffe2bd'), topG: new THREE.Color('#4d93d6'), topD: new THREE.Color('#c98d63'), skyG: new THREE.Color('#f3f4d8'), skyD: new THREE.Color('#ffc9a0'), gndG: new THREE.Color('#7f8f3c'), gndD: new THREE.Color('#9a4e24'), sandLit: new THREE.Color('#d99a62'),
+  low: new THREE.Color('#ff9a52'), dusk: new THREE.Color('#e08a5a'), nightG: new THREE.Color('#17434c'), nightD: new THREE.Color('#262a44'), nightTop: new THREE.Color('#050a1c'), moon: new THREE.Color('#7f9fff'), skyN: new THREE.Color('#7fa6e0'), gndN: new THREE.Color('#2f6a68') };
 scene.fog = new THREE.FogExp2(AIR.green.clone(), 0.0095);
-const sun = new THREE.DirectionalLight(AIR.sunG.clone(), 6), sunDir = new THREE.Vector3(0.5, 0.78, 0.3).normalize(), hemi = new THREE.HemisphereLight(AIR.skyG.clone(), AIR.gndG.clone(), 1.9);
+const sun = new THREE.DirectionalLight(AIR.sunG.clone(), 6), sunDir = air.light, hemi = new THREE.HemisphereLight(AIR.skyG.clone(), AIR.gndG.clone(), 1.9);
 sun.castShadow = true; sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.035; sun.shadow.radius = 2;
 Object.assign(sun.shadow.camera, { left: -42, right: 42, top: 42, bottom: -42, near: 1, far: 190 });
 scene.add(sun, sun.target, hemi);
-const sky = new THREE.Mesh(new THREE.SphereGeometry(400, 32, 16), new THREE.ShaderMaterial({ side: THREE.BackSide, depthWrite: false, fog: false, uniforms: { a: { value: scene.fog.color }, b: { value: AIR.topG.clone() }, t: U.uTime, s: { value: sunDir } },
+const sky = new THREE.Mesh(new THREE.SphereGeometry(400, 32, 16), new THREE.ShaderMaterial({ side: THREE.BackSide, depthWrite: false, fog: false, uniforms: { a: { value: scene.fog.color }, b: { value: AIR.topG.clone() }, t: U.uTime, s: { value: air.sun }, m1: { value: air.moonA }, m2: { value: air.moonB }, glow: { value: new THREE.Color('#ff8a48') }, day: { value: 1 }, dusk: { value: 0 }, night: U.uNight },
   vertexShader: 'varying vec3 d; void main() { d = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-  fragmentShader: `varying vec3 d; uniform vec3 a, b, s; uniform float t;
-    float h(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); } float n(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(h(i), h(i + vec2(1, 0)), f.x), mix(h(i + vec2(0, 1)), h(i + vec2(1, 1)), f.x), f.y); }
-    void main() { vec3 v = normalize(d); vec3 c = mix(a, b, smoothstep(0.02, 0.5, v.y)); vec2 p = v.xz / max(v.y + 0.15, 0.1) * 1.6 + t * 0.008; float k = n(p) * 0.5 + n(p * 2.3) * 0.28 + n(p * 5.1) * 0.15;
-      c = mix(c, vec3(1.0), smoothstep(0.48, 0.75, k) * 0.75 * smoothstep(0.05, 0.3, v.y)); float q = max(dot(v, s), 0.0); c += vec3(1.0, 0.85, 0.6) * (pow(q, 900.0) * 12.0 + pow(q, 24.0) * 0.25); gl_FragColor = vec4(c, 1.0); }` }));
+  fragmentShader: DOME }));
 sky.frustumCulled = false; scene.add(sky);
 
 // ---------- ground, plants and water ----------
@@ -310,8 +309,10 @@ const sound = {
     if (!this.c) return; const t = this.c.currentTime, near = ss(14, 0, pond.nearD) * ss(-3.2, -0.2, pond.near.level);
     this.leaves.setTargetAtTime(0.05 * (1 - dry), t, 0.5); this.lap.setTargetAtTime(near * (0.1 + 0.05 * Math.sin(t * 1.9)), t, 0.3); this.wind.setTargetAtTime(0.03 + 0.4 * dry * (0.8 + 0.2 * Math.sin(t * 0.6)), t, 0.6);
     this.rumble.setTargetAtTime(quake > 0 ? quake : you.kind === 'worm' ? Math.min(1.1, Math.abs(you.v) * 0.05 * (0.5 + girth(you.len) * 0.5)) : 0, t, 0.2);
-    if (t > this.next && !this.off) { this.next = t + rnd(0.5, 2.6) / Math.max(0.02, 1 - dry * 1.05); if (dry < 0.9) this.bird(t); }
+    if (t > this.next && !this.off) { this.next = t + rnd(0.5, 2.6) / Math.max(0.02, 1 - dry * 1.05); if (dry < 0.9) air.night > 0.5 ? this.cricket(t) : this.bird(t); }
   },
+  cricket(t) { const c = this.c, f = rnd(3600, 4800), p = c.createStereoPanner(), o = c.createOscillator(), g = c.createGain(), n = 3 + (Math.random() * 4 | 0), v = rnd(0.004, 0.012); p.pan.value = rnd(-0.9, 0.9); o.frequency.value = f; g.gain.setValueAtTime(0, t);
+    for (let i = 0; i < n; i++) { g.gain.linearRampToValueAtTime(v, t + i * 0.07 + 0.015); g.gain.linearRampToValueAtTime(0, t + i * 0.07 + 0.05); } o.connect(g).connect(p).connect(this.out); o.start(t); o.stop(t + n * 0.07 + 0.1); },
   bird(t) { const c = this.c, f = rnd(1500, 4200), n = 1 + (Math.random() * 5 | 0), p = c.createStereoPanner(), v = rnd(0.01, 0.045), k = rnd(0.8, 1.35); p.pan.value = rnd(-0.9, 0.9); p.connect(this.out);
     for (let i = 0; i < n; i++) { const o = c.createOscillator(), g = c.createGain(), s = t + i * rnd(0.11, 0.17); o.frequency.setValueAtTime(f, s); o.frequency.exponentialRampToValueAtTime(f * k, s + 0.09); g.gain.setValueAtTime(0.0001, s); g.gain.exponentialRampToValueAtTime(v, s + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, s + 0.12); o.connect(g).connect(p); o.start(s); o.stop(s + 0.14); } },
 };
@@ -412,13 +413,13 @@ function drawYou() {
 // ---------- your progress, kept in this browser (test pages, ?nosave, only remember it until the tab is closed) ----------
 const KEY = jungleKey(), STORE = /[?&]nosave\b/.test(location.search) ? sessionStorage : localStorage;
 function save() {
-  const o = { t: Date.now(), sex: you.sex, x: +you.x.toFixed(1), z: +you.z.toFixed(1), yaw: +you.yaw.toFixed(2), tip: step1, kind: you.kind === 'worm' && you.split == null ? 'worm' : 'sand', len: +you.len.toFixed(2), mass: +you.mass.toFixed(2), hp: +you.hp.toFixed(2), next: Math.min(you.next, 999), n: (you.binding ? you.binding.n : friends.count) + (you.split != null ? you.parts - you.born : 0), ate: larder.pack(), bur: buried.pack(), down: [...jungle.felled].slice(-1500).join(' '), w: waters.filter((w) => w.fill || w.done).map((w) => [w.id, w.done ? Math.max(1, Math.round(w.t)) : 0, w.done ? '' : Array.from(w.fill, (f) => Math.round(f * 9)).join('')]) };
+  const o = { t: Date.now(), sex: you.sex, sky: Math.round(air.t), x: +you.x.toFixed(1), z: +you.z.toFixed(1), yaw: +you.yaw.toFixed(2), tip: step1, kind: you.kind === 'worm' && you.split == null ? 'worm' : 'sand', len: +you.len.toFixed(2), mass: +you.mass.toFixed(2), hp: +you.hp.toFixed(2), next: Math.min(you.next, 999), n: (you.binding ? you.binding.n : friends.count) + (you.split != null ? you.parts - you.born : 0), ate: larder.pack(), bur: buried.pack(), down: [...jungle.felled].slice(-1500).join(' '), w: waters.filter((w) => w.fill || w.done).map((w) => [w.id, w.done ? Math.max(1, Math.round(w.t)) : 0, w.done ? '' : Array.from(w.fill, (f) => Math.round(f * 9)).join('')]) };
   try { STORE.setItem(KEY, JSON.stringify(o)); } catch {}
 }
 let gone = false; function forget() { gone = true; try { STORE.setItem(KEY, JSON.stringify({ t: Date.now(), sex: you.sex })); } catch {} }   // (still the same worm: only the jungle starts over)
 function restore() {
   let o; try { o = JSON.parse(STORE.getItem(KEY)); } catch {} if (o && (o.sex === 'F' || o.sex === 'M')) you.sex = o.sex; if (!o || !Array.isArray(o.w) || !isFinite(o.x + o.z + o.yaw)) return false;
-  Object.assign(you, { x: o.x, z: o.z, yaw: o.yaw }); step1 = o.tip || 0; larder.unpack(o.ate); buried.unpack(o.bur); for (const t of String(o.down || '').split(' ')) if (t) jungle.felled.add(t);
+  Object.assign(you, { x: o.x, z: o.z, yaw: o.yaw }); step1 = o.tip || 0; if (o.sky >= 0 && o.sky < 900) air.t = o.sky; larder.unpack(o.ate); buried.unpack(o.bur); for (const t of String(o.down || '').split(' ')) if (t) jungle.felled.add(t);
   const num = (v, d, a, b) => (isFinite(v) && v != null ? clamp(+v, a, b) : d); you.mass = num(o.mass, 10, 6, 120); you.next = num(o.next, 60, 60, 999); you.saved = { worm: o.kind === 'worm', n: num(o.n, 0, 0, 240) };
   if (you.saved.worm) { you.kind = 'worm'; you.len = num(o.len, 6, 6, LONGEST); you.hp = num(o.hp, 1, 0.1, 1); }
   for (const [id, t, f] of o.w) { const w = waters[id]; if (!w) continue; if (t) { w.done = true; w.sealed = 1; w.t = t; w.front = 0.01; w.fill = new Float32Array(w.seg).fill(1); } else if (f && f.length === w.seg) { w.fill = Float32Array.from(f, (c) => c / 9); w.moved = true; } }
@@ -434,13 +435,20 @@ function dryRound() { let s = 0; for (let i = 0; i < 12; i++) { const a = i * 2.
 function mood(dry) {
   scene.fog.color.lerpColors(AIR.green, AIR.dust, dry); scene.fog.density = 0.0095 - 0.001 * dry; sky.material.uniforms.b.value.lerpColors(AIR.topG, AIR.topD, dry * 0.8);
   sun.color.lerpColors(AIR.sunG, AIR.sunD, dry); sun.intensity = 6 - 2.0 * dry; hemi.color.lerpColors(AIR.skyG, AIR.skyD, dry); hemi.groundColor.lerpColors(AIR.gndG, AIR.gndD, dry); hemi.intensity = 1.9 - 1.0 * dry; beams.userData.m.opacity = 0.075 * (1 - ss(0.1, 0.7, dry)); motes.material.color.set(dry > 0.4 ? '#e8b283' : '#fff3c4');
+  // Then the hour: a low golden sun, blue moonlight, and what glows.
+  const { day, dusk, moon, night } = air, sk = sky.material.uniforms, lit = 0.06 + 0.94 * day, wild = night * (1 - ss(0.1, 0.6, dry)); sk.day.value = day; sk.dusk.value = dusk;
+  sun.color.lerp(AIR.low, dusk * 0.7); if (air.up < 0) { sun.color.copy(AIR.moon); sun.intensity = (3.4 - 0.9 * dry) * moon; } else sun.intensity *= day * (1 - 0.35 * dusk);
+  mc.lerpColors(AIR.nightG, AIR.nightD, dry); scene.fog.color.lerp(AIR.dusk, dusk * 0.35).lerp(mc, 1 - day); sk.b.value.lerp(AIR.nightTop, 1 - day); hemi.color.lerp(AIR.skyN, 1 - day); hemi.groundColor.lerp(AIR.gndN, 1 - day); hemi.intensity = hemi.intensity * day + (4.2 - 2.7 * dry) * (1 - day);
+  beams.userData.m.color.set('#fff0c0').lerp(AIR.low, dusk * 0.5).lerp(AIR.moon, 1 - day); beams.userData.m.opacity *= Math.max(day, moon * 0.3); motes.material.color.multiplyScalar(lit).lerp(mc.setRGB(0.25, 2.2, 1.9), wild); motes.material.size = 0.045 + 0.03 * wild; motes.material.opacity = 0.55 + 0.35 * wild;
+  puffs.u.uSun.value.multiplyScalar(lit + 0.12 * (1 - day)); if (bloom) { bloom.strength = 0.22 + 0.33 * night; bloom.threshold = 0.9 - 0.35 * night; } if (scene.environment) scene.environmentIntensity = 0.55 * clamp((0.3 + 0.7 * day) / (seen.lit || 1), 0.1, 2);
 }
+const mc = new THREE.Color();
 // The land ahead is made a little at a time, with whatever each frame can spare.
 let slack = 5;
 function grow(ms) { moveWindow(you.x, you.z); const left = ground.update(you.x, you.z, ms * 0.5); return left + jungle.update(you.x, you.z, left ? ms * 0.5 : ms); }
 jungle.buried = buried.eaten;
 export function step(dt, draw = true) {
-  U.uTime.value += dt; critterTime.value = U.uTime.value; frame++;
+  turnSky(dt); U.uTime.value += dt; critterTime.value = U.uTime.value; frame++;
   steer(dt); if (you.binding) bind(dt); else if (you.wake != null) wake(dt); if (you.split != null) comeApart(dt);
   if (you.kind === 'sand' && pond.work(you.x, you.z, dt * 1.6)) you.ph += dt * 6;
   pond.update(dt, you); you.family = partsOf(you.mass); friends.update(dt, you, walk); grow(slack); jungle.reclaim(dt, you.x, you.z, (b) => puffs.burst(b.x, b.z, clamp(b.r * 2, 0.4, 2.5), b.kind === 'cane' ? 1 : 6)); jungle.fall(dt, (b, dx, dz) => { if (b.kind !== 'rock') for (let i = 0; i < (b.kind === 'cane' ? 2 : 8); i++) { const k = Math.random() * b.tall; puffs.add(b.x + dx * k, groundAt(b.x + dx * k, b.z + dz * k) + 0.3, b.z + dz * k, rnd(-1.5, 1.5), rnd(0.4, 1.6), rnd(-1.5, 1.5), rnd(0.8, 2), rnd(1, 2)); } if (b.kind === 'tree') sound.thud(0.4); }); jungle.weather(you.x, you.z); jungle.sink(dt); jungle.raise(dt, (x, z, r) => { const a = rnd(0, 6.28), u = x + Math.cos(a) * r, v = z + Math.sin(a) * r; puffs.add(u, groundAt(u, v) + rnd(0.2, r * 0.8), v, rnd(1.5, 3), rnd(0.2, 0.9), rnd(0.5, 1.5), clamp(r * 0.35, 0.5, 2.6), rnd(1.5, 3)); }); puffs.step(dt, renderer.domElement.height);
@@ -448,6 +456,7 @@ export function step(dt, draw = true) {
   if ((saveT -= dt) < 0) { saveT = 10; save(); }
   drawJoins(1); if ((mapT += dt) > (mapOn ? 1 : 5)) { mapT = 0; drawMap(); } if (mapOn || frame % 3 === 0) drawYou();
   const big = you.kind === 'worm'; me.m.visible = halo.visible = !big; const form = you.binding && you.binding.body; if (form) worm.update(dt, form); if (big) worm.update(dt, you); else { if (you.binding) halo.visible = false; me.pose(0, you.x, you.z, you.yaw, you.s * (form ? ss(-0.1, 0.02, you.binding.from) * (1 + ss(0.4, 0.05, you.binding.from) * (clamp(you.binding.press / you.s, 1, 2.4) - 1)) : 1), you.ph, lift + 0.02); me.done(); }
+  if (air.night > 0.02) { if (big) for (const p of worm.spine) touch(p.x, p.z, girth(you.len) * 1.3 + 0.9, 0.8); else touch(you.x, you.z, 1.3); for (const f of friends.list) if (Math.abs(f.x - you.x) < 34 && Math.abs(f.z - you.z) < 34) touch(f.x, f.z, 0.95, 0.7); } fade(dt);
   puffs.u.uSun.value.copy(AIR.sandLit);
   halo.position.set(you.x, you.y + 0.05, you.z); halo.material.opacity = 0.28 + 0.1 * Math.sin(U.uTime.value * 3);
   aim(dt); mood(dry); drift(dt, dry); sound.step(dry); sky.position.copy(camera.position);
@@ -461,8 +470,8 @@ export function step(dt, draw = true) {
     const k = 2 * sc.right / Q[quality].shadow * 8; sun.target.position.set(Math.round((you.x + camera.position.x) / 2 / k) * k, 0, Math.round((you.z + camera.position.z) / 2 / k) * k); sun.position.copy(sun.target.position).addScaledVector(sunDir, 100); sun.target.updateMatrixWorld(); renderer.shadowMap.needsUpdate = true;
   }
   // What the water mirrors, and the glow of the surroundings: looked at again by each new water, and as the land dries.
-  if (frame > 2 && (!seen || Math.abs(dry - seen.dry) > 0.22 || (pond.near !== seen.w && pond.nearD < 30))) {
-    const w = pond.near, by = pond.nearD < 60 && w.level > -3; seen = { dry, w }; const hide = [me.m, halo, puffs.m, worm.body, worm.mouth, worm.heap, motes, beams, ...[...pond.looks.values()].map((l) => l.water)]; const was = hide.map((o) => o.visible); hide.forEach((o) => { o.visible = false; });
+  if (frame > 2 && (!seen || Math.abs(dry - seen.dry) > 0.22 || Math.abs(air.up - seen.up) > (Math.abs(air.up) < 0.35 ? 0.09 : 0.3) || (pond.near !== seen.w && pond.nearD < 30))) {
+    const w = pond.near, by = pond.nearD < 60 && w.level > -3; seen = { dry, w, up: air.up, lit: 0.3 + 0.7 * air.day }; const hide = [me.m, halo, puffs.m, worm.body, worm.mouth, worm.heap, motes, beams, ...[...pond.looks.values()].map((l) => l.water)]; const was = hide.map((o) => o.visible); hide.forEach((o) => { o.visible = false; });
     const near = Math.min(1, (w.max * 0.5) / Math.max(1, Math.hypot(you.x - w.x, you.z - w.z))); eye.position.set(by ? w.x + (you.x - w.x) * near : you.x, by ? 2.5 : you.y + 6, by ? w.z + (you.z - w.z) * near : you.z); eye.update(renderer, scene); hide.forEach((o, i) => { o.visible = was[i]; }); cube.texture.needsPMREMUpdate = true; scene.environment = cube.texture; scene.environmentIntensity = 0.55;
   }
   composer.render(dt);
@@ -474,7 +483,7 @@ function loop(now) {
   const raw = (now - last) / 1000, dt = Math.min(0.06, raw); last = now; if (raw < 0.5) fps += (1 / Math.max(raw, 0.001) - fps) * 0.05;
   step(dt); $('fps').textContent = `${Math.round(fps)} fps · ${Q[quality].name} (G)`;
 }
-window.__cradle = { change, launch, worm, larder, puffs, rivers, save, step, you, rig, pond, friends, keys, U, renderer, scene, camera, jungle, ground, grow, waters, setQuality, sun, showMap, get composer() { return composer; } };
+window.__cradle = { air, change, launch, worm, larder, puffs, rivers, save, step, you, rig, pond, friends, keys, U, renderer, scene, camera, jungle, ground, grow, waters, setQuality, sun, showMap, get composer() { return composer; } };
 async function begin() {
   const back = restore(); rig.yaw = you.yaw + Math.PI;
   if (you.saved) for (let i = 0; !you.saved.worm && i < you.saved.n; i++) { const a = rnd(0, 6.28), r = rnd(1, 2 + Math.sqrt(you.saved.n) * 0.4); friends.add(you.x + Math.cos(a) * r, you.z + Math.sin(a) * r, true); }

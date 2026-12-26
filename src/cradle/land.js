@@ -138,7 +138,7 @@ let F = make(), G = make();
 const data = new Uint8Array(N * N * 4);
 export const map = new THREE.DataTexture(data, N, N, THREE.RGBAFormat);
 map.magFilter = map.minFilter = THREE.LinearFilter;
-export const U = { uMap: { value: map }, uWin: { value: new THREE.Vector2() }, uTime: { value: 0 }, uYou: { value: new THREE.Vector3() } };
+export const U = { uMap: { value: map }, uWin: { value: new THREE.Vector2() }, uTime: { value: 0 }, uYou: { value: new THREE.Vector3() }, uNight: { value: 0 }, uLit: { value: 1 }, uTouch: { value: null } };   // (the last three: sky.js)
 const X = (i) => (i + 0.5) * CELL;
 // Between sealed waters the land dries too, so their deserts grow together: wherever the two nearest waters are both sealed, once the dryness has crept that far (w.far) from each. With every water sealed that's everywhere.
 export function joined(x, z) {
@@ -225,10 +225,14 @@ export function normalAt(x, z, out, e = 0.35) {
   return out.set(groundAt(x - e, z) - groundAt(x + e, z), 2 * e, groundAt(x, z - e) - groundAt(x, z + e)).normalize();
 }
 export const GLSL = `
-uniform sampler2D uMap; uniform vec2 uWin; uniform float uTime; uniform vec3 uYou;
+uniform sampler2D uMap; uniform vec2 uWin; uniform float uTime; uniform vec3 uYou; uniform float uNight; uniform sampler2D uTouch;
 vec4 landAt(vec2 p) { return texture2D(uMap, (p - uWin) / ${WIN.toFixed(1)} + 0.5); }
 float dryOf(vec4 m, float off) { return max(m.g, smoothstep(0.0, 18.0, m.r * ${SPAN.toFixed(1)} + ${LO.toFixed(1)} + (m.r > 0.01 ? off : 0.0))); }
 float hash2(vec2 p) { p = mod(p, 512.0); return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
 float vnoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
   return mix(mix(hash2(i), hash2(i + vec2(1, 0)), f.x), mix(hash2(i + vec2(0, 1)), hash2(i + vec2(1, 1)), f.x), f.y); }
+// Night glow: where the glowing groves are, their colour there, and what has just been touched.
+float grove(vec2 p) { return smoothstep(0.46, 0.7, vnoise(p * 0.05 + 7.0) * 0.72 + vnoise(p * 0.17) * 0.28); }
+vec3 glowHue(vec2 p) { float k = vnoise(p * 0.021 + 31.0); return mix(mix(vec3(0.10, 0.35, 1.0), vec3(0.02, 0.8, 0.95), smoothstep(0.2, 0.45, k)), vec3(0.08, 1.0, 0.45), smoothstep(0.55, 0.8, k)); }
+float touched(vec2 p) { return texture2D(uTouch, p / 72.0).r * smoothstep(34.0, 26.0, distance(p, uYou.xz)); }
 `;

@@ -58,7 +58,10 @@ function waterMaterial(env, uLevel, flow) {
         diffuseColor = vec4(deep, clamp(0.25 + 0.72 * (1.0 - exp(-vDeep * 2.2)), 0.0, 1.0) * smoothstep(0.0, 0.05, vDeep));`)
       .replace('#include <normal_fragment_maps>', `
         { float e = 0.06, h = wv(vP), calm = 0.75 / (1.0 + pow(length(vViewPosition) * 0.035, 2.0)); vec3 wn = normalize(vec3((h - wv(vP + vec2(e, 0.0))) * calm, 1.0, (h - wv(vP + vec2(0.0, e))) * calm));
-          normal = normalize((viewMatrix * vec4(wn, 0.0)).xyz); }`);
+          normal = normalize((viewMatrix * vec4(wn, 0.0)).xyz); }`)
+      .replace('#include <emissivemap_fragment>', `
+        if (uNight > 0.0) { float k = vnoise(vP * 1.9 + uTime * vec2(0.25, 0.1)), sp = pow(vnoise(vP * 6.5 - uTime * 0.35), 5.0);   // small life shimmering along the edge
+          totalEmissiveRadiance += mix(vec3(0.02, 0.45, 1.0), vec3(0.05, 1.0, 0.6), k) * uNight * (smoothstep(0.7, 0.0, vDeep) * (0.12 + 0.8 * k * k) + sp * 1.3 * smoothstep(2.2, 0.2, vDeep)); }`);
   };
   mat.customProgramCacheKey = () => 'water' + (flow ? 1 : 0);
   return mat;
@@ -109,10 +112,10 @@ class Look {   // a water's surface and the bank along its shore, drawn while yo
     const n = Math.round(w.r * 3), tp = [], ti = [];
     for (let j = 0; j <= n; j++) { const a = ((j % n) / n) * TAU, r = w.R(a) + 14, x = w.x + Math.cos(a) * r, z = w.z + Math.sin(a) * r, h = 15 + 7 * noise(x, z, 0.045) + 3.5 * noise(x, z, 0.17) + 1.5 * noise(x, z, 0.6); tp.push(x, -1, z, x, h, z); if (j < n) { const k = j * 2; ti.push(k, k + 1, k + 2, k + 1, k + 3, k + 2); } }
     const tg = new THREE.BufferGeometry(); tg.setAttribute('position', new THREE.Float32BufferAttribute(tp, 3)); tg.setIndex(ti);
-    const tm = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide, uniforms: { uHaze: { value: scene.fog.color }, uGreen: { value: 1 } },
+    const tm = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide, uniforms: { uHaze: { value: scene.fog.color }, uGreen: { value: 1 }, uLit: U.uLit },
       vertexShader: 'varying vec3 vW; varying float vD; void main() { vW = position; vec4 p = viewMatrix * vec4(position, 1.0); vD = length(p.xyz); gl_Position = projectionMatrix * p; gl_Position.z = min(gl_Position.z, gl_Position.w * 0.99999); }',
-      fragmentShader: `uniform vec3 uHaze; uniform float uGreen; varying vec3 vW; varying float vD;
-        void main() { vec3 c = mix(vec3(0.20, 0.12, 0.06), vec3(0.045, 0.12, 0.04), uGreen) * (0.7 + 0.03 * vW.y); gl_FragColor = vec4(mix(c, uHaze, 0.62 + 0.16 * smoothstep(200.0, 850.0, vD)), smoothstep(150.0, 215.0, vD)); }` });
+      fragmentShader: `uniform vec3 uHaze; uniform float uGreen, uLit; varying vec3 vW; varying float vD;
+        void main() { vec3 c = mix(vec3(0.20, 0.12, 0.06), vec3(0.045, 0.12, 0.04), uGreen) * (0.7 + 0.03 * vW.y) * uLit; gl_FragColor = vec4(mix(c, uHaze, 0.62 + 0.16 * smoothstep(200.0, 850.0, vD)), smoothstep(150.0, 215.0, vD)); }` });
     this.far = new THREE.Mesh(tg, tm); this.far.renderOrder = 1; this.far.frustumCulled = false; scene.add(this.far);
   }
   update() {
