@@ -1,5 +1,5 @@
 // Cradle of Dust: the lie of the land, as plain functions of position (metres):
-// waters, trails, hills, and how dry each spot is. 8 km across. You hatch by
+// waters, rivers, trails, hills, and how dry each spot is. 8 km across. You hatch by
 // the first pond, at (0, 0), near the south edge; the great lake is far north.
 import * as THREE from 'three';
 import { makeNoise2D, fbm, ridged } from '../noise.js';
@@ -40,12 +40,42 @@ addWater(-300, -6300, 420, 2.2);
 // What's near a spot, by 256 m squares.
 const GRID = 256, wGrid = new Map(), tGrid = new Map(), gk = (i, j) => i * 4096 + j, NONE = [];
 const put = (g, x0, z0, x1, z1, o) => { for (let i = Math.floor(x0 / GRID); i <= Math.floor(x1 / GRID); i++) for (let j = Math.floor(z0 / GRID); j <= Math.floor(z1 / GRID); j++) { const k = gk(i, j); if (!g.has(k)) g.set(k, []); g.get(k).push(o); } };
-for (const w of waters) { const e = w.max + 60; put(wGrid, w.x - e, w.z - e, w.x + e, w.z + e, w); }
+for (const w of waters) { const e = w.max + 99; put(wGrid, w.x - e, w.z - e, w.x + e, w.z + e, w); }
 export const watersAt = (x, z) => wGrid.get(gk(Math.floor(x / GRID), Math.floor(z / GRID))) || NONE;
+
+// ---------------------------------------------------------------- rivers
+// Each runs out of a lake, down to a water nearer the start. Dryness stops at
+// its banks until the lake it comes from is sealed: then it runs dry, and its
+// bed becomes a road of sand.
+export const rivers = [], rGrid = new Map();
+{
+  const R = seeded(3131), by = [...waters].filter((w) => w.r >= 22).sort((a, b) => Math.hypot(b.x, b.z) - Math.hypot(a.x, a.z)), taken = [];
+  for (const a of by) {
+    if (rivers.length >= 60) break;
+    const near = waters.filter((b) => b !== a && Math.hypot(b.x, b.z) < Math.hypot(a.x, a.z) && Math.hypot(b.x, b.z) > 430).sort((p, q) => Math.hypot(p.x - a.x, p.z - a.z) - Math.hypot(q.x - a.x, q.z - a.z)).slice(0, 6);
+    search: for (const b of near) for (const side of R() < 0.5 ? [1, -1] : [-1, 1]) {
+      const h = Math.atan2(b.z - a.z, b.x - a.x), aa = h + side * 0.7, ba = h + Math.PI - side * 0.7, A = [a.x + Math.cos(aa) * (a.R(aa) - 2.5), a.z + Math.sin(aa) * (a.R(aa) - 2.5)], B = [b.x + Math.cos(ba) * (b.R(ba) - 2.5), b.z + Math.sin(ba) * (b.R(ba) - 2.5)];
+      const L = Math.hypot(B[0] - A[0], B[1] - A[1]); if (L > 1300 || L < 90) continue;
+      const n = Math.max(4, Math.round(L / 20)), p = R() * 9, line = [], half = 4.2 + Math.min(4, a.r / 30);
+      for (let s = 0; s <= n; s++) { const t = s / n, o = Math.sin(t * Math.PI) * side * (L * 0.13 + Math.min(26, L * 0.06) * Math.sin(t * L * 0.017 + p) + 6 * Math.sin(t * L * 0.045 + p * 2)); line.push([A[0] + (B[0] - A[0]) * t + Math.sin(h) * o, A[1] + (B[1] - A[1]) * t - Math.cos(h) * o]); }
+      const bad = line.some(([x, z], i) => !inside(x, z, 90) || waters.some((w) => w !== a && w !== b && w.rim(x, z) < 45) || (i > 1 && a.rim(x, z) < 6) || (i < n - 1 && b.rim(x, z) < 6) || taken.some(([u, v]) => Math.hypot(u - x, v - z) < 45));
+      if (bad) continue;
+      const r = { river: true, id: rivers.length, line, half, from: a, to: b, L, done: false, level: WATER, front: 0, t: 0, cx: 0, cz: 0, reach: 0 };
+      for (const [x, z] of line) { r.cx += x / line.length; r.cz += z / line.length; } for (const [x, z] of line) r.reach = Math.max(r.reach, Math.hypot(x - r.cx, z - r.cz));
+      for (let i = 1; i < line.length; i++) { const [x0, z0] = line[i - 1], [x1, z1] = line[i], e = half + 99; put(rGrid, Math.min(x0, x1) - e, Math.min(z0, z1) - e, Math.max(x0, x1) + e, Math.max(z0, z1) + e, [x0, z0, x1 - x0, z1 - z0, (x1 - x0) ** 2 + (z1 - z0) ** 2, r]); }
+      taken.push(...line); rivers.push(r); break search;
+    }
+  }
+}
 export let rimWater = null;   // the water the last rimDist was measured from
 export function rimDist(x, z) {   // metres to the nearest water's edge (99: none close)
   let best = 99; rimWater = null;
   for (const w of watersAt(x, z)) { const d = Math.hypot(x - w.x, z - w.z) - w.max; if (d < best) { const r = w.rim(x, z); if (r < best) { best = r; rimWater = w; } } }
+  const segs = rGrid.get(gk(Math.floor(x / GRID), Math.floor(z / GRID)));
+  if (segs) {
+    let m = 1e9, r = null; for (const s of segs) { const t = clamp(((x - s[0]) * s[2] + (z - s[1]) * s[3]) / s[4], 0, 1), u = x - s[0] - s[2] * t, v = z - s[1] - s[3] * t, d = u * u + v * v; if (d < m) { m = d; r = s[5]; } }
+    m = Math.sqrt(m) - r.half - 1.1 * nEdge(x * 0.06, z * 0.06); if (m < best) { best = m; rimWater = r; }
+  }
   return best;
 }
 export function nearestWater(x, z, want = () => true) {
@@ -96,7 +126,7 @@ export const sand0At = (x, z) => 1 - ss(START.r - 4, START.r + 2.5, Math.hypot(x
 // under the plants, A the trail. It moves along with you in steps.
 const N = 512, CELL = 1.25, WIN = N * CELL, STEP = 64, LO = -12, SPAN = 40;
 let win = { i: 0, j: 0 };      // the window's corner, in cells
-const make = () => ({ edge: new Float32Array(N * N), dry: new Float32Array(N * N).fill(LO), sand: new Float32Array(N * N), shade: new Float32Array(N * N), trail: new Uint8Array(N * N) });
+const make = () => ({ rd: new Float32Array(N * N), rw: new Array(N * N).fill(null), edge: new Float32Array(N * N), dry: new Float32Array(N * N).fill(LO), sand: new Float32Array(N * N), shade: new Float32Array(N * N), trail: new Uint8Array(N * N) });
 let F = make(), G = make();
 const data = new Uint8Array(N * N * 4);
 export const map = new THREE.DataTexture(data, N, N, THREE.RGBAFormat);
@@ -104,9 +134,17 @@ map.magFilter = map.minFilter = THREE.LinearFilter;
 export const U = { uMap: { value: map }, uWin: { value: new THREE.Vector2() }, uTime: { value: 0 }, uYou: { value: new THREE.Vector3() } };
 const X = (i) => (i + 0.5) * CELL;
 // How far past (x, z) the dryness has come. Every sealed water spreads its own.
-function margin(ws, x, z, e) {
+function margin(ws, x, z, e, rd, rw) {
   let m = LO; for (const w of ws) { const d = Math.hypot(x - w.x, z - w.z) - w.max; if (w.front - d - 3 - e < m) continue; m = Math.max(m, w.front - Math.max(0, w.rim(x, z) + 5) - e); }
-  return Math.min(m, LO + SPAN);
+  // A river that has run dry spreads a little of its own; one that still flows, or a lake that isn't sealed, keeps its banks green.
+  if (rw) { if (rw.done) { if (rw.river && rw.front > 0) m = Math.max(m, rw.front - Math.max(0, rd + 5) - e * 0.5); } else m = Math.min(m, rd - 8 + e * 0.3); }
+  return Math.max(LO, Math.min(m, LO + SPAN));
+}
+// The same, roughly, for places outside the window: is it desert there?
+export function isDesert(x, z) {
+  let m = -99; for (const w of waters) if (w.front > 0) { const d = Math.hypot(x - w.x, z - w.z) - w.max; if (w.front - d > m) m = Math.max(m, w.front - Math.max(0, w.rim(x, z) + 5) - 3); }
+  const rd = rimDist(x, z), w = rimWater; if (w) { if (w.done) { if (w.river) m = Math.max(m, w.front - Math.max(0, rd + 5)); } else m = Math.min(m, rd - 8); }
+  return m > 14 || Math.hypot(x - START.x, z - START.z) < START.r - 5;
 }
 const live = (i0, j0) => waters.filter((w) => w.front > 0 && Math.abs(w.x - (i0 + N / 2) * CELL) < WIN / 2 + w.max + w.front + 20 && Math.abs(w.z - (j0 + N / 2) * CELL) < WIN / 2 + w.max + w.front + 20);
 function pack(f, j0 = 0, j1 = N) {
@@ -120,9 +158,9 @@ function* fill(ni, nj, old) {
     for (let i = 0; i < N; i++) {
       const k = j * N + i, oi = i + ni - win.i, oj = j + nj - win.j;
       f.shade[k] = 0;
-      if (old && oi >= 0 && oj >= 0 && oi < N && oj < N) { const o = oj * N + oi; f.edge[k] = F.edge[o]; f.sand[k] = F.sand[o]; f.trail[k] = F.trail[o]; f.dry[k] = F.dry[o]; continue; }
+      if (old && oi >= 0 && oj >= 0 && oi < N && oj < N) { const o = oj * N + oi; f.edge[k] = F.edge[o]; f.sand[k] = F.sand[o]; f.trail[k] = F.trail[o]; f.dry[k] = F.dry[o]; f.rd[k] = F.rd[o]; f.rw[k] = F.rw[o]; continue; }
       const x = X(i + ni), z = X(j + nj);
-      f.edge[k] = 9 * nEdge(x * 0.03, z * 0.03) + 4 * nEdge(x * 0.11, z * 0.11) + 3; f.sand[k] = Math.hypot(x - START.x, z - START.z) < 20 ? sand0At(x, z) : 0; f.trail[k] = 255 * (1 - ss(0.7, 1.9, trailDist(x, z))); f.dry[k] = margin(ws, x, z, f.edge[k]);
+      f.edge[k] = 9 * nEdge(x * 0.03, z * 0.03) + 4 * nEdge(x * 0.11, z * 0.11) + 3; f.sand[k] = Math.hypot(x - START.x, z - START.z) < 20 ? sand0At(x, z) : 0; f.trail[k] = 255 * (1 - ss(0.7, 1.9, trailDist(x, z))); f.rd[k] = rimDist(x, z); f.rw[k] = rimWater; f.dry[k] = margin(ws, x, z, f.edge[k], f.rd[k], f.rw[k]);
     }
     if (j % 4 === 3) yield;
   }
@@ -144,7 +182,7 @@ export function moveWindow(x, z, now = false) {
   if (job) { const t = performance.now(); while (performance.now() - t < 2.5) if (job.next().done) { job = null; redo = true; break; } return; }
   if (redo || sweep) {   // the spreading fronts, a strip per frame
     const ws = live(win.i, win.j), j1 = Math.min(N, sweep + 48); if (!sweep) redo = false;
-    if (ws.length) for (let j = sweep; j < j1; j++) { const z0 = X(j + win.j); for (let i = 0; i < N; i++) { const k = j * N + i; if (F.dry[k] < LO + SPAN) F.dry[k] = margin(ws, X(i + win.i), z0, F.edge[k]); } }
+    if (ws.length || rivers.some((r) => r.front > 0)) for (let j = sweep; j < j1; j++) { const z0 = X(j + win.j); for (let i = 0; i < N; i++) { const k = j * N + i; if (F.dry[k] < LO + SPAN) F.dry[k] = margin(ws, X(i + win.i), z0, F.edge[k], F.rd[k], F.rw[k]); } }
     sweep = j1 >= N ? 0 : j1;
     if (!sweep) { pack(F); map.needsUpdate = true; shadeDirty = false; }
   } else if (shadeDirty) { shadeDirty = false; pack(F); map.needsUpdate = true; }

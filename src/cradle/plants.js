@@ -145,11 +145,13 @@ export const finds = waters.map((w, i) => {
   return { ruin: (kind === 'ruin' || kind === 'both') && { x: i ? w.x + Math.cos(a) * d : 21, z: i ? w.z + Math.sin(a) * d : -17, turn: i ? R() * TAU : 0 },
     bones: (kind === 'bones' || kind === 'both') && { x: i ? w.x + Math.cos(b) * rb : -7.4, z: i ? w.z + Math.sin(b) * rb : 5.5, yaw: i ? -b + Math.PI / 2 + (R() - 0.5) : 0.85, s: i ? 0.8 + R() * 0.9 : 1 } };
 });
+for (const f of finds) if (f.ruin && rimDist(f.ruin.x, f.ruin.z) < 2.5) f.ruin = false;   // (a river runs there)
 const ruins = finds.map((f) => f.ruin).filter(Boolean);
 
+const tag = (o) => o.x.toFixed(1) + ',' + o.z.toFixed(1), fm = new THREE.Matrix4(), fr = new THREE.Matrix4(), axis = new THREE.Vector3();
 export class Jungle {
   constructor(scene) {
-    this.scene = scene; this.big = new Map(); this.small = new Map(); this.queue = []; this.meshes = new Set(); this.blockCells = new Map();
+    this.scene = scene; this.big = new Map(); this.small = new Map(); this.queue = []; this.meshes = new Set(); this.blockCells = new Map(); this.felled = new Set(); this.falling = [];
     reseed(77); this.shapes();
   }
   shapes() {
@@ -193,7 +195,7 @@ export class Jungle {
     for (let v = 0; v < geos.length; v++) {
       const l = spots.filter((s, i) => (s.v ?? i) % geos.length === v); if (!l.length) continue;
       const im = new THREE.InstancedMesh(geos[v], mat.m || mat, l.length);
-      l.forEach((s, i) => { dummy.position.set(s.x, s.y ?? soil(s.x, s.z) - 0.02, s.z); dummy.rotation.set(s.rx || 0, s.yaw ?? rand() * TAU, s.rz || 0); dummy.scale.set(s.s, s.s * (s.h || 1), s.s); dummy.updateMatrix(); im.setMatrixAt(i, dummy.matrix); im.setColorAt(i, tint.set(s.c || '#ffffff').multiplyScalar(s.k || 1)); });
+      l.forEach((s, i) => { dummy.position.set(s.x, s.y ?? soil(s.x, s.z) - 0.02, s.z); dummy.rotation.set(s.rx || 0, s.yaw ?? rand() * TAU, s.rz || 0); dummy.scale.set(s.s, s.s * (s.h || 1), s.s); dummy.updateMatrix(); im.setMatrixAt(i, dummy.matrix); if (s.b) s.b.parts.push({ im, i, m: dummy.matrix.clone() }); im.setColorAt(i, tint.set(s.c || '#ffffff').multiplyScalar(s.k || 1)); });
       if (mat.depth) im.customDepthMaterial = mat.depth;
       im.castShadow = cast; im.receiveShadow = true; im.computeBoundingSphere(); im.visible = false;
       im.userData = { far, full: l.length, thin, c: im.boundingSphere.center.clone(), r: im.boundingSphere.radius };
@@ -220,22 +222,25 @@ export class Jungle {
       if (rand() > p.o(2.6, 6.5) * (Math.hypot(x - START.x, z - START.z) < START.r + 2 ? 0 : 1) * (0.35 + 0.65 * ss(4, 34, p.rd)) * 0.75 || trees.some((t) => Math.hypot(t.x - x, t.z - z) < 5.4)) continue;
       const g = patchy(x, z, 0.018, 1, 0.45, 0.7), kind = q < 0.36 ? 'tall' : q < 0.36 + 0.34 * g ? 'gold' : q < 0.68 && patchy(x, z, 0.03, 2, 0.5, 0.7) > 0.3 ? 'red' : 'small', K = S.trees[kind];
       const t = { x, z, y: soil(x, z) - 0.02, kind, v: (rand() * K.v.length) | 0, s: rr(0.82, 1.2), yaw: rand() * TAU, leaf: pick(K.cols), k: rr(0.85, 1.15) };
-      trees.push(t); blocks.push({ x, z, r: K.wide * t.s }); shade.push([x, z, 5, 0.35]);
+      trees.push(t); t.b = { x, z, r: K.wide * t.s, kind: 'tree', tall: 14 * t.s, parts: [] }; if (this.felled.has(tag(t))) t.gone = true; else blocks.push(t.b); shade.push([x, z, 5, 0.35]);
     }
     yield;
-    for (const [k, K] of Object.entries(S.trees)) { const l = trees.filter((t) => t.kind === k); this.plant(cell, K.v.map((v) => v[0]), S.bark, l.map((t) => ({ ...t, k: 1 })), all); this.plant(cell, K.v.map((v) => v[1]), K.mat, l.map((t) => ({ ...t, c: t.leaf })), all); }
+    for (const [k, K] of Object.entries(S.trees)) { const l = trees.filter((t) => t.kind === k && !t.gone); this.plant(cell, K.v.map((v) => v[0]), S.bark, l.map((t) => ({ ...t, k: 1 })), all); this.plant(cell, K.v.map((v) => v[1]), K.mat, l.map((t) => ({ ...t, c: t.leaf })), all); }
     next(); this.plant(cell, S.vines.g, S.vines.m, trees.filter((t) => t.kind === 'tall').flatMap((t) => some(5, () => { const a = rand() * TAU, r = rr(1.2, 4.6); return { x: t.x + Math.cos(a) * r, z: t.z + Math.sin(a) * r, y: t.y + rr(10, 14.5) * t.s, s: rr(1, 1.5), c: pick(cGreens), k: 0.9 }; })), { far: 130 });
     yield; next();
     const canes = [], groves = ci === -1 && cj === 0 ? [[-19, 9], [-24, 25]] : ci === 0 && cj === 0 ? [[24, 20]] : some(rand() < 0.55 ? 1 : rand() < 0.4 ? 2 : 0, () => [x0 + rr(8, BIG - 8), z0 + rr(8, BIG - 8)]);
-    for (const [gx, gz] of groves) for (let i = 0; i < 46; i++) { const a = rand() * TAU, r = Math.sqrt(rand()) * 6.5, x = gx + Math.cos(a) * r, z = gz + Math.sin(a) * r; if (this.spot(x, z).o(1.4, 1.5) < 0.5 || canes.some((c) => Math.hypot(c.x - x, c.z - z) < 0.42)) continue; canes.push({ x, z, s: rr(0.75, 1.35), yaw: rand() * TAU, v: canes.length % 3 }); }
+    for (const [gx, gz] of groves) for (let i = 0; i < 46; i++) { const a = rand() * TAU, r = Math.sqrt(rand()) * 6.5, x = gx + Math.cos(a) * r, z = gz + Math.sin(a) * r; if (this.spot(x, z).o(1.4, 1.5) < 0.5 || canes.some((c) => Math.hypot(c.x - x, c.z - z) < 0.42)) continue; const c = { x, z, s: rr(0.75, 1.35), yaw: rand() * TAU, v: canes.length % 3 }; c.b = { x, z, r: 0.12 * c.s, kind: 'cane', tall: 8, parts: [] }; canes.push(c); }
+    for (let i = canes.length; i--;) if (this.felled.has(tag(canes[i]))) canes.splice(i, 1);
     this.plant(cell, S.cane.map((c) => c[0]), S.caneM, canes.map((c) => ({ ...c, c: pick(['#6f9a3c', '#86a544', '#5d8a3a']) })), { far: 170, thin: false }); this.plant(cell, S.cane.map((c) => c[1]), S.caneL, canes.map((c) => ({ ...c, c: '#7ea93a' })), { far: 170, thin: false });
-    for (const c of canes) { blocks.push({ x: c.x, z: c.z, r: 0.12 * c.s }); shade.push([c.x, c.z, 1.6, 0.16]); }
+    for (const c of canes) { blocks.push(c.b); shade.push([c.x, c.z, 1.6, 0.16]); }
     yield; next();
     // Mossy rocks: some big ones by the water, the rest in the green.
     const rocks = this.scatter(x0, z0, BIG, 26, (p) => p.o(2, 1.5) * (p.rd < 7 ? 0.75 : 0.4), (p) => ({ s: Math.pow(rand(), p.rd < 7 ? 1.1 : 2.4) * (p.rd < 7 ? 3 : 2.3) + 0.35 }), 3.5);
     if (ci >= -1 && ci <= 0 && cj >= -1 && cj <= 0) for (const [x, z, s] of [[-15.5, -13, 3.6], [-19.5, -9, 2.4], [-12, -18, 2.1], [17, 9, 1.5], [-9, 18.5, 1.7], [-3, 24, 1.1], [15, 33, 1.8], [-8, 40, 2.6], [20, 44, 2.2], [27, -13, 1.6]]) if (Math.floor(x / BIG) === ci && Math.floor(z / BIG) === cj) rocks.push({ x, z, s });
+    for (const q of rocks) q.b = { x: q.x, z: q.z, r: q.s * 0.88, kind: 'rock', tall: q.s * 1.7, parts: [] };
+    for (let i = rocks.length; i--;) if (this.felled.has(tag(rocks[i]))) rocks.splice(i, 1);
     this.plant(cell, S.rocks.g, S.rocks.m, rocks.map((q) => ({ ...q, y: soil(q.x, q.z) + q.s * 0.16, rx: rr(-0.2, 0.2), rz: rr(-0.2, 0.2) })), { far: 200, thin: false });
-    for (const q of rocks) { blocks.push({ x: q.x, z: q.z, r: q.s * 0.88 }); shade.push([q.x, q.z, q.s * 1.5, 0.5]); }
+    for (const q of rocks) { blocks.push(q.b); shade.push([q.x, q.z, q.s * 1.5, 0.5]); }
     cell.rocks = rocks;
     for (const f of finds) {
       const r = f.ruin, b = f.bones;
@@ -265,6 +270,22 @@ export class Jungle {
   block(cell) {
     cell.bk = new Set();
     for (const b of cell.blocks) for (let i = Math.floor((b.x - b.r - 1) / 6); i <= Math.floor((b.x + b.r + 1) / 6); i++) for (let j = Math.floor((b.z - b.r - 1) / 6); j <= Math.floor((b.z + b.r + 1) / 6); j++) { const k = i + ',' + j; if (!this.blockCells.has(k)) this.blockCells.set(k, []); this.blockCells.get(k).push(b); b.cell = cell; cell.bk.add(k); }
+  }
+  // The worm runs into something: a dead tree topples away from her, a rock sinks into the sand.
+  fell(b, dx, dz) {
+    if (b.down) return; b.down = true; this.felled.add(tag(b)); const l = Math.hypot(dx, dz) || 1;
+    for (let i = Math.floor((b.x - b.r - 1) / 6); i <= Math.floor((b.x + b.r + 1) / 6); i++) for (let j = Math.floor((b.z - b.r - 1) / 6); j <= Math.floor((b.z + b.r + 1) / 6); j++) { const k = i + ',' + j, c = this.blockCells.get(k); if (c) this.blockCells.set(k, c.filter((o) => o !== b)); }
+    this.falling.push({ b, ax: dz / l, az: -dx / l, y: soil(b.x, b.z), t: 0 });
+  }
+  fall(dt, thud) {
+    if (!this.falling.length) return;
+    this.falling = this.falling.filter((f) => {
+      f.t += dt; const { b } = f, rock = b.kind === 'rock', T = rock ? 1.6 : b.kind === 'cane' ? 1 : 1.9, q = Math.min(1, f.t / T), a = rock ? 0 : 1.5 * q * q * q + (q >= 1 ? 0 : 0.04 * q), sink = rock ? b.tall * q * q : 0.9 * ss(T + 2, T + 10, f.t);
+      fm.makeTranslation(b.x, f.y - sink, b.z).multiply(fr.makeRotationAxis(axis.set(f.ax, 0, f.az), a)).multiply(fr.makeTranslation(-b.x, -f.y, -b.z));
+      for (const p of b.parts) { p.im.setMatrixAt(p.i, fr.multiplyMatrices(fm, p.m)); p.im.instanceMatrix.needsUpdate = true; }
+      if (q >= 1 && !f.hit) { f.hit = true; thud(b, -f.az, f.ax); }
+      return f.t < T + 10;
+    });
   }
   drop(map, k, tag) {
     const cell = map.get(k); map.delete(k); cell.gone = true; shades.delete(tag + k);

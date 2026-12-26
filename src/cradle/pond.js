@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import { makerGeometry, makerMaterial } from '../critters.js';
 import { rnd, clamp, angleTo } from '../util.js';
-import { GLSL, U, TAU, WATER, START, waters, rimDist, rimWater, nearestWater, soil, noise, groundAt, normalAt, dryAt, touchDry, ss } from './land.js';
+import { GLSL, U, TAU, WATER, START, waters, rivers, watersAt, rimDist, rimWater, nearestWater, soil, noise, groundAt, normalAt, dryAt, touchDry, ss } from './land.js';
 
 const PER = 4, WALL = 420, UP = new THREE.Vector3(0, 1, 0);
 const q = new THREE.Quaternion(), qy = new THREE.Quaternion(), n3 = new THREE.Vector3(), m4 = new THREE.Matrix4(), p3 = new THREE.Vector3(), s3 = new THREE.Vector3();
@@ -24,6 +24,27 @@ export class Herd {
 // How each water stands: how much of its shore is sealed, how far it has sunk, how far the dryness has come.
 for (const w of waters) { w.seg = Math.max(72, Math.round(TAU * w.r / 1.27)); w.fill = null; w.sealed = 0; w.done = false; w.t = 0; w.level = WATER; w.front = 0; w.slow = Math.sqrt(w.r / 14.5); }
 
+// The water's surface. flow: how fast it runs (m/s; rivers).
+function waterMaterial(env, uLevel, flow) {
+  const mat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.06, metalness: 0, transparent: true, envMap: env, envMapIntensity: 1.5 });
+  mat.onBeforeCompile = (s) => {
+    Object.assign(s.uniforms, U, { uLevel, uFlow: { value: flow } });
+    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute float aBed; attribute vec2 aFlow; uniform float uTime, uFlow; varying float vDeep; varying vec2 vP; uniform float uLevel;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvDeep = uLevel - aBed; vP = aFlow - vec2(0.0, uTime * uFlow); transformed.y = uLevel - 0.02 * step(0.01, uFlow);');
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\n' + GLSL + `varying float vDeep; varying vec2 vP;
+      float wv(vec2 p) { return vnoise(p * 1.6 + uTime * vec2(0.35, 0.2)) * 0.5 + vnoise(p * 3.7 - uTime * vec2(0.3, 0.5)) * 0.3 + vnoise(p * 9.0 + uTime * 0.8) * 0.12; }`)
+      .replace('#include <color_fragment>', `
+        if (vDeep < 0.0) discard;
+        vec3 deep = mix(vec3(0.10, 0.17, 0.07), vec3(0.012, 0.055, 0.045), smoothstep(0.1, 1.6, vDeep));
+        float lily = 0.0;
+        diffuseColor = vec4(deep, clamp(0.25 + 0.72 * (1.0 - exp(-vDeep * 2.2)), 0.0, 1.0) * smoothstep(0.0, 0.05, vDeep));`)
+      .replace('#include <normal_fragment_maps>', `
+        { float e = 0.06, h = wv(vP), calm = 0.75 / (1.0 + pow(length(vViewPosition) * 0.035, 2.0)); vec3 wn = normalize(vec3((h - wv(vP + vec2(e, 0.0))) * calm, 1.0, (h - wv(vP + vec2(0.0, e))) * calm));
+          normal = normalize((viewMatrix * vec4(wn, 0.0)).xyz); }`);
+  };
+  return mat;
+}
+
 class Look {   // a water's surface and the skin along its shore, drawn while you're near
   constructor(scene, env, w) {
     this.w = w; this.uLevel = { value: w.level };
@@ -35,22 +56,7 @@ class Look {   // a water's surface and the skin along its shore, drawn while yo
     for (let j = 0; j < m; j++) idx.push((rows - 1) * m + j, rows * m, (rows - 1) * m + (j + 1) % m);
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('aBed', new THREE.Float32BufferAttribute(bed, 1)); g.setIndex(idx);
     g.setAttribute('normal', new THREE.Float32BufferAttribute(pos.map((_, i) => (i % 3 === 1 ? 1 : 0)), 3));
-    const mat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.06, metalness: 0, transparent: true, envMap: env, envMapIntensity: 1.5 });
-    mat.onBeforeCompile = (s) => {
-      Object.assign(s.uniforms, U, { uLevel });
-      s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute float aBed; varying float vDeep; varying vec2 vP; uniform float uLevel;')
-        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvDeep = uLevel - aBed; vP = position.xz; transformed.y = uLevel;');
-      s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\n' + GLSL + `varying float vDeep; varying vec2 vP;
-        float wv(vec2 p) { return vnoise(p * 1.6 + uTime * vec2(0.35, 0.2)) * 0.5 + vnoise(p * 3.7 - uTime * vec2(0.3, 0.5)) * 0.3 + vnoise(p * 9.0 + uTime * 0.8) * 0.12; }`)
-        .replace('#include <color_fragment>', `
-          if (vDeep < 0.0) discard;
-          vec3 deep = mix(vec3(0.10, 0.17, 0.07), vec3(0.012, 0.055, 0.045), smoothstep(0.1, 1.6, vDeep));
-          float lily = 0.0;
-          diffuseColor = vec4(deep, clamp(0.25 + 0.72 * (1.0 - exp(-vDeep * 2.2)), 0.0, 1.0) * smoothstep(0.0, 0.05, vDeep));`)
-        .replace('#include <normal_fragment_maps>', `
-          { float e = 0.06, h = wv(vP), calm = 0.75 / (1.0 + pow(length(vViewPosition) * 0.035, 2.0)); vec3 wn = normalize(vec3((h - wv(vP + vec2(e, 0.0))) * calm, 1.0, (h - wv(vP + vec2(0.0, e))) * calm));
-            normal = normalize((viewMatrix * vec4(wn, 0.0)).xyz); }`);
-    };
+    g.setAttribute('aFlow', new THREE.Float32BufferAttribute(pos.filter((_, i) => i % 3 !== 1), 2)); const mat = waterMaterial(env, uLevel, 0);
     this.water = new THREE.Mesh(g, mat); this.water.receiveShadow = true; this.water.renderOrder = 2; this.water.frustumCulled = false; scene.add(this.water);
 
     // The skin stretched between the linked sandlings, along the shore.
@@ -93,23 +99,40 @@ class Look {   // a water's surface and the skin along its shore, drawn while yo
   drop(scene) { for (const m of [this.water, this.skin, this.far]) if (m) { scene.remove(m); m.geometry.dispose(); m.material.dispose(); } }
 }
 
+class RiverLook {   // a river's surface: a ribbon along its course
+  constructor(scene, env, r) {
+    this.w = r; this.uLevel = { value: r.level }; const pos = [], bed = [], flow = [], idx = [], C = 9, line = r.line, pts = []; let run = 0;
+    for (let i = 1; i < line.length; i++) { const [a, b] = line[i - 1], [c, d] = line[i], n = Math.round(Math.hypot(c - a, d - b) / 3.4); for (let k = 0; k < n; k++) pts.push([a + (c - a) * k / n, b + (d - b) * k / n]); } pts.push(line[line.length - 1]);
+    pts.forEach(([x, z], i) => {
+      const p = pts[Math.max(0, i - 3)], q = pts[Math.min(pts.length - 1, i + 3)], l = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1, nx = (q[1] - p[1]) / l, nz = -(q[0] - p[0]) / l; if (i) run += Math.hypot(x - pts[i - 1][0], z - pts[i - 1][1]);
+      for (let c = 0; c < C; c++) { const o = (c / (C - 1) * 2 - 1) * (r.half + 2.4), u = x + nx * o, v = z + nz * o; pos.push(u, 0, v); bed.push(Math.min(r.from.rim(u, v), r.to.rim(u, v)) < -1.2 ? 9 : soil(u, v)); flow.push(o * 1.3, run * 0.55); }
+      if (i) for (let c = 0; c < C - 1; c++) { const a = (i - 1) * C + c; idx.push(a, a + 1, a + C, a + 1, a + C + 1, a + C); }
+    });
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(pos.map((_, i) => (i % 3 === 1 ? 1 : 0)), 3)); g.setAttribute('aBed', new THREE.Float32BufferAttribute(bed, 1)); g.setAttribute('aFlow', new THREE.Float32BufferAttribute(flow, 2)); g.setIndex(idx);
+    const m = waterMaterial(env, this.uLevel, 0.9); m.side = THREE.DoubleSide; this.water = new THREE.Mesh(g, m); this.water.receiveShadow = true; this.water.renderOrder = 2; this.water.frustumCulled = false; scene.add(this.water);
+  }
+  update() { this.uLevel.value = this.w.level; this.water.visible = this.w.level > -2.5; }
+  drop(scene) { scene.remove(this.water); this.water.geometry.dispose(); this.water.material.dispose(); }
+}
+
 export class Waters {
   constructor(scene, env) { this.scene = scene; this.env = env; this.looks = new Map(); this.wall = new Herd(scene, WALL); this.sealed = 0; this.dryT = 0; }
   seg(w, x, z) { return ((Math.floor((Math.atan2(z - w.z, x - w.x) / TAU + 1) * w.seg) % w.seg) + w.seg) % w.seg; }
   // Someone at the shore adds their skin to the wall. True while there's something to do here.
   work(x, z, amt) {
-    const rd = rimDist(x, z), w = rimWater; if (!w || w.done || Math.abs(rd + 0.3) > 1.7) return false;
+    const w = watersAt(x, z).find((q) => !q.done && Math.abs(q.rim(x, z) + 0.3) < 1.7); if (!w) return false;
     if (!w.fill) w.fill = new Float32Array(w.seg);
     const i = this.seg(w, x, z); let did = false;
     for (const [k, q] of [[0, 1], [1, 0.45], [-1, 0.45]]) { const j = (i + k + w.seg) % w.seg; if (w.fill[j] < 1) { w.fill[j] = Math.min(1, w.fill[j] + amt * q); did = w.dirty = w.moved = true; } }
     return did;
   }
-  // The nearest gap in this water's wall.
-  gap(w, x, z) {
-    const s = this.seg(w, x, z);
-    for (let k = 0; k <= 40; k++) for (const d of k ? [k, -k] : [0]) { const i = (s + d + w.seg) % w.seg; if (!w.fill || w.fill[i] < 1) { const a = ((i + 0.5) / w.seg) * TAU, r = w.R(a) + 0.1; return { x: w.x + Math.cos(a) * r, z: w.z + Math.sin(a) * r }; } }
-    return null;
+  // The nearest gap in this water's wall that no one else (taken) is on.
+  gap(w, x, z, taken) {
+    const s = this.seg(w, x, z), half = w.seg >> 1;
+    for (let k = 0; k <= half; k++) for (const d of k ? [k, -k] : [0]) { const i = (s + d + w.seg) % w.seg; if ((!w.fill || w.fill[i] < 1) && !taken.has(i)) return i; }
+    return -1;
   }
+  spot(w, i) { const a = ((i + 0.5) / w.seg) * TAU, r = w.R(a) + 0.1; return { x: w.x + Math.cos(a) * r, z: w.z + Math.sin(a) * r }; }
   update(dt, you) {
     let spread = false; this.sealed = 0;
     for (const w of waters) {
@@ -120,6 +143,12 @@ export class Waters {
       } else w.level = WATER - 0.05 * w.sealed;
       const d = Math.hypot(w.x - you.x, w.z - you.z) - w.max, l = this.looks.get(w);
       if (!l && d < 270) this.looks.set(w, new Look(this.scene, this.env, w)); else if (l && d > 340) { l.drop(this.scene); this.looks.delete(w); }
+    }
+    for (const r of rivers) {
+      if (r.from.done && !r.done) { r.done = true; this.cut = r; }
+      if (r.done && r.t < 120) { r.t += dt; r.level = WATER - 2.6 * ss(3, 45, r.t); r.front = 42 * ss(12, 95, r.t); spread = true; }
+      const d = Math.hypot(r.cx - you.x, r.cz - you.z) - r.reach, l = this.looks.get(r);
+      if (!l && d < 270) this.looks.set(r, new RiverLook(this.scene, this.env, r)); else if (l && d > 340) { l.drop(this.scene); this.looks.delete(r); }
     }
     if (spread && (this.dryT -= dt) < 0) { this.dryT = 0.12; touchDry(); }
     for (const l of this.looks.values()) l.update();
@@ -139,36 +168,46 @@ export class Waters {
 // How far the water's surface is above the ground here.
 export const waterLift = (x, z) => { const g = groundAt(x, z); return rimDist(x, z) < 0 ? Math.max(0, rimWater.level - g) : 0; };
 // The others: they idle until you pass, then follow you and help at the water.
+export const MOST = 260;
 export class Friends {
   constructor(scene, pond, n = 46) {
-    this.pond = pond; this.herd = new Herd(scene, n);
-    this.list = Array.from({ length: n }, (_, i) => {
-      let x, z; const a = rnd(0, TAU), r = i < 12 ? rnd(3, 9) : waters[0].R(a) + rnd(1, 4); x = Math.cos(a) * r + (i < 12 ? START.x : 0); z = Math.sin(a) * r + (i < 12 ? START.z : 0);
-      return { x, z, hx: x, hz: z, yaw: a, v: 0, s: rnd(0.42, 0.62), ph: rnd(0, 9), with: false, off: rnd(0, TAU), far: rnd(1, 2.6), t: rnd(0, 4), tx: x, tz: z };
-    });
+    this.pond = pond; this.herd = new Herd(scene, MOST); this.wild = n; this.job = null; this.list = [];
+    for (let i = 0; i < n; i++) { const a = rnd(0, TAU), r = i < 12 ? rnd(3, 9) : waters[0].R(a) + rnd(1, 4); this.add(Math.cos(a) * r + (i < 12 ? START.x : 0), Math.sin(a) * r + (i < 12 ? START.z : 0), false); }
   }
+  add(x, z, mine) { if (this.list.length >= MOST) return null; const f = { x, z, hx: x, hz: z, yaw: rnd(0, TAU), v: 0, s: rnd(0.42, 0.62), ph: rnd(0, 9), with: mine, off: rnd(0, TAU), far: rnd(1, 2.6), t: rnd(0, 4), tx: x, tz: z, seg: -1, pop: mine ? 0 : 1 }; this.list.push(f); return f; }
+  // They crawl together into you (binding into a worm): how many are still on their way.
+  gather(you, t) { this.list = this.list.filter((f) => !f.with || (Math.hypot(f.x - you.x, f.z - you.z) > 0.9 && t < 1)); while (this.list.length < this.wild) this.add(1e6, 1e6, false); return this.list.filter((f) => f.with).length; }
   update(dt, you, walk) {
-    this.count = 0; const w = this.pond.near, close = this.pond.nearD < 4.5 && !w.done;
-    this.list.forEach((f, i) => {
+    this.count = 0; const P = this.pond, w = P.near, small = you.kind === 'sand', ring = 1 + Math.sqrt(this.list.length) * 0.14;
+    if (small && P.nearD < 4.5 && !w.done) this.job = w; else if (this.job && (this.job.done || !small || this.job.rim(you.x, you.z) > 40)) this.job = null;
+    const job = this.job, taken = new Set(), cells = new Map(); let n = 0;
+    for (const f of this.list) { if (!job) f.seg = -1; else if (f.seg >= 0) { if (f.seg >= job.seg || (job.fill && job.fill[f.seg] >= 1)) f.seg = -1; else taken.add(f.seg); } const k = Math.floor(f.x) * 65536 + Math.floor(f.z); if (!cells.has(k)) cells.set(k, []); cells.get(k).push(f); }
+    if (this.list.length > this.wild) { let extra = this.list.length - this.wild; this.list = this.list.filter((f) => f.with || extra <= 0 || Math.hypot(you.x - f.x, you.z - f.z) < 90 || !extra--); }   // the ones you left behind
+    let seek = 12;   // looking for a gap takes a while: a few of them each frame
+    for (const f of this.list) {
       const d = Math.hypot(you.x - f.x, you.z - f.z); let want = 0, tx = f.tx, tz = f.tz;
-      if (!f.with && d < 6.5) f.with = true;
-      if (f.with && d > 45) f.with = false;
-      if (!f.with && d > 75 && (this.count < 40)) {   // the wild ones wait by the next water you come to
-        if (this.pond.nearD > 60 || this.pond.nearD < 25 || w.done) return this.herd.pose(i, f.x, f.z, f.yaw, 0, 0);
+      if (small && !f.with && d < 6.5) f.with = true;
+      if (f.with && d > (f.seg >= 0 ? 1200 : 160)) f.with = false;
+      if (!f.with && d > 75) {   // the wild ones wait by the next water you come to
+        if (P.nearD > 60 || P.nearD < 25 || w.done) continue;
         const a = rnd(0, TAU), r = w.R(a) + rnd(1, 4); f.x = f.hx = f.tx = w.x + Math.cos(a) * r; f.z = f.hz = f.tz = w.z + Math.sin(a) * r;
       }
       if (f.with) this.count++;
-      const gap = f.with && close && w.rim(f.x, f.z) < 5 ? this.pond.gap(w, f.x, f.z) : null;
-      f.busy = !!gap;
-      if (gap) { tx = gap.x; tz = gap.z; const g = Math.hypot(tx - f.x, tz - f.z); want = g > 0.35 ? 2.4 : 0; if (rimDist(f.x, f.z) < 1.2) this.pond.work(f.x, f.z, dt * 0.2); }
-      else if (f.with) { tx = you.x + Math.sin(f.off) * f.far; tz = you.z + Math.cos(f.off) * f.far; const g = Math.hypot(tx - f.x, tz - f.z); want = g > 0.5 ? Math.min(5.4, 0.6 + g * 1.3) : 0; }
+      f.pop = Math.min(1, f.pop + dt * 1.6);
+      if (f.with && job && f.seg < 0 && seek > 0 && Math.abs(job.rim(f.x, f.z)) < 9) { seek--; f.seg = P.gap(job, f.x, f.z, taken); if (f.seg >= 0) taken.add(f.seg); }
+      f.busy = f.with && job && f.seg >= 0;
+      if (you.binding) { if (f.with) { tx = you.x; tz = you.z; want = 7; } }
+      else if (f.busy) { const g = P.spot(job, f.seg); tx = g.x; tz = g.z; const e = Math.hypot(tx - f.x, tz - f.z); want = e > 0.35 ? Math.min(8, 2.2 + e * 0.6) : 0;
+        if (e > 5) { const a = Math.atan2(f.z - job.z, f.x - job.x), b = Math.atan2(g.z - job.z, g.x - job.x), q = a + Math.sign(angleTo(a, b)) * Math.min(3.5 / job.r, 0.4), r = job.R(q) + 0.3 + (f.far - 1) * 0.8; tx = job.x + Math.cos(q) * r; tz = job.z + Math.sin(q) * r; }   // round along the shore
+        if (e < 1.6) P.work(f.x, f.z, dt * 0.2); }
+      else if (f.with) { tx = you.x + Math.sin(f.off) * f.far * ring; tz = you.z + Math.cos(f.off) * f.far * ring; const g = Math.hypot(tx - f.x, tz - f.z); want = g > 0.5 ? Math.min(9, 0.6 + g * 1.3) : 0; }
       else { f.t -= dt; if (f.t < 0) { f.t = rnd(2, 6); f.tx = f.hx + rnd(-1.6, 1.6); f.tz = f.hz + rnd(-1.6, 1.6); } want = Math.hypot(tx - f.x, tz - f.z) > 0.3 ? 0.5 : 0; }
-      if (want) f.yaw += clamp(angleTo(f.yaw, Math.atan2(tx - f.x, tz - f.z)), -4 * dt, 4 * dt);
-      for (const o of this.list) if (o !== f) { const dx = f.x - o.x, dz = f.z - o.z, e = dx * dx + dz * dz; if (e < 0.3 && e > 1e-6) { const k = (0.55 - Math.sqrt(e)) * dt * 2 / Math.sqrt(e); f.x += dx * k; f.z += dz * k; } }
+      if (want) f.yaw += clamp(angleTo(f.yaw, Math.atan2(tx - f.x, tz - f.z)), -5 * dt, 5 * dt);
+      if (!you.binding) { const ci = Math.floor(f.x), cj = Math.floor(f.z); for (let i = ci - 1; i <= ci + 1; i++) for (let j = cj - 1; j <= cj + 1; j++) for (const o of cells.get(i * 65536 + j) || []) if (o !== f) { const dx = f.x - o.x, dz = f.z - o.z, e = dx * dx + dz * dz; if (e < 0.3 && e > 1e-6) { const k = (0.55 - Math.sqrt(e)) * dt * 2 / Math.sqrt(e); f.x += dx * k; f.z += dz * k; } } }
       f.v += clamp(want - f.v, -8 * dt, 6 * dt); f.ph += dt * (1.5 + f.v * 6);
       if (f.v > 0.01) walk(f, f.v * dt);
-      this.herd.pose(i, f.x, f.z, f.yaw, f.s, f.ph, waterLift(f.x, f.z));
-    });
-    this.herd.done();
+      if (d < 130) this.herd.pose(n++, f.x, f.z, f.yaw, f.s * f.pop, f.ph, waterLift(f.x, f.z) + (1 - f.pop) * f.pop * 2.4, d > 35 ? UP : null);
+    }
+    this.herd.m.count = n; this.herd.done();
   }
 }
