@@ -108,7 +108,7 @@ world.folk = new SandFolk(world, uCaves);
 world.swarm.pits = world.pits;
 world.share = new Share(world, player, net);   // the same harvesters, people and pits for everyone (share.js)
 world.lands = new Lands(world, player);           // lands to win and hold (lands.js)
-world.events = new DesertEvents(world, player);   // spice blooms and falling stars (events.js)
+world.events = new DesertEvents(world, player);   // spice blooms (events.js)
 world.shed = new Shedding(world, player);         // shedding your skin makes a trait stronger (shed.js)
 const fightUI = new FightUI(world, player);       // arrows toward your attacker (fightui.js)
 world.threats.push(player);

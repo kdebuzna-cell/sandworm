@@ -123,7 +123,7 @@ export class Minimap {
       g.beginPath(); g.moveTo(SIZE / 2, SIZE / 2); g.lineTo(px, pz); g.globalAlpha = 0.4; g.stroke(); g.globalAlpha = 1;
     }
     g.restore();
-    // Who holds this land, a challenger, a bloom or falling star: on the rim if it's further off.
+    // Who holds this land, a challenger, a bloom: on the rim if it's further off.
     const spot = (x, z) => {
       const dx = (x - cx) * k, dz = (z - cz) * k, c = Math.cos(turn), n = Math.sin(turn);
       const X = dx * c - dz * n, Y = dx * n + dz * c, q = Math.min(1, (SIZE / 2 - 9) / Math.max(1e-6, Math.hypot(X, Y)));
