@@ -5,6 +5,7 @@
 import * as THREE from 'three';
 import { SmallWorm, paintScars } from './player.js';
 import { geneTint, MUTATIONS, TRAITS } from './genes.js';
+import { levelOfTrait, nameOf, textAt, ROMAN } from './upgrades.js';
 
 // ---------------------------------------------------------------- pictures
 let R3 = null;
@@ -74,7 +75,9 @@ export function geneBadges(genes, pending = false) {
   }
   for (const k of (genes && genes.traits) || []) {
     const t = TRAITS[k];
-    if (t) s += `<span class="wc-badge" style="--c:${t.color}" title="${t.name}: ${t.text}">${svg(ICON[t.icon])}</span>`;
+    if (!t) continue;
+    const lv = levelOfTrait(genes, k);
+    s += `<span class="wc-badge" style="--c:${t.color}${lv > 1 ? ';position:relative' : ''}" title="${nameOf(genes, k, t.name)}: ${textAt(t.text, k, lv)}">${svg(ICON[t.icon])}${lv > 1 ? `<b style="position:absolute;right:-5px;bottom:-5px;font:800 9px/12px system-ui,sans-serif;padding:0 3px;border-radius:6px;background:#2a170b;color:#ffe0a8">${ROMAN[lv]}</b>` : ''}</span>`;
   }
   return s || '<span class="wc-none">none</span>';
 }
@@ -82,7 +85,7 @@ export function geneBadges(genes, pending = false) {
 export function geneWords(genes) {
   const out = [];
   if (genes && genes.mut && MUTATIONS[genes.mut]) out.push(MUTATIONS[genes.mut].name);
-  for (const k of (genes && genes.traits) || []) if (TRAITS[k]) out.push(`${TRAITS[k].name} <i>${TRAITS[k].text}</i>`);
+  for (const k of (genes && genes.traits) || []) if (TRAITS[k]) out.push(`${nameOf(genes, k, TRAITS[k].name)} <i>${textAt(TRAITS[k].text, k, levelOfTrait(genes, k))}</i>`);
   return out.join(' · ');
 }
 

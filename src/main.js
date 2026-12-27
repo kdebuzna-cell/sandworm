@@ -28,6 +28,7 @@ import { Share } from './share.js';
 import { PvP } from './pvp.js';
 import { Lands } from './lands.js';
 import { DesertEvents } from './events.js';
+import { Shedding } from './shed.js';
 import { FightUI } from './fightui.js';
 import { Patrols } from './patrols.js';
 import { Sound } from './audio.js';
@@ -108,6 +109,7 @@ world.swarm.pits = world.pits;
 world.share = new Share(world, player, net);   // the same harvesters, people and pits for everyone (share.js)
 world.lands = new Lands(world, player);           // lands to win and hold (lands.js)
 world.events = new DesertEvents(world, player);   // spice blooms and falling stars (events.js)
+world.shed = new Shedding(world, player);         // shedding your skin makes a trait stronger (shed.js)
 const fightUI = new FightUI(world, player);       // arrows toward your attacker (fightui.js)
 world.threats.push(player);
 let playing = true, lastStage = 'plankton', lastL = null, zoomTo = 0;
@@ -227,11 +229,14 @@ window.addEventListener('keydown', (e) => {
   if (playing && !e.repeat) {
     if (k === 'k') world.mating.toggleDance();
     if (k === 'g') world.mating.layEggs();
+    if (k === 't') world.shed.key();   // shed your skin (shed.js)
+    if ((k === '1' || k === '2') && world.shed.pick(k - 1)) return;
   }
   if (k === 'o' && playing && !e.repeat) { player.passive = !player.passive; flash(player.passive ? 'Passive ON: you won\'t hurt worms that aren\'t attacking you (O)' : 'Passive OFF (O)'); }
   if (k === 'u' && playing && !e.repeat) { player.noDig = !player.noDig; if (player.noDig) player.digS = null; flash(player.noDig ? 'Funnel digging OFF: circling under the sand won\'t dig a pit (U)' : 'Funnel digging ON (U)'); }
   if (k === 'v') { minimap.sense = !minimap.sense; minimapTimer = 0; }
   if (playing && k === 'c') { if (!e.repeat) input.surf = true; return; }   // surface gulp (player.js, gulp.js)
+  if (playing && k === 't') return;
   if (playing && 'cbtn'.includes(k)) { flash('Press P to leave your creature and watch the wider desert'); return; }
   if (k === 'x') toggleSeismic();
   if (k === 'h') document.getElementById('help').classList.toggle('hidden');
@@ -581,7 +586,7 @@ function playerHud() {
   for (const mate of p.stage === 'worm' ? (p.mates || []).filter((m) => !m.removed && m !== (rv && rv.r)) : []) {
     s += `<b style="color:#c89bff">Your mate</b> ${sexBadge(mate.sex)} (${bodyLength(mate.L)} m): ${far(Math.hypot(mate.head.x - p.x, mate.head.z - p.z))} ${compass(mate.head.x - p.x, mate.head.z - p.z)}, ${world.rivals.doing(mate)}<br>`;
   }
-  s += world.lands.status() + world.events.status() + world.patrols.status() + world.pvp.status() + world.mating.status() + world.brood.status();
+  s += world.shed.status() + world.lands.status() + world.events.status() + world.patrols.status() + world.pvp.status() + world.mating.status() + world.brood.status();
   s += `Stamina ${bar(p.stamina, '#c9b8ff')} <b>${kmh}</b> km/h<br>`;
   const ws = p.tremorNear(1500);
   if (ws) s += `<b style="color:#ffb27a">Tremor</b>: a giant ${Math.round(ws.d)} m away<br>`;
@@ -833,6 +838,7 @@ function step(dt, now, live) {
     world.brood.update(dt);
     world.lands.update(dt);
     world.events.update(dt);
+    world.shed.update(dt);
     // New body, new view: ease the camera to suit the size.
     if (player.stage !== lastStage || (player.worm && player.worm.L !== lastL)) {
       lastStage = player.stage; lastL = player.worm && player.worm.L;
