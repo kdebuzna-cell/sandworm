@@ -268,7 +268,7 @@ function toPlace(dt) {
 // 1 they gather in her shape, 2 her body closes over them from tail to head, 3 (wake) she comes to.
 function bind(dt) {
   const b = you.binding, R = girth(b.len); b.t += dt; const all = b.tGather + b.tJoin, k = clamp((b.t - b.tGather) / b.tJoin, 0, 1);
-  rig.dist = b.dist + (3 + b.len * 1.1 - b.dist) * ss(0.1, 0.95, b.t / all); quake = 0.12 + 0.6 * k; shake = Math.max(shake, 0.05 + 0.3 * k * Math.min(1, 0.4 + R * 0.4));
+  rig.dist = b.dist + (3 + b.len * 1.1 - b.dist) * ss(0.1, 0.95, b.t / all); quake = 0.12 + 0.6 * k; shake = Math.max(shake, 0.12);
   if (k <= 0) { if (Math.random() < dt * 12) { const p = b.line(Math.random() * b.len); puffs.burst(p.x, p.z, 0.4, 1); } return; }
   if (!b.body) { const o = 0.35 * R; b.body = { x: b.head.x, z: b.head.z, yaw: b.head.yaw, len: b.len, o, hy: groundAt(b.head.x, b.head.z) + o }; worm.layAlong(b.line, o); worm.open = 0; worm.show(true); sound.thud(R * 0.5); }
   b.from = 1.05 - 1.17 * k; worm.from = b.from; worm.ripple = 0.8 * (1 - ss(0.8, 1, k));

@@ -419,7 +419,7 @@ function updateRig(dt) {
   camera.position.y += rig.lift;
   if (camera.position.y < below) camera.position.y = below;
   // A short jolt when your worm bursts out of the sand or slams back in.
-  const sh = playing && (!follow || follow === player) && player.stage === 'worm' ? Math.min(1.5, player.shake || 0) : 0;
+  const sh = playing && !follow && player.stage === 'worm' ? Math.min(1, player.shake || 0) : 0;   // (not while the camera follows your worm: the user found that far too much)
   if (sh > 0.01) {
     const t = performance.now() / 1000, amp = sh * sh * rig.dist * 0.012;
     camera.position.x += Math.sin(t * 37) * amp; camera.position.y += Math.sin(t * 43 + 1) * amp; camera.position.z += Math.sin(t * 31 + 2) * amp;
