@@ -185,7 +185,7 @@ export class Waters {
   update(dt, you) {
     let spread = false, creep = false; this.sealed = 0;
     for (const w of waters) {
-      if (w.moved) { w.moved = false; let sum = 0; for (const f of w.fill) sum += f; w.sealed = sum / w.seg; if (w.sealed > 0.999) { w.done = true; w.sealed = 1; w.t = 0; this.just = w; } }
+      if (w.moved) { w.moved = false; let sum = 0; for (const f of w.fill) sum += f; w.sealed = sum / w.seg; if (w.sealed > 0.999) { w.done = true; w.sealed = 1; w.t = 0; if (!w.others) this.just = w; } }
       if (w.done) {
         this.sealed++; const top = w.range;
         if (w.front < top || w.level > w.gone) { w.t += dt; const t = w.t / w.slow; w.level = WATER - w.drop * ss(3, 48, t); w.front = Math.min(top, w.slow * (t < 3 ? 2 * t / 3 : 2 + 0.55 * (t - 3) + 1.15 * Math.max(0, t - 18))); spread = true; }
@@ -196,7 +196,7 @@ export class Waters {
       if (!l && d < 270) this.looks.set(w, new Look(this.scene, this.env, w)); else if (l && d > 340) { l.drop(this.scene); this.looks.delete(w); }
     }
     for (const r of rivers) {
-      if (r.from.done && !r.done) { r.done = true; this.cut = r; }
+      if (r.from.done && !r.done) { r.done = true; if (!r.from.others) this.cut = r; }
       if (r.done && r.t < 120) { r.t += dt; r.level = WATER - 2.6 * ss(3, 45, r.t); r.front = 42 * ss(12, 95, r.t); spread = true; }
       const d = Math.hypot(r.cx - you.x, r.cz - you.z) - r.reach, l = this.looks.get(r);
       if (!l && d < 270) this.looks.set(r, new RiverLook(this.scene, this.env, r)); else if (l && d > 340) { l.drop(this.scene); this.looks.delete(r); }

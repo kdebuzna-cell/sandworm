@@ -349,6 +349,21 @@ function size() { const w = innerWidth || 1, h = innerHeight || 1; camera.aspect
 addEventListener('resize', size);
 
 // ---------- words on screen ----------
+// The great lake is the goal: you needn't seal every water yourself. Once it has dried out, others see to the rest, six waters at a time, the nearest to the lake first, but never one in your sight.
+const great = waters.find((w) => w.r > 300); let ended = false, crews = [];
+function others(dt) {
+  if (!ended) { if (!great.done || great.level > great.gone || msgT > 0) return; ended = true; save(); say('You dried out this patch of jungle. Many others are at work sealing water away. Soon this whole area will be deep desert.', 14); }
+  if (pond.sealed === waters.length) return;
+  while (crews.length < 6) {
+    let w = null, best = 1e9; for (const q of waters) if (!q.done && !crews.some((c) => c.w === q) && Math.hypot(q.x - you.x, q.z - you.z) - q.max > 300) { const d = Math.hypot(q.x - great.x, q.z - great.z); if (d < best) { best = d; w = q; } }
+    if (!w) break; w.fill ||= new Float32Array(w.seg); crews.push({ w, t: 0, T: 15 + w.r * 0.35 });
+  }
+  crews = crews.filter((c) => {
+    const { w } = c; if (w.done) return false; c.t += dt; const k = Math.min(1, c.t / c.T); if (k === 1) w.others = true; else if (c.t - (c.last || 0) < 1) return true; c.last = c.t;   // (a step a second will do)
+    for (let i = 0; i < w.seg; i++) if (w.fill[i] < k) w.fill[i] = k; w.moved = w.dirty = true;
+    if (k === 1 && waters.every((q) => q.done || q === w)) say('The last water is gone. All of Arakkis is desert.', 10); return k < 1;
+  });
+}
 let msgT = 0, step1 = 0; const say = (t, s = 6) => { $('msg').textContent = t; $('msg').style.opacity = 1; msgT = s; };
 const wayTo = (w) => { const a = Math.atan2(w.x - you.x, w.z - you.z), d = angleTo(rig.yaw + Math.PI, a), s = Math.abs(d); return s < 0.5 ? 'ahead' : s > 2.4 ? 'behind you' : (s < 1.2 ? 'ahead, ' : '') + (d > 0 ? 'left' : 'right'); };
 let againT = 0, swimT = 0, shortOf = null;
@@ -369,9 +384,10 @@ function tell(dt) {
     if (rd > 30) shortOf = null; else if (rd < 5 && !w.done && shortOf !== w && friends.count < needed(w)) { shortOf = w; say(`The wall won't hold: ${w.name.replace(/^a /, 'this ')} needs ${needed(w)} sandlings, and you have ${friends.count}. Find wild ones, or split a longer worm.`, 8); }
     if (pc >= 50) tip(3, 'Half the pond is walled off. The jungle is starting to feel it…', 5);
   }
-  if (pond.just) { const s = pond.just, n = pond.sealed; pond.just = null; you.mass += 1.5 + s.r * 0.035; if (n > 1) say(waters.every((q) => q.done) ? 'The last water is gone. All of Arakkis is desert.' : pond.cut ? 'Sealed! The river that ran out of it is drying up: its bed will be a road of sand.' : `Sealed! ${n} of ${waters.length} waters are walled off.${n === 2 ? ' Between sealed waters the land dries out too: your deserts will grow together.' : ''}`, 7); pond.cut = null; save(); }
-  if (waters[0].done) tip(4, 'The water is sealed! Without it, the jungle begins to die.', 7);
-  if (waters[0].done && waters[0].level < -1.7) tip(5, 'Something was lying under the water all along…', 7);
+  if (pond.just) { const s = pond.just, n = pond.sealed; pond.just = null; you.mass += 1.5 + s.r * 0.035; if (n > 1) say(waters.every((q) => q.done) ? 'The last water is gone. All of Arakkis is desert.' : pond.cut ? 'Sealed! The river that ran out of it is drying up: its bed will be a road of sand.' : `Sealed! ${n} waters are walled off.${n === 2 ? ' Between sealed waters the land dries out too: your deserts will grow together.' : ''}`, 7); pond.cut = null; save(); }
+  others(dt);
+  if (waters[0].done && !ended) tip(4, 'The water is sealed! Without it, the jungle begins to die.', 7);
+  if (waters[0].done && !ended && waters[0].level < -1.7) tip(5, 'Something was lying under the water all along…', 7);
   if (you.kind === 'sand' && step1 < 7 && waters[0].front > 62 && friends.count >= NEED && dryAt(you.x, you.z) > 0.9 && !you.binding) { step1 = 7; say('The sand is deep enough now. Press T: you and your sandlings bind together into a worm.', 10); }
   if (you.kind === 'worm') {
     if (you.hp > 0.99 && msgT < 0) tip(8, 'Swim over fresh sand to feed and grow. Wet ground hurts you, and water is deadly.', 8);
@@ -391,7 +407,7 @@ function tell(dt) {
   const need = next ? needed(next.w) : 0, few = friends.count < need;
   $('goal').textContent = !next ? 'All the water is gone' : next.d < 12 && few ? `${next.w.name.replace(/^a /, 'This ').replace(/^t/, 'T')} needs ${need} sandlings. You have ${friends.count}.` : next.d < 12 ? `${next.w.name[0].toUpperCase() + next.w.name.slice(1)}: ${Math.floor(next.w.sealed * 100)}% walled off` : `Nearest water: ${next.w.name}, ${Math.round(next.d / 5) * 5} m ${wayTo(next.w)}${few ? ` (needs ${need} sandlings)` : ''}`;
   $('bar').firstElementChild.style.width = (next && next.d < 12 ? next.w.sealed * 100 : 0) + '%';
-  $('info').textContent = `${friends.count} sandlings with you · ${pond.sealed} of ${waters.length} waters sealed${you.stam < 0.98 ? ` · dash ${Math.round(you.stam * 100)}%` : ''}`;
+  $('info').textContent = `${friends.count} sandlings with you · ${pond.sealed} water${pond.sealed === 1 ? '' : 's'} sealed${you.stam < 0.98 ? ` · dash ${Math.round(you.stam * 100)}%` : ''}`;
 }
 
 // ---------- the map (N): green jungle turning to sand ----------
@@ -428,7 +444,7 @@ function drawMap() {
   for (const w of waters) { if (w.done && w.level < -3) { dot(w.x, w.z, 2, '#b8763a'); continue; } dot(w.x, w.z, Math.max(2.6, w.r * k), '#4aa3c8'); if (w.sealed > 0) { g.strokeStyle = '#ffd9a0'; g.lineWidth = 2; g.beginPath(); g.arc(px(w.x), pz(w.z), Math.max(2.6, w.r * k) + 2, 0, 6.284 * w.sealed); g.stroke(); } }
   if (!mapOn) return;   // (the words are only on the big map)
   let sand = 0; const n = 100; for (let i = 0; i < n * n; i++) { const x = MID.x + ((i % n + 0.5) / n - 0.5) * SIZE, z = MID.z + (((i / n | 0) + 0.5) / n - 0.5) * SIZE; if (joinV[(((z - MID.z) / SIZE + 0.5) * JM * 0.99999 | 0) * JM + (((x - MID.x) / SIZE + 0.5) * JM | 0)] > 9 || waters.some((w) => w.front > 4 && Math.hypot(x - w.x, z - w.z) < w.max + w.front - 9)) sand++; }
-  $('mapt').textContent = `${(sand / n / n * 100).toFixed(sand < 1000 ? 1 : 0)}% desert · ${pond.sealed} of ${waters.length} waters sealed${larder.eaten.size ? ' · dark patches: already fed on' : ''}`;
+  $('mapt').textContent = `${(sand / n / n * 100).toFixed(sand < 1000 ? 1 : 0)}% desert · ${pond.sealed} water${pond.sealed === 1 ? '' : 's'} sealed · ${!ended ? 'goal: dry out the great lake in the north' : pond.sealed < waters.length ? 'others are sealing the rest' : 'no water left'}${larder.eaten.size ? ' · dark patches: already fed on' : ''}`;
 }
 
 // You on it: every frame, so the arrow turns with you.
@@ -440,13 +456,13 @@ function drawYou() {
 // ---------- your progress, kept in this browser (test pages, ?nosave, only remember it until the tab is closed) ----------
 const KEY = jungleKey(), STORE = /[?&]nosave\b/.test(location.search) ? sessionStorage : localStorage;
 function save() {
-  const o = { t: Date.now(), sex: you.sex, sky: Math.round(air.t), x: +you.x.toFixed(1), z: +you.z.toFixed(1), yaw: +you.yaw.toFixed(2), tip: step1, kind: you.kind === 'worm' && you.split == null ? 'worm' : 'sand', len: +you.len.toFixed(2), mass: +you.mass.toFixed(2), hp: +you.hp.toFixed(2), next: Math.min(you.next, 999), n: (you.binding ? you.binding.n : friends.count) + (you.split != null ? you.parts - you.born : 0), ate: larder.pack(), bur: buried.pack(), down: [...jungle.felled].slice(-1500).join(' '), w: waters.filter((w) => w.fill || w.done).map((w) => [w.id, w.done ? Math.max(1, Math.round(w.t)) : 0, w.done ? '' : Array.from(w.fill, (f) => Math.round(f * 9)).join('')]) };
+  const o = { t: Date.now(), sex: you.sex, sky: Math.round(air.t), x: +you.x.toFixed(1), z: +you.z.toFixed(1), yaw: +you.yaw.toFixed(2), tip: step1, end: ended ? 1 : 0, kind: you.kind === 'worm' && you.split == null ? 'worm' : 'sand', len: +you.len.toFixed(2), mass: +you.mass.toFixed(2), hp: +you.hp.toFixed(2), next: Math.min(you.next, 999), n: (you.binding ? you.binding.n : friends.count) + (you.split != null ? you.parts - you.born : 0), ate: larder.pack(), bur: buried.pack(), down: [...jungle.felled].slice(-1500).join(' '), w: waters.filter((w) => w.fill || w.done).map((w) => [w.id, w.done ? Math.max(1, Math.round(w.t)) : 0, w.done ? '' : Array.from(w.fill, (f) => Math.round(f * 9)).join('')]) };
   try { STORE.setItem(KEY, JSON.stringify(o)); } catch {}
 }
 let gone = false; function forget() { gone = true; try { STORE.setItem(KEY, JSON.stringify({ t: Date.now(), sex: you.sex })); } catch {} }   // (still the same worm: only the jungle starts over)
 function restore() {
   let o; try { o = JSON.parse(STORE.getItem(KEY)); } catch {} if (o && (o.sex === 'F' || o.sex === 'M')) you.sex = o.sex; if (!o || !Array.isArray(o.w) || !isFinite(o.x + o.z + o.yaw)) return false;
-  Object.assign(you, { x: o.x, z: o.z, yaw: o.yaw }); step1 = o.tip || 0; if (o.sky >= 0 && o.sky < 900) air.t = o.sky; larder.unpack(o.ate); buried.unpack(o.bur); for (const t of String(o.down || '').split(' ')) if (t) jungle.felled.add(t);
+  Object.assign(you, { x: o.x, z: o.z, yaw: o.yaw }); step1 = o.tip || 0; ended = !!o.end; if (o.sky >= 0 && o.sky < 900) air.t = o.sky; larder.unpack(o.ate); buried.unpack(o.bur); for (const t of String(o.down || '').split(' ')) if (t) jungle.felled.add(t);
   const num = (v, d, a, b) => (isFinite(v) && v != null ? clamp(+v, a, b) : d); you.mass = num(o.mass, 10, 6, 120); you.next = num(o.next, 60, 60, 999); you.saved = { worm: o.kind === 'worm', n: num(o.n, 0, 0, 240) };
   if (you.saved.worm) { you.kind = 'worm'; you.len = num(o.len, 6, 6, LONGEST); you.hp = num(o.hp, 1, 0.1, 1); }
   for (const [id, t, f] of o.w) { const w = waters[id]; if (!w) continue; if (t) { w.done = true; w.sealed = 1; w.t = t; w.front = 0.01; w.fill = new Float32Array(w.seg).fill(1); } else if (f && f.length === w.seg) { w.fill = Float32Array.from(f, (c) => c / 9); w.moved = true; } }
