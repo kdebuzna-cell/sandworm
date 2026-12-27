@@ -14,6 +14,7 @@
 // When you carry on as one of your young, you take on its genes.
 import * as THREE from 'three';
 import { rnd } from './util.js';
+import { multOf, textAt, nameOf, levelOfTrait } from './upgrades.js';
 
 export const MUTATIONS = {
   black:  { name: 'Melanistic', text: 'almost black, with dark sandy tones', color: '#2a231d', ink: '#c9b49a', to: '#15110d', k: 0.74 },
@@ -26,7 +27,7 @@ export const MUTATIONS = {
 };
 export const MUTATION_KEYS = Object.keys(MUTATIONS);
 
-// k: the multiplier it gives (see traitK). icon: drawn by cards.js.
+// k: the multiplier it gives at level I (upgrades.js has all five). icon: drawn by cards.js.
 export const TRAITS = {
   strong:   { name: 'Strong',      text: '+10% damage',                    k: 1.10, color: '#e0503a', icon: 'fang' },
   hardy:    { name: 'Hardy',       text: '+10% health',                    k: 1.10, color: '#58c05a', icon: 'heart' },
@@ -74,7 +75,7 @@ export function rollGenes(parentMut = null) {
 
 // A trait's multiplier (1 if the worm hasn't got it).
 export function traitK(genes, key) {
-  return genes && genes.traits && genes.traits.includes(key) ? TRAITS[key].k : 1;
+  return genes && genes.traits && genes.traits.includes(key) ? multOf(genes, key) : 1;
 }
 
 // The skin colour change (SmallWorm's tint): { mul, to, k }.
@@ -93,6 +94,6 @@ export function genesText(g) {
   if (!g) return '';
   const parts = [];
   if (g.mut) parts.push(`mutation: ${MUTATIONS[g.mut].name}${g.inherited ? ' (from you)' : ''}`);
-  if (g.traits && g.traits.length) parts.push(`${g.traits.length > 1 ? 'traits' : 'trait'}: ${g.traits.map((k) => `${TRAITS[k].name} (${TRAITS[k].text})`).join(', ')}`);
+  if (g.traits && g.traits.length) parts.push(`${g.traits.length > 1 ? 'traits' : 'trait'}: ${g.traits.map((k) => `${nameOf(g, k, TRAITS[k].name)} (${textAt(TRAITS[k].text, k, levelOfTrait(g, k))})`).join(', ')}`);
   return parts.length ? parts.join('; ') : '';
 }
