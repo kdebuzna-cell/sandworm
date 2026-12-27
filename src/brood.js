@@ -527,8 +527,9 @@ export class Brood {
     for (const o of this.young) o.rival = null;
     P.sex = y.sex; P.mates = []; P.gravid = false; P.dancing = false; P.mating = false;
     P.x = y.x; P.z = y.z; P.yaw = y.yaw;
+    P.scars = []; P.scarsPending = [];   // your parent's scars aren't yours, whatever stage you carry on at
     if (y.stage === 'worm') {
-      P.debugStage('worm', y.level); P.xp = y.xp; P.scars = []; P.scarsPending = []; P.applyScars();
+      P.debugStage('worm', y.level); P.xp = y.xp; P.applyScars();
       if (this.world.mating) this.world.mating.amt = 0;
     } else if (y.stage === 'sandling') { P.debugStage('maker'); P.fed = Math.max(1, y.g * 45); }
     else { P.debugStage('plankton'); P.growth = Math.max(1, y.g * 100); }

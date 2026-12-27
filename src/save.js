@@ -67,7 +67,10 @@ export function applySave(P, s) {
     P.debugStage('worm', Math.max(1, s.level || 1));
     if (Number.isFinite(s.xp)) P.xp = s.xp;
     if (Number.isFinite(s.hp)) P.hp = Math.min(P.maxHp, Math.max(1, s.hp));
-    P.scars = s.scars || [];
+    // Until 2026-12-27 a young you carried on as from before it was a worm kept
+    // its parent's scars: those are older than its own life as a worm. Drop them.
+    const life = (P.stats.time || 0) + 10;
+    P.scars = (s.scars || []).filter((c) => !P.line.length || (c.age || 0) <= life);
     P.applyScars();
   } else {
     P.debugStage(s.stage === 'maker' ? 'maker' : 'plankton');
