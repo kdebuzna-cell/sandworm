@@ -506,10 +506,10 @@ export class Brood {
     return s;
   }
 
-  // Your own young before your brothers and sisters, then biggest first (worms by level, then sandlings, then larvae).
+  // Biggest first (worms by level, then sandlings, then larvae).
   ranked() {
     const rank = (y) => (y.stage === 'worm' ? 2000 + y.level : y.stage === 'sandling' ? 1000 + y.g : y.g);
-    return [...this.young].sort((a, b) => !!a.sib - !!b.sib || rank(b) - rank(a));
+    return [...this.young].sort((a, b) => rank(b) - rank(a));
   }
 
   // After dying: carry on as one of your young (the one picked on the death
@@ -519,8 +519,6 @@ export class Brood {
     if (!this.young.length) return false;
     const parent = P.sex === 'F' ? 'mother' : 'father';
     const y = pick && this.young.includes(pick) ? pick : this.ranked()[0];
-    // (A brother or sister? Then the worm that died was its sibling, not its parent.)
-    const kin = kinWord(y), dead = y.sib ? (P.sex === 'F' ? 'sister' : 'brother') : parent;
     this.young = this.young.filter((o) => o !== y);
     if (y.stage === 'worm') { P.genes = y.genes || rollGenes(y.pmut || null); P.genes.rolled = true; P.young = false; }
     else { P.genes = { tone: randomTone(), mut: null, traits: [], rolled: false }; P.young = true; P.parentMut = y.pmut || null; }   // it spins the wheel when it becomes a worm
@@ -539,19 +537,15 @@ export class Brood {
     // The rest are now your brothers and sisters, and your parent's funnels
     // are your mother's (or father's): you, a small worm, feast in them.
     for (const o of this.young) o.sib = true;
-    for (const c of this.clutches) if (!c.sib) c.sib = dead;
+    for (const c of this.clutches) if (!c.sib) c.sib = parent;
     const pits = this.world.pits;
-    if (pits) for (const p of pits.list) if (p.owner === P) {
-      const was = p.byParent;
-      p.byParent = !was ? dead : y.sib ? was : { sister: 'aunt', brother: 'uncle', aunt: 'aunt', uncle: 'uncle' }[was] || 'grand' + was.replace(/^(grand)+/, '');
-    }
+    if (pits) for (const p of pits.list) if (p.owner === P) p.byParent = p.byParent ? 'grand' + p.byParent.replace(/^(grand)+/, '') : parent;
     const grownSibs = this.young.filter((o) => o.grown);
     for (const o of grownSibs) this.release(o, false);
-    const left = pits && pits.list.find((p) => p.owner === P && !p.collapsing);
-    P.say(`You carry on as ${y.sib ? `your ${kin}` : 'one of your young'}: ${what}, ${y.sex === 'F' ? 'female' : 'male'}.` +
+    P.say(`You carry on as one of your young: ${what}, ${y.sex === 'F' ? 'female' : 'male'}.` +
       (this.young.length ? ` Your brothers and sisters are still out there.` : '') +
       (grownSibs.length ? (grownSibs.length > 1 ? ` The ${grownSibs.length} already grown are wild worms now: you can fight them.` : ` Your grown ${kinWord(grownSibs[0])} is a wild worm now: you can fight ${grownSibs[0].sex === 'F' ? 'her' : 'him'}.`) : '') +
-      (left ? ` Your ${left.byParent}'s funnel is still there: a small worm grows very fast in it.` : ''), 9);
+      (pits && pits.list.some((p) => p.owner === P && !p.collapsing) ? ` Your ${parent}'s funnel is still there: a small worm grows very fast in it.` : ''), 9);
     return true;
   }
 
