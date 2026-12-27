@@ -91,7 +91,7 @@ export const ray = (() => {
 const S = 512;
 function tile(base, draw, height = (r, g, b) => 0.3 * r + 0.6 * g + 0.1 * b) {
   const g = canvas(S, S); g.fillStyle = base; g.fillRect(0, 0, S, S);
-  const wrap = (x, y, r, f) => { for (const dx of [-S, 0, S]) for (const dy of [-S, 0, S]) if (x + dx > -r && x + dx < S + r && y + dy > -r && y + dy < S + r) { g.save(); g.translate(x + dx, y + dy); f(g); g.restore(); } };
+  const wrap = (x, y, r, f) => { const was = seed; for (const dx of [-S, 0, S]) for (const dy of [-S, 0, S]) if (x + dx > -r && x + dx < S + r && y + dy > -r && y + dy < S + r) { seed = was; g.save(); g.translate(x + dx, y + dy); f(g); g.restore(); } };   // (what crosses an edge is drawn exactly the same on the other side, or a seam shows)
   draw(g, wrap);
   const s = g.getImageData(0, 0, S, S).data, d = new Uint8Array(S * S * 4);
   for (let i = 0; i < d.length; i += 4) { d[i] = s[i]; d[i + 1] = s[i + 1]; d[i + 2] = s[i + 2]; d[i + 3] = height(s[i], s[i + 1], s[i + 2]); }

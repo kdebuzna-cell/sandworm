@@ -60,13 +60,13 @@ function puff(m, c, r, n, size, flat = 0.75, low = 0.5) {
 }
 // A bent, tapering branch, trunk or bone through points [x, y, z, radius].
 function limb(m, pts, seg = 8, lump = 0, vScale = 0.35, shade = 1) {
-  const curve = new THREE.CatmullRomCurve3(pts.map((p) => V(p[0], p[1], p[2]))), n = Math.max(3, (pts.length - 1) * 4), f = curve.computeFrenetFrames(n, false), L = curve.getLength(), ph = rand() * 9;
+  const curve = new THREE.CatmullRomCurve3(pts.map((p) => V(p[0], p[1], p[2]))), n = Math.max(3, (pts.length - 1) * 4), f = curve.computeFrenetFrames(n, false), L = curve.getLength(), ph = rand() * 9, wrap = Math.max(1, Math.round(pts.reduce((s, p) => s + p[3], 0) / pts.length * 4));   // (wrap: how often the bark goes round. The same all the way up, or it twists where it changes)
   let prev = 0; const rings = [];
   for (let i = 0; i <= n; i++) {
     const t = i / n, c = curve.getPoint(t), k = t * (pts.length - 1), a = Math.min(pts.length - 2, k | 0), r = pts[a][3] + (pts[a + 1][3] - pts[a][3]) * (k - a), first = m.p.length / 3;
     for (let j = 0; j <= seg; j++) {
       const b = (j / seg) * TAU, q = f.normals[i].clone().multiplyScalar(Math.cos(b)).addScaledVector(f.binormals[i], Math.sin(b));
-      m.vert(c.clone().addScaledVector(q, r * (1 + lump * Math.sin(b * 3 + ph + t * 2) + lump * 0.6 * Math.sin(b * 5 - ph))), q, (j / seg) * Math.max(1, Math.round(r * 4)), t * L * vScale, shade);
+      m.vert(c.clone().addScaledVector(q, r * (1 + lump * Math.sin(b * 3 + ph + t * 2) + lump * 0.6 * Math.sin(b * 5 - ph))), q, (j / seg) * wrap, t * L * vScale, shade);
     }
     if (i) for (let j = 0; j < seg; j++) m.i.push(prev + j, prev + j + 1, first + j, prev + j + 1, first + j + 1, first + j);
     if (i === 0 || i === n) {   // rounded ends

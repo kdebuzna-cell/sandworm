@@ -89,9 +89,10 @@ export function living({ map = null, sway = 0.02, wilt = 0, shed = false, rough 
 const TRI = `
   uniform sampler2D uTile, uMoss, uSand;
   vec4 tri(sampler2D t, vec3 p, vec3 n) { vec3 w = pow(abs(n), vec3(4.0)); w /= w.x + w.y + w.z; return texture2D(t, p.zy) * w.x + texture2D(t, p.xz) * w.y + texture2D(t, p.xy) * w.z; }
-  vec3 relief(vec3 n, vec3 p, float h, float k) { vec3 dx = dFdx(p), dy = dFdy(p), a = cross(dy, n), b = cross(n, dx); float d = dot(dx, a);
-    vec3 g = sign(d) * (dFdx(h) * a + dFdy(h) * b); return normalize(max(abs(d), 1e-12) * n - k * g); }
-  float gHgt;`;
+  vec3 relief(vec3 n, vec3 p, vec2 dh, float k) { vec3 dx = dFdx(p), dy = dFdy(p), a = cross(dy, n), b = cross(n, dx); float d = dot(dx, a);
+    vec3 g = sign(d) * (dh.x * a + dh.y * b); return normalize(max(abs(d), 1e-12) * n - k * g); }
+  vec3 relief(vec3 n, vec3 p, float h, float k) { return relief(n, p, vec2(dFdx(h), dFdy(h)), k); }
+  float gHgt; vec2 gDh;`;
 // Rock, bark and old stone, with moss where it's flat or damp and sand settling on it later.
 export function mossy({ tile = tex.rock, scale = 0.4, moss = 0.5, bump = 0.05, uv = false, tint = '#ffffff', tree = false, sway = 0, dryTint = '1.3' }) {
   const m = new THREE.MeshStandardMaterial({ color: tint, vertexColors: true, roughness: 0.92, metalness: 0 });
@@ -109,9 +110,10 @@ export function mossy({ tile = tex.rock, scale = 0.4, moss = 0.5, bump = 0.05, u
       c = mix(c, mc * mix(vec3(1.0), diffuseColor.rgb, 0.3), mk * (1.0 - smoothstep(0.55, 1.0, dry)));
       float sk = smoothstep(0.55, 0.85, wn.y + (n - 0.5) * 0.3) * smoothstep(0.6, 1.0, dry);
       c = mix(c * mix(1.0, ${dryTint}, dry), tri(uSand, vWP * 0.4, wn).rgb, sk * 0.85);
-      gHgt = mix(r.a, ms.a * 0.8 + 0.3, mk * (1.0 - dry));
+      ${uv ? `{ float mh = ms.a * 0.8 + 0.3; vec2 e = vec2(texture2D(uTile, vUv + dFdx(vUv)).a, texture2D(uTile, vUv + dFdy(vUv)).a) - r.a; gDh = mix(e, vec2(dFdx(mh), dFdy(mh)), mk * (1.0 - dry)); }   // (bark: the slope at every single pixel, or its thin slanting lines turn into beads)`
+        : 'gHgt = mix(r.a, ms.a * 0.8 + 0.3, mk * (1.0 - dry));'}
       diffuseColor.rgb = c; }`,
-    normal: `normal = relief(normal, -vViewPosition, gHgt, ${bump.toFixed(3)});`,
+    normal: `normal = relief(normal, -vViewPosition, ${uv ? 'gDh' : 'gHgt'}, ${bump.toFixed(3)});`,
   });
 }
 
