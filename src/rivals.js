@@ -961,7 +961,6 @@ class Rival {
         mgr.burst(w.spine[body.i].x, w.spine[body.i].z, R * 1.5, 30);
         P.say(power > 1.3 ? `You ram ${pro(this).him} hard!` : `You ram ${pro(this).him}. (Surge with Shift for harder hits.)`, 1.5);
         if (this.world.sfx) this.world.sfx.play('ram', Math.min(1, power / 1.3));
-        P.shake = Math.max(P.shake || 0, Math.min(1.3, 0.6 * power + 0.15));
         P.speed *= 0.4;
         if (mgr.engaged !== this) this.provoke();
         if (this.state !== 'fight') { this.setState('fight'); this.pt = 1.2; }
@@ -982,7 +981,6 @@ class Rival {
         this.kickX += Math.sin(P.yaw) * (4 + 0.5 * pw.L); this.kickZ += Math.cos(P.yaw) * (4 + 0.5 * pw.L);
         mgr.burst(px, pz, R * 2, 40);
         if (mgr.engaged !== this) this.provoke();
-        P.shake = Math.max(P.shake || 0, 1.3);
         P.say(`You burst up into ${pro(this).him} from below!`, 2);
         if (this.phase === 'windup' || this.phase === 'lunge') { this.phase = 'recover'; this.pt = 1.2; }
         if (this.state !== 'fight') { this.setState('fight'); this.pt = 1.2; }
@@ -1381,7 +1379,6 @@ export class Rivals {
     P.hp -= n;
     const from = this.current || this.engaged;
     this.logHit(from, n);
-    P.shake = Math.max(P.shake || 0, Math.min(1.5, 0.9 + (n / P.maxHp) * 3));
     if (from) P.hitFrom = { x: from.head.x, z: from.head.z, t: 1.3 };   // the red arrow (fightui.js)
     P.kickX = (P.kickX || 0) + Math.sin(yaw) * kick; P.kickZ = (P.kickZ || 0) + Math.cos(yaw) * kick;
     P.say(`${text} (−${Math.round(n)} health)`, 2);
