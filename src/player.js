@@ -16,7 +16,7 @@ import { larvaGeometry, critterMaterial, blobTexture } from './critters.js';
 import { makerMesh, poseMaker } from './makers.js';
 import { wormStorm } from './storm.js';
 import { freshGenes, rollGenes, geneTint, traitK, genesText } from './genes.js';
-import { SURF_CD, SURF_TOP, surfSpot, risePath, sinkPath, followPath, addQuick, dropQuick, surfSand, warnNear } from './gulp.js';
+import { SURF_CD, SURF_TOP, surfSpot, sinkPath, followPath, addQuick, dropQuick, surfSand, warnNear } from './gulp.js';
 import { makeMouth, makeScarMaterial, MAX_SCARS, skinMat, skinA, skinB, skinGroove, skinHead, hideRough, hideRidge, hideRidgeTilt, ridgeFade, SideBerm } from './worms.js';
 import { rnd, clamp, angleTo, tubeGeo, wrapTube } from './util.js';
 
@@ -1508,9 +1508,24 @@ export class Player {
     if (this.surfCD > 0) { this.say(`Not yet: you can rise again in ${Math.ceil(this.surfCD)} s.`, 1.5); return; }
     const spot = surfSpot(w, this.yaw);
     if (!spot) { this.say('The sand just above you is too thin (or there\'s rock) to come up through here.', 2.5); return; }
-    this.surf = { w, phase: 'rise', t: 0, x: spot.x, z: spot.z, path: risePath(w, spot.x, spot.z, this.yaw), xp0: this.xp, q: null };
+    this.surf = { w, phase: 'rise', t: 0, x: spot.x, z: spot.z, path: this.riseCurve(spot.x, spot.z), v: this.speed, xp0: this.xp, q: null };
     this.digS = null; this.speed = 0;
     this.say('You curl round under the sand and rise straight up. The sand above you starts to shake…', 3);
+  }
+  // Your way up (user, 2026-12-27: quick and smooth, never past the spot and
+  // back): one bend from the way you're swimming to straight up under it. (Wild
+  // worms still take the long way round, risePath: it gives their prey a warning.)
+  riseCurve(x, z) {
+    const w = this.worm, h = w.head, R = w.R, g = groundAt(x, z), d = Math.hypot(x - h.x, z - h.z);
+    const low = Math.min(h.y, g - R * 3.5), path = [];
+    const a = h.clone(), b = new THREE.Vector3(h.x + Math.sin(this.yaw) * d * 0.6, h.y, h.z + Math.cos(this.yaw) * d * 0.6);
+    const c = new THREE.Vector3(x, low, z), e = new THREE.Vector3(x, g - R * 1.2, z);
+    for (let i = 1; i <= 24; i++) {
+      const t = i / 24, s = 1 - t;
+      path.push(new THREE.Vector3().addScaledVector(a, s * s * s).addScaledVector(b, 3 * s * s * t).addScaledVector(c, 3 * s * t * t).addScaledVector(e, t * t * t));
+    }
+    path.push(new THREE.Vector3(x, g + R * SURF_TOP, z));
+    return path;
   }
   surfMove(dt, base, input) {
     const S = this.surf, w = this.worm, h = w.head, R = w.R, g = groundAt(S.x, S.z);
@@ -1519,7 +1534,9 @@ export class Player {
     const top = () => { const k = Math.min(1, dt * 3); h.x += (S.x - h.x) * k; h.z += (S.z - h.z) * k; h.y += (g + R * SURF_TOP - h.y) * k; };
     switch (S.phase) {
       case 'rise': {
-        const done = followPath(h, S.path, Math.max(base * 1.1, 3) * dt);
+        // From the speed you had, faster and faster, easing off as the mouth breaks out.
+        S.v += (Math.max(base * 1.9, 5) - S.v) * Math.min(1, dt * 9);
+        const done = followPath(h, S.path, S.v * (0.45 + 0.55 * clamp((g + R * SURF_TOP - h.y) / (R * 1.5), 0, 1)) * dt);
         this.deep = h.y < g - R;
         // Nearly there: the sand over you turns to quicksand, and people further off feel it and run.
         if (!S.q && h.y > g - R * 5 - 3) {
