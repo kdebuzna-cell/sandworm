@@ -1044,7 +1044,7 @@ function saveCard(s, slot) {
   if (s.world === 'cradle') return jungleCard(s, slot);
   const worm = s.stage === 'worm', L = worm ? levelSize(Math.max(1, s.level || 1)) : 0;
   const when = played(s);
-  const young = s.brood && s.brood.young ? s.brood.young.length : 0;
+  const young = s.brood && s.brood.young ? s.brood.young.filter((y) => !y.sib).length : 0;   // (not your brothers and sisters)
   return {
     title: `Slot ${slot}`, cls: mutCls(s.genes), genes: s.genes,
     pic: worm ? wormPicture({ L, genes: s.genes, scars: s.scars }) : '',
@@ -1084,10 +1084,21 @@ function startGame(save, slot = 1) {
 // or go back to the home screen.
 const death = document.getElementById('death');
 let deathCards = null;
+// Your own young, or a brother or sister (your parent's other young: brood.js).
+const kinOf = (y) => (y.sib ? (y.sex === 'F' ? 'sister' : 'brother') : y.sex === 'F' ? 'daughter' : 'son');
+// The family line of the one who carries on: you're its parent, unless it's a brother or sister (then you share yours).
+const lineFor = (y) => (y && y.sib ? [...(player.line || [])] : [...(player.line || []), lifeSummary(player, player.deadCause)].slice(-8));
+function pickText(young) {
+  const sibs = young.filter((y) => y.sib).length, kids = young.length - sibs;
+  if (!young.length) return 'You have no young to carry on as.';
+  if (!sibs) return `Carry on as one of your ${kids} young:`;
+  const s = sibs === 1 ? `your ${kinOf(young.find((y) => y.sib))}` : `one of your ${sibs} brothers and sisters`;
+  return kids ? `Carry on as one of your ${kids} young, or as ${s}:` : `You have no young of your own, but you can carry on as ${s}:`;
+}
 function youngCard(y) {
   const worm = y.stage === 'worm', L = worm ? levelSize(y.level) : 0, d = Math.hypot(y.x - player.x, y.z - player.z);
   return {
-    title: (y.sex === 'F' ? 'Daughter' : 'Son') + (y.with ? ` <span style="font-weight:400;opacity:.7">with ${esc(y.with)}</span>` : ''), cls: mutCls(y.genes), genes: y.genes, pending: !worm,
+    title: kinOf(y)[0].toUpperCase() + kinOf(y).slice(1) + (y.with ? ` <span style="font-weight:400;opacity:.7">with ${esc(y.with)}</span>` : ''), cls: mutCls(y.genes), genes: y.genes, pending: !worm,
     pic: worm ? wormPicture({ L, genes: y.genes, scars: [] }) : '',
     ph: y.stage === 'sandling' ? 'A sandling, growing under the sand.<br>It spins the wheel of luck when it becomes a worm.' : 'A larva, among the sand plankton.<br>It spins the wheel of luck when it becomes a worm.',
     rows: [['Gender', sexWord(y.sex)], ['Size', worm ? `${bodyLength(L)} m · level ${y.level}` : y.stage === 'sandling' ? 'Sandling' : 'Larva'],
@@ -1115,7 +1126,7 @@ function saveYoung(y) {
   saveYoungTo(y, slot);
   world.brood.young = world.brood.young.filter((o) => o !== y);
   if (y.rival) { y.rival.dispose(); y.rival = null; }
-  keepMsg = `Saved your ${y.sex === 'F' ? 'daughter' : 'son'} in slot ${slot}.`;
+  keepMsg = `Saved your ${kinOf(y)} in slot ${slot}.`;
   writeSave(player);
   showDeath(player.deadCause, true, true);
 }
@@ -1126,7 +1137,7 @@ function saveYoungTo(y, slot) {
     sex: y.sex, stage: worm ? 'worm' : maker ? 'maker' : 'plankton', x: y.x, z: y.z, yaw: y.yaw || 0,
     level: worm ? y.level : 1, xp: worm ? y.xp : 0, growth: maker || worm ? undefined : Math.max(1, y.g * 100), fed: maker ? Math.max(1, y.g * 45) : undefined,
     genes: worm ? { ...(y.genes || freshGenes()), rolled: true } : { ...freshGenes(), rolled: false }, young: !worm, parentMut: worm ? null : y.pmut || null,
-    stats: {}, line: [...(player.line || []), lifeSummary(player, player.deadCause)].slice(-8),
+    stats: {}, line: lineFor(y),
   });
 }
 // Young you share with another player live in their game: ask it first (first come, first served).
@@ -1153,7 +1164,7 @@ function showDeath(cause, now = false, refresh = false) {
     if (!el) { el = document.createElement('div'); el.id = 'death-life'; el.style.cssText = 'font-size:14px;opacity:.85;margin:2px 0 10px'; document.getElementById('death-who').after(el); }
     el.innerHTML = lifeRows(P.stats).filter(([, v]) => v && v !== '—' && v !== 'nothing big yet').map(([a, v]) => `${a}: <b>${v}</b>`).join(' · ');
   }
-  document.getElementById('death-pick').textContent = young.length ? `Carry on as one of your ${young.length} young:` : 'You have no young to carry on as.';
+  document.getElementById('death-pick').textContent = pickText(young);
   if (!document.getElementById('death-keep')) { const k = document.createElement('div'); k.id = 'death-keep'; k.style.cssText = 'opacity:.75;font-size:14px;margin:4px 0 6px'; document.getElementById('death-pick').after(k); }
   keepNote();
   const was = refresh && deathCards && deathCards.current ? deathCards.current() : 0;
@@ -1170,7 +1181,8 @@ function showDeath(cause, now = false, refresh = false) {
 function becomeYoung(y = null) {
   if (!player.dead || !world.brood.young.length) return;
   world.sfx.play('click');
-  player.line = [...(player.line || []), lifeSummary(player, player.deadCause)].slice(-8); player.stats = {};
+  if (!y) y = world.brood.ranked()[0];
+  player.line = lineFor(y); player.stats = {};
   player.dead = false; player.deadCause = null;
   death.classList.add('gone'); document.body.classList.remove('is-dead');
   if (deathCards) { deathCards.destroy(); deathCards = null; }
