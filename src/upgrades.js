@@ -11,8 +11,6 @@ export const LEVELS = {
   tireless: [1.20, 1.26, 1.32, 1.40, 1.50],
 };
 export const ROMAN = ['', 'I', 'II', 'III', 'IV', 'V'], TOP = 5;
-// Your length (m) at each shed: one shed for every one you've reached.
-export const SHED_AT = [50, 100, 150, 200, 300];
 
 export const levelOfTrait = (genes, k) => { const v = Math.floor(genes && genes.lv && genes.lv[k]); return v >= 1 ? Math.min(TOP, v) : 1; };
 export const multOf = (genes, k) => LEVELS[k][levelOfTrait(genes, k) - 1];
@@ -21,4 +19,4 @@ export const textAt = (text, k, lv) => text.replace(/\d+/, Math.round(Math.abs(L
 export const nameOf = (genes, k, name) => { const l = levelOfTrait(genes, k); return l > 1 ? `${name} ${ROMAN[l]}` : name; };
 // Sheds it has used (each made one trait one level stronger) and has earned.
 export const shedsUsed = (genes) => ((genes && genes.traits) || []).reduce((n, k) => n + levelOfTrait(genes, k) - 1, 0);
-export const shedsEarned = (metres) => SHED_AT.filter((m) => metres >= m).length;
+export const shedsEarned = (metres) => Math.floor(metres / 50);   // one for every 50 m

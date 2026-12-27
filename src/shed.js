@@ -1,5 +1,5 @@
-// Shedding your skin (user, 2026-12-27). At 50, 100, 150, 200 and 300 m you
-// outgrow it. Lie still at the surface of a spice field for 20 seconds (T) and
+// Shedding your skin (user, 2026-12-27). You outgrow it every 50 m. (The old
+// skin is spiky and flaky on purpose: the user likes it better than smooth.) Lie still at the surface of a spice field for 20 seconds (T) and
 // it peels off from head to tail: one trait you were hatched with becomes a
 // level stronger (upgrades.js). It never gives a new trait: those only come
 // from a nest. Moving, diving or getting hurt interrupts it; you can try again.
@@ -46,7 +46,7 @@ export class Shedding {
     const has = (P.genes && P.genes.traits || []).length;
     if (!has) return P.say('Shedding makes a trait stronger, but you have none. Traits only come from hatching in a nest.', 6);
     if (!this.options.length) return P.say('Your traits are as strong as they can get.', 4);
-    if (!this.ready) return P.say(`Your skin still fits. You shed at 50, 100, 150, 200 and 300 m.`, 5);
+    if (!this.ready) return P.say(`Your skin still fits. You can shed again at ${(shedsUsed(P.genes) + 1) * 50} m.`, 5);
     const no = this.blocked(); if (no) return P.say(no, 4);
     const n = this.field(); if (!n || n.d > 0) return P.say(`You can only shed on a spice field.${n ? ` The nearest is ${far(n.d)} ${compass(n.f.x - P.worm.head.x, n.f.z - P.worm.head.z)}.` : ''}`, 5);
     if (this.options.length === 1) return this.start(this.options[0]);
@@ -128,9 +128,9 @@ export class Shedding {
     h.op = h.mesh.material.opacity = 0.75 * smooth(0, 0.3, k);
     for (let i = 0; i < N; i++) {
       const u = (f + (0.97 - f) * i / (N - 1)) * (rings - 1), a = Math.min(rings - 2, Math.floor(u)), t = u - a;
-      const fold = 0.05 + crush * (0.12 + 0.07 * Math.sin(i * 1.05)), lip = crush * 0.25 * Math.max(0, 1 - i / 4);
+      const fold = 0.05 + crush * (0.13 + 0.09 * Math.sin(i * 2.3)), lip = crush * 0.25 * Math.max(0, 1 - i / 4);
       for (let j = 0; j < AROUND; j++) {
-        const p = (a * AROUND + j) * 3, q = p + AROUND * 3, o = (i * AROUND + j) * 3, out = h.R * (fold + lip + crush * 0.04 * Math.sin((j / (AROUND - 1)) * Math.PI * 8 + i * 0.6));
+        const p = (a * AROUND + j) * 3, q = p + AROUND * 3, o = (i * AROUND + j) * 3, out = h.R * (fold + lip + crush * 0.05 * Math.sin((j % (AROUND - 1)) * 1.7 + i));
         for (let c = 0; c < 3; c++) pos[o + c] = P0[p + c] * (1 - t) + P0[q + c] * t + (N0[p + c] * (1 - t) + N0[q + c] * t) * out;
       }
     }
