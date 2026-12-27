@@ -1030,7 +1030,7 @@ function jungleCard(s, slot) {
   return {
     title: `Slot ${slot}`, cls: 'cradle', plain: true, pic: WORLDS.cradle.pic,
     rows: [['World', WORLDS.cradle.name], ['Gender', s.sex ? sexWord(s.sex) : '—'], ['Size', s.kind === 'worm' ? `${Math.round(+s.len) || 6} m` : +s.n ? `Sandling, with ${Math.round(+s.n)} others` : 'Sandling'],
-      ['Waters sealed', `${sealed} of 90`], ['', when ? `<span style="font-weight:400;opacity:.7">played ${when}</span>` : '']],
+      ['Waters sealed', `${sealed} of 91`], ['', when ? `<span style="font-weight:400;opacity:.7">played ${when}</span>` : '']],
     actions: [{ label: 'Play', run: () => goJungle(slot) }, { label: DOWNLOAD, cls: 'dl', run: () => downloadSave(s, slot) },
       { label: TRASH, cls: 'del', run: (b) => {
         if (!b.classList.contains('sure')) { b.classList.add('sure'); b.textContent = 'Delete?'; return; }
