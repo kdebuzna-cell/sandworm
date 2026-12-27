@@ -9,7 +9,7 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { critterTime } from '../critters.js';
 import { rnd, clamp, angleTo } from '../util.js';
-import { U, SIZE, MID, START, waters, rivers, trails, soil, rimDist, rimWater, nearestWater, groundAt, dryAt, moveWindow, touchDry, joined, deadly, inside, ss } from './land.js';
+import { U, SIZE, MID, START, waters, rivers, trails, soil, rimDist, rimWater, nearestWater, groundAt, dryAt, moveWindow, touchDry, joined, isDesert, deadly, inside, ss } from './land.js';
 import { ray, dot, broad } from './textures.js';
 import { groundMaterial } from './materials.js';
 import { Jungle } from './plants.js';
@@ -417,7 +417,12 @@ function drawMap() {
     mapGreen = document.createElement('canvas'); mapGreen.width = mapGreen.height = S; mapGreen.getContext('2d').drawImage(c, 0, 0);
   } else g.drawImage(mapGreen, 0, 0);
   if (!joinV) drawJoins(JM); g.imageSmoothingQuality = 'high'; g.drawImage(joins, 0, 0, S, S);
-  for (const w of waters) if (w.front > 4) dot(w.x, w.z, (w.max + w.front) * k + 1, '#e2a45f'); dot(START.x, START.z, 2.5, '#e2a45f');
+  g.fillStyle = '#e2a45f'; for (const w of waters) if (w.front > 4) { g.beginPath(); const n = w.front > 90 ? 120 : 40; for (let i = 0; i < n; i++) { const a = i / n * 6.2832, r = isDesert.reach(w, a); g.lineTo(px(w.x + Math.cos(a) * r), pz(w.z + Math.sin(a) * r)); } g.fill(); }
+  dot(START.x, START.z, 2.5, '#e2a45f');
+  // Water that isn't sealed keeps its banks green, also inside the desert.
+  g.strokeStyle = g.fillStyle = g.createPattern(mapGreen, 'no-repeat'); g.lineJoin = g.lineCap = 'round'; g.lineWidth = 8;
+  for (const r of rivers) if (!r.done) { g.beginPath(); r.line.forEach(([x, z], i) => g[i ? 'lineTo' : 'moveTo'](px(x), pz(z))); g.stroke(); }
+  for (const w of waters) if (!w.done) { g.beginPath(); g.arc(px(w.x), pz(w.z), Math.max(2.6, w.r * k) + 3.2, 0, 7); g.fill(); }
   g.lineCap = 'round'; for (const r of rivers) { const wet = r.level > -1.5; if (!wet && r.front < 4) continue; g.strokeStyle = wet ? '#4aa3c8' : '#e2a45f'; g.lineWidth = wet ? 2 : 3; g.beginPath(); r.line.forEach(([x, z], i) => g[i ? 'lineTo' : 'moveTo'](px(x), pz(z))); g.stroke(); }
   g.fillStyle = 'rgba(120,66,28,0.6)'; for (const id of larder.eaten) g.fillRect(px((Math.floor(id / 2048) - 1024) * CELL), pz((id % 2048 - 1024) * CELL), CELL * k + 0.3, CELL * k + 0.3);
   for (const w of waters) { if (w.done && w.level < -3) { dot(w.x, w.z, 2, '#b8763a'); continue; } dot(w.x, w.z, Math.max(2.6, w.r * k), '#4aa3c8'); if (w.sealed > 0) { g.strokeStyle = '#ffd9a0'; g.lineWidth = 2; g.beginPath(); g.arc(px(w.x), pz(w.z), Math.max(2.6, w.r * k) + 2, 0, 6.284 * w.sealed); g.stroke(); } }

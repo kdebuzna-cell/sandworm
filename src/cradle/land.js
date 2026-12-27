@@ -175,6 +175,8 @@ function margin(ws, x, z, e, rd, rw, jn, wb) {
     else m = Math.min(m, rd - 8 + e * 0.3); }
   return Math.max(LO, Math.min(m, LO + SPAN));
 }
+// How far the desert round a sealed water reaches in direction a, measured from its middle (for the map).
+const reach = (w, a) => { let o = w.front - 14; const c = Math.cos(a), s = Math.sin(a), R = w.R(a), f = o; for (let i = 0; i < 2; i++) o = f + bend(o, wob(w.x + c * (R + o), w.z + s * (R + o))); return R + Math.max(0, o); };
 // The same, roughly, for places outside the window: is it desert there?
 export function isDesert(x, z) {
   let m = -99, wb = null; for (const w of waters) if (w.front > 0) { const d = Math.hypot(x - w.x, z - w.z) - w.max; if (w.front - d + 35 > m && w.front - d > -40) { wb ??= wob(x, z); const o = Math.max(0, w.rim(x, z) + 5); m = Math.max(m, w.front - o - 3 + bend(o, wb)); } }
@@ -182,6 +184,7 @@ export function isDesert(x, z) {
   const rd = rimDist(x, z), w = rimWater; if (w) { if (w.done) { if (w.river) m = Math.max(m, w.front - Math.max(0, rd + 5)); } else m = Math.min(m, rd - 8); }
   return m > 14 || Math.hypot(x - START.x, z - START.z) < START.r - 5;
 }
+isDesert.reach = reach;
 const live = (i0, j0) => waters.filter((w) => w.front > 0 && Math.abs(w.x - (i0 + N / 2) * CELL) < WIN / 2 + w.max + w.front + 55 && Math.abs(w.z - (j0 + N / 2) * CELL) < WIN / 2 + w.max + w.front + 55);
 function pack(f, j0 = 0, j1 = N) {
   for (let k = j0 * N, e = j1 * N; k < e; k++) { const q = k * 4; data[q] = 255 * (f.dry[k] - LO) / SPAN; data[q + 1] = 255 * f.sand[k]; data[q + 2] = 255 * Math.min(1, f.shade[k]); data[q + 3] = f.trail[k]; }

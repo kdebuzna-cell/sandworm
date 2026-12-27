@@ -3,9 +3,9 @@ import * as THREE from 'three';
 import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import * as T from './textures.js';
 import { rand, rr, reseed } from './textures.js';
-import { living, mossy, cragRock } from './materials.js';
+import { living, mossy, cragRock, coralSkin } from './materials.js';
 import { cragGeo } from './crags.js';
-import { START, TAU, waters, WATER, dune, soil, noise, rimDist, trailDist, sand0At, addShade, shades, seeded, ss, isDesert, deadly } from './land.js';
+import { START, TAU, waters, WATER, dune, soil, noise, rimDist, rimWater, trailDist, sand0At, addShade, shades, seeded, ss, isDesert, deadly } from './land.js';
 
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
 
@@ -124,6 +124,20 @@ function bambooCane() {
 }
 const vine = () => make((m) => { let y = 0; const L = rr(4, 7.5); for (let i = 0; y < L; i++) { const k = 0.34 * (1 - 0.6 * y / L), a = rand() * TAU, c = V(Math.sin(i * 0.8) * 0.1, -y, Math.cos(i * 0.6) * 0.1), x = V(Math.cos(a), 0, Math.sin(a)), id = rand(), v = []; for (const [u, w] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) v.push(m.vert(c.clone().addScaledVector(x, u * k).add(V(0, w * k, 0)), V(x.z, 0.4, -x.x).normalize(), (u + 1) / 2, (w + 1) / 2, 0.55 + 0.45 * rand(), id)); m.i.push(v[0], v[1], v[2], v[1], v[3], v[2]); y += k * 0.8; } });
 
+// ---------------------------------------------------------------- coral (about 1 m, scaled when planted)
+const stag = () => make((m) => {   // antlers
+  const grow = (p, d, l, r, k) => { const q = p.clone().addScaledVector(d, l); limb(m, [[p.x, p.y, p.z, r], [q.x, q.y, q.z, r * 0.62]], 6, 0.06, 1, 1 - 0.2 * k); if (k) for (let i = 0; i < 2 + (k > 1 && rand() < 0.4); i++) grow(q, d.clone().add(V(rr(-0.75, 0.75), rr(0, 0.5), rr(-0.75, 0.75))).normalize(), l * rr(0.68, 0.88), r * 0.66, k - 1); };
+  for (let i = 0; i < 4; i++) { const a = i / 4 * TAU + rr(-0.4, 0.4); grow(V(Math.cos(a) * 0.08, -0.25, Math.sin(a) * 0.08), V(Math.cos(a) * 0.55, 1, Math.sin(a) * 0.55).normalize(), 0.55, 0.085, 2); }
+});
+const seaFan = () => make((m) => { const grow = (x, y, a, l, r, k) => { const u = x + Math.sin(a) * l, v = y + Math.cos(a) * l, b = (w) => 0.18 * w * w; limb(m, [[x, y, b(x), r], [u, v, b(u), r * 0.7]], 5, 0, 1, 1 - 0.13 * k); if (k) for (const s of [-1, 1]) grow(u, v, a + s * rr(0.22, 0.5), l * rr(0.74, 0.92), r * 0.7, k - 1); }; grow(0, -0.25, 0, 0.45, 0.06, 4); });
+const tubes = () => make((m) => { for (let i = 0; i < 7; i++) { const a = i * 2.4, q = i ? 0.24 : 0, h = rr(0.5, 1.15), x = Math.cos(a) * q, z = Math.sin(a) * q; limb(m, [[x * 0.6, -0.25, z * 0.6, 0.07], [x, h * 0.5, z, 0.1], [x * 1.5, h, z * 1.5, 0.14]], 8, 0.05, 1, rr(0.8, 1)); } });
+const table = () => make((m) => {   // a wide, flat top on a short foot
+  limb(m, [[0, -0.25, 0, 0.2], [0, 0.3, 0, 0.13], [0, 0.56, 0, 0.3]], 8, 0.08, 1, 0.55); const n = 20, ph = rand() * 9, edge = (a) => 1 + 0.13 * Math.sin(a * 3 + ph) + 0.08 * Math.sin(a * 7 - ph) + 0.04 * Math.sin(a * 13);
+  for (const up of [1, -1]) { let prev = null; for (const k of [0, 0.45, 0.8, 1]) { const row = []; for (let j = 0; j <= n; j++) { const a = j / n * TAU, r = k * edge(a); row.push(m.vert(V(Math.cos(a) * r, 0.6 + 0.1 * k * k + 0.03 * Math.sin(a * 5 + k * 6 + ph) + (up > 0 ? 0.05 * (1 - k * k) : -0.12 * (1 - k)), Math.sin(a) * r), V(-0.15 * k * Math.cos(a), up, -0.15 * k * Math.sin(a)).normalize(), 0, 0, up > 0 ? 0.75 + 0.25 * k : 0.4)); }
+    if (prev) for (let j = 0; j < n; j++) { const t = up > 0 ? [prev[j], prev[j + 1], row[j], prev[j + 1], row[j + 1], row[j]] : [prev[j], row[j], prev[j + 1], prev[j + 1], row[j], row[j + 1]]; m.i.push(...t); m.far[0].push(...t); m.far[1].push(...t); } prev = row; } }
+});
+const brain = () => make((m) => { const n = 18, k = 9, ph = rand() * 9; for (let i = 0; i <= k; i++) for (let j = 0; j <= n; j++) { const b = -0.35 + (Math.PI / 2 + 0.35) * i / k, a = j / n * TAU, c = Math.cos(b), d = V(Math.cos(a) * c, Math.sin(b), Math.sin(a) * c), r = 1 + (0.09 * Math.sin(a * 2 + ph) + 0.06 * Math.sin(a * 5 - ph)) * c; m.vert(V(d.x * r, d.y * 0.72, d.z * r), V(d.x, d.y * 1.4, d.z).normalize(), 0, 0, 0.6 + 0.4 * Math.max(0, d.y)); } for (let i = 0; i < k; i++) for (let j = 0; j < n; j++) { const a = i * (n + 1) + j, b = a + n + 1; m.i.push(a, b, a + 1, a + 1, b, b + 1); } });
+
 export function rockGeo(seed, flat = 0.75, detail = 4) {
   let g = new THREE.IcosahedronGeometry(1, detail); g.deleteAttribute('uv'); g.deleteAttribute('normal'); g = mergeVertices(g, 1e-4);
   const p = g.attributes.position, v = V(0, 0, 0), cuts = Array.from({ length: 9 }, () => [V(rr(-1, 1), rr(-0.7, 1), rr(-1, 1)).normalize(), rr(0.62, 0.9)]);
@@ -177,6 +191,11 @@ const allSand = (x, z, r) => {
 };
 // Has the desert taken what stands here? How far in: 40 to 60 m, each its own, so the last ones standing don't make a neat line.
 const swallowed = (x, z) => allSand(x, z, 40 + 20 * lot(x, z));
+// The great lake: rocks and coral lie on its bed. How long has the bed at height y been bare (seconds; below 0: still under water)?
+const lake = waters.find((w) => w.r > 300);
+const bareFor = (y) => (lake.done ? lake.t - lake.slow * (3 + 45 * (0.5 - Math.sin(Math.asin(1 - 2 * THREE.MathUtils.clamp((WATER - y) / lake.drop, 0, 1)) / 3))) : -1);
+// What stood on the bed isn't swallowed at once: the coral bleaches first. Each waits its own time, 90 to 150 s.
+const early = (b) => b.bed != null && bareFor(b.bed) < 90 + 60 * lot(b.z, b.x);
 const spotId = (x, z) => (Math.floor(x / 2) + 8192) * 16384 + Math.floor(z / 2) + 8192;   // the 2 m square a buried plant stood in
 export class Jungle {
   constructor(scene) {
@@ -202,6 +221,7 @@ export class Jungle {
     S.bones = { g: skeleton(), m: mossy({ tile: T.rock, scale: 0.7, moss: 0.34, bump: 0.03, tint: '#fff0d4', dryTint: '2.3' }) };
     const broadM = (o) => live({ map: T.broad, ...o });
     // Undergrowth: [tries per m², shapes, material, how welcome at p, one plant, options]. p: x, z, rd (to water), td (to the trail), o(trail, rim) openness.
+    this.uBare = { value: new THREE.Vector3(0, 1, 1) };
     this.under = [
       [0.128, [bush(), bush()], live({ map: T.canopy, sway: 0.02, shed: true }), (p) => p.o(2.4, 5) * patchy(p.x, p.z, 0.05, 3, 0.4, 0.7), () => ({ s: rr(0.8, 1.9) }), { far: 125, gap: 2.4, shade: 1 }],
       [0.074, [cycad(), cycad()], live({ glow: 'fern', map: T.palm, sway: 0.02, wilt: 0.55 }), (p) => p.o(2.2, 3.4) * 0.75, () => ({ s: rr(0.75, 1.7), c: pick(['#3f7a26', '#5b8f2c', '#8a9a30']) }), { far: 115, gap: 3.8, shade: 1.1 }],
@@ -214,6 +234,15 @@ export class Jungle {
       [0.49, [flower(), flower()], live({ glow: 'petals', sway: 0.05, wilt: 0.8, rough: 0.7 }), (p) => p.o(0.8, 0.3) * patchy(p.x, p.z, 0.11, 12, 0.6, 0.72), (p) => ({ s: rr(0.7, 1.3), c: patchy(p.x, p.z, 0.04, 13) > 0.5 ? pick(['#ffffff', '#f3e7b0', '#ffd6ea']) : pick(['#e0508a', '#f08a2c', '#c04ad0', '#ffd23a']), k: 1 }), { far: 40, cast: false }],
       [0.7, S.pebbles.g, S.pebbles.m, (p) => (p.sand > 0.5 ? 0 : Math.max(p.td > 0.6 && p.td < 2 ? 0.75 * patchy(p.x, p.z, 0.2, 5) : 0.02, p.rd > -2 && p.rd < 0.8 ? 0.9 * patchy(p.x, p.z, 0.15, 6) : 0)), () => ({ s: 0.035 + 0.15 * Math.pow(rand(), 3), c: pick(['#ffffff', '#d9cdbd', '#b7ada0']), k: 1 }), { far: 40 }],
     ];
+    // Coral: [shapes, material, how wide its foot is, smallest, largest, colours]. (Last, so that every other shape stays as it was.)
+    const fine = coralSkin(this.uBare, 0), lined = coralSkin(this.uBare, 1);
+    S.coral = [
+      [[stag(), stag()], fine, 0.3, 1.2, 3, ['#ff7a3c', '#ff5a6e', '#e8b23a', '#7a6cff']],
+      [[table(), table()], fine, 0.24, 1.1, 2.6, ['#d98a4a', '#5fb3a0', '#c06ad0', '#e0c060']],
+      [[brain(), brain()], lined, 0.92, 0.5, 1.9, ['#e8a23c', '#8fbf4a', '#e56a86', '#4fb0a8']],
+      [[seaFan(), seaFan()], fine, 0.2, 1.1, 2.4, ['#c03ad0', '#ff4a5a', '#ffb02e']],
+      [[tubes()], fine, 0.36, 1, 2.2, ['#ffd23a', '#ff6ab0', '#8a5cf0', '#3fb8d8']],
+    ];
   }
   spot(x, z) {
     const rd = rimDist(x, z), td = trailDist(x, z), sand = Math.hypot(x - START.x, z - START.z) < 20 ? sand0At(x, z) : 0; let wall = false;
@@ -221,14 +250,14 @@ export class Jungle {
     return { x, z, rd, td, sand, o: (trail, rim) => (rd < rim || sand > 0.25 || wall ? 0 : ss(trail * 0.7, trail * 1.5, td)) };
   }
   // Plants of one kind in one square.
-  plant(cell, geos, mat, spots, { far = 90, cast = true, thin = true } = {}) {
+  plant(cell, geos, mat, spots, { far = 90, cast = true, thin = true, bed = false } = {}) {
     for (let v = 0; v < geos.length; v++) {
       const l = spots.filter((s, i) => (s.v ?? i) % geos.length === v); if (!l.length) continue;
       const im = new THREE.InstancedMesh(geos[v], mat.m || mat, l.length);
       l.forEach((s, i) => { dummy.position.set(s.x, s.y ?? soil(s.x, s.z) - 0.02, s.z); dummy.rotation.set(s.rx || 0, s.yaw ?? rand() * TAU, s.rz || 0); dummy.scale.set(s.s, s.s * (s.h || 1), s.s); dummy.updateMatrix(); im.setMatrixAt(i, dummy.matrix); if (s.b) { const p = { im, i, m: dummy.matrix.clone() }; s.b.parts.push(p); (im.userData.own || (im.userData.own = []))[i] = p; } im.setColorAt(i, tint.set(s.c || '#ffffff').multiplyScalar(s.k || 1)); });
       if (mat.depth) im.customDepthMaterial = mat.depth;
       im.castShadow = cast; im.receiveShadow = true; im.computeBoundingSphere(); if (!geos[v].boundingBox) geos[v].computeBoundingBox(); im.visible = false;
-      im.userData = { lod: geos[v].userData.lod, x: (cell.ci + 0.5) * cell.size, z: (cell.cj + 0.5) * cell.size, h: cell.size / 2, near: thin ? 7 : 12, own: im.userData.own, far, full: l.length, thin, c: im.boundingSphere.center.clone(), r: im.boundingSphere.radius };
+      im.userData = { lod: geos[v].userData.lod, x: (cell.ci + 0.5) * cell.size, z: (cell.cj + 0.5) * cell.size, h: cell.size / 2, near: thin ? 7 : 12, own: im.userData.own, far, full: l.length, thin, top: bed ? Math.max(...l.map((s) => s.y + geos[v].boundingBox.max.y * s.s)) : null, c: im.boundingSphere.center.clone(), r: im.boundingSphere.radius };
       this.scene.add(im); cell.meshes.push(im); this.meshes.add(im);
     }
   }
@@ -269,7 +298,7 @@ export class Jungle {
     const rocks = this.scatter(x0, z0, BIG, 26, (p) => p.o(2, 1.5) * (p.rd < 7 ? 0.75 : 0.4), (p) => ({ s: Math.pow(rand(), p.rd < 7 ? 1.1 : 2.4) * (p.rd < 7 ? 3 : 2.3) + 0.35 }), 3.5);
     if (ci >= -1 && ci <= 0 && cj >= -1 && cj <= 0) for (const [x, z, s] of [[-15.5, -13, 3.6], [-19.5, -9, 2.4], [-12, -18, 2.1], [17, 9, 1.5], [-9, 18.5, 1.7], [-3, 24, 1.1], [15, 33, 1.8], [-8, 40, 2.6], [20, 44, 2.2], [27, -13, 1.6]]) if (Math.floor(x / BIG) === ci && Math.floor(z / BIG) === cj) rocks.push({ x, z, s });
     for (const q of rocks) q.b = { x: q.x, z: q.z, r: q.s * 0.88, kind: 'rock', tall: q.s * 1.7, parts: [] };
-    const seat = this.seat(ci, cj, rocks); if (seat) seat.b.crag = { R: 5 + 7 * lot(seat.z, seat.x) ** 1.4, h: 0.85 + 0.55 * lot(seat.x + 9, seat.z), v: Math.floor(lot(seat.x, seat.z + 5) * 5), yaw: lot(seat.x + 3, seat.z + 3) * TAU };   // this rock will become a crag
+    const seat = this.seat(ci, cj, rocks); if (seat) seat.b.crag = this.carve(seat);   // this rock will become a crag
     for (let i = rocks.length; i--;) { const q = rocks[i], f = this.felled.has(tag(q)); if (!f && !swallowed(q.x, q.z)) continue; if (!f && q.b.crag) this.crag(cell, q.b, 1); rocks.splice(i, 1); }
     this.plant(cell, S.rocks.g, S.rocks.m, rocks.map((q) => ({ ...q, y: soil(q.x, q.z) + q.s * 0.16, rx: rr(-0.2, 0.2), rz: rr(-0.2, 0.2) })), { far: 200, thin: false });
     for (const q of rocks) { blocks.push(q.b); shade.push([q.x, q.z, q.s * 1.5, 0.5]); }
@@ -279,8 +308,30 @@ export class Jungle {
       if (r && Math.floor(r.x / BIG) === ci && Math.floor(r.z / BIG) === cj) { next(); this.ruin(cell, r, shade); }
       if (b && Math.floor(b.x / BIG) === ci && Math.floor(b.z / BIG) === cj) { const m = new THREE.Mesh(settle(S.bones.g, b), S.bones.m); m.position.set(b.x, 0, b.z); m.rotation.y = b.yaw; m.scale.setScalar(b.s); this.sunk.add(m); m.userData.w = f.w; m.castShadow = m.receiveShadow = true; Object.assign(m.userData, { keep: true, far: 230, full: 1, c: m.position.clone(), r: 16 * b.s, up: Math.max(0, WATER + 0.15 - bedAt(b, 0, -4.5) - 1.75 * b.s) }); this.scene.add(m); cell.meshes.push(m); this.meshes.add(m); }
     }
+    if (Math.hypot(x0 + BIG / 2 - lake.x, z0 + BIG / 2 - lake.z) < lake.max + BIG) { yield; next(); yield* this.lakeBed(cell, x0, z0, seat); }
     addShade('b' + cell.k, shade); this.block(cell); cell.done = true;
   }
+  // Rocks and coral on the great lake's bed, all of it under water until that's gone.
+  *lakeBed(cell, x0, z0, seat) {
+    const S = this.S, rocks = [], corals = S.coral.map(() => []), all = [], free = (x, z, r) => !all.some((q) => Math.hypot(q.x - x, q.z - z) < q.r + r) && !finds.some((f) => f.bones && Math.hypot(f.bones.x - x, f.bones.z - z) < 14 * f.bones.s);
+    const bed = (x, z) => { const rd = rimDist(x, z); return rimWater === lake && rd < -7 ? soil(x, z) : null; };
+    for (let i = 0; i < 16; i++) {
+      const x = x0 + rand() * BIG, z = z0 + rand() * BIG, y = bed(x, z), s = 0.5 + 3.6 * Math.pow(rand(), 2.2), rx = rr(-0.2, 0.2), rz = rr(-0.2, 0.2); if (y == null || y + s * 1.2 > WATER - 0.4 || !free(x, z, s + 1)) continue;
+      const q = { x, z, s, rx, rz, y: y + s * 0.16, r: s }; q.b = { x, z, r: s * 0.88, kind: 'rock', tall: s * 1.7, parts: [], bed: y }; rocks.push(q); all.push(q);
+    }
+    if (!seat) { const q = this.seat(cell.ci, cell.cj, rocks); if (q) q.b.crag = this.carve(q); }
+    yield;
+    for (let i = 0; i < 150; i++) {
+      if (i % 50 === 49) yield; const x = x0 + rand() * BIG, z = z0 + rand() * BIG, luck = rand(), k = Math.floor(rand() * 4.999), [geos, , wide, lo, hi, cols] = S.coral[k], s = lo + (hi - lo) * rand() ** 1.6, v = (rand() * geos.length) | 0, c = pick(cols), yaw = rand() * TAU, light = rr(0.85, 1.15);
+      if (luck > 0.08 + 0.75 * patchy(x, z, 0.03, 21, 0.45, 0.7)) continue; const y = bed(x, z); if (y == null || y + s * 1.7 > WATER - 0.4 || !free(x, z, s * 0.7)) continue;   // (in gardens, with bare floor between)
+      const q = { x, z, s, v, c, yaw, k: light, y: y - 0.02, r: s * 0.7 }; q.b = { x, z, r: wide * s, kind: k === 2 ? 'rock' : 'coral', tall: s * 1.3, parts: [], bed: y }; corals[k].push(q); all.push(q);
+    }
+    const left = (q) => { const f = this.felled.has(tag(q)); if (!f && (early(q.b) || !swallowed(q.x, q.z))) { cell.blocks.push(q.b); return true; } if (!f && q.b.crag) this.crag(cell, q.b, 1); return false; };
+    this.plant(cell, S.rocks.g, S.rocks.m, rocks.filter(left), { far: 200, thin: false, bed: true }); yield;
+    for (let k = 0; k < corals.length; k++) { this.plant(cell, S.coral[k][0], S.coral[k][1], corals[k].filter(left), { far: 190, thin: false, bed: true }); yield; }
+  }
+  // How a rock will look as a crag.
+  carve(q) { return { R: 5 + 7 * lot(q.z, q.x) ** 1.4, h: 0.85 + 0.55 * lot(q.x + 9, q.z), v: Math.floor(lot(q.x, q.z + 5) * 5), yaw: lot(q.x + 3, q.z + 3) * TAU }; }
   *growSmall(cell, ci, cj) {
     const x0 = ci * SMALL, z0 = cj * SMALL, bk = Math.floor(ci / 2) + ',' + Math.floor(cj / 2), key = ci * 6151 + cj * 98317, shade = [], pts = [];
     const sand = yield* this.deep(ci, cj); if (sand === true) { cell.done = cell.bare = true; return; }   // (nothing left here but sand)
@@ -303,7 +354,7 @@ export class Jungle {
   // The rock in a square that the wind will carve into a crag, if there is one: a big one with room round it.
   seat(ci, cj, rocks) {
     if (lot(ci * 3.7, cj * 5.3) > 0.45) return null; let best = null;
-    for (const q of rocks) if (q.s > 0.7 && (!best || q.s > best.s) && rimDist(q.x, q.z) > 16 && Math.hypot(q.x - START.x, q.z - START.z) > 34 && !finds.some((f) => [f.ruin, f.bones].some((o) => o && Math.hypot(o.x - q.x, o.z - q.z) < 30))) best = q;
+    for (const q of rocks) if (q.s > 0.7 && (!best || q.s > best.s) && (q.b.bed != null || rimDist(q.x, q.z) > 16) && Math.hypot(q.x - START.x, q.z - START.z) > 34 && !finds.some((f) => [f.ruin, f.bones].some((o) => o && Math.hypot(o.x - q.x, o.z - q.z) < 30))) best = q;
     return best;
   }
   // The crag that grows where rock b lies; k: how big already (1: full size). Solid, like the deep desert's mountains.
@@ -356,7 +407,7 @@ export class Jungle {
     if ((this.pause -= dt) > 0) return;   // (one after another, not in waves)
     for (let i = 0; i < 14; i++) {
       if (!this.look || this.look.done) this.look = this.standing(); const b = this.look.next().value; if (!b) { this.look = null; return; }
-      if (b.down || !swallowed(b.x, b.z)) continue; const d = Math.hypot(b.x - x, b.z - z);
+      if (b.down || early(b) || !swallowed(b.x, b.z)) continue; const d = Math.hypot(b.x - x, b.z - z);
       if (b.crag) { b.down = true; const cell = b.cell; if (d > 200) { this.crag(cell, b, 1); this.leave(b); this.gone({ b }); } else { this.pause = 0.2; this.rising.push({ b, cell, t: 0 }); } }
       else if (d > 170) { this.fell(b, 1, 0, true, true); this.falling[this.falling.length - 1].t = 99; }   // (too far off to see it go)
       else { this.pause = 0.2 * Math.random(); const a = Math.random() * TAU; this.fell(b, Math.cos(a), Math.sin(a), true, true); if (d < 70) dust(b); return; }
@@ -374,8 +425,8 @@ export class Jungle {
         return true;
       }
       if (q >= 1 && f.hit && f.t < (f.next || 0)) return true; f.next = f.t + 0.1;   // (once it's down it sinks so slowly that ten steps a second will do)
-      const end = f.t >= T + 4 + slow, a = rock ? 0 : 1.5 * q * q * q + (q >= 1 ? 0 : 0.04 * q), sink = rock ? b.tall * q * q : (b.kind === 'cane' ? 1.8 : 0.18 * b.tall + 4.5 * b.r) * Math.max(0, Math.min(1, (f.t - T - 4) / slow)) ** 1.3;   // the sand slowly takes it
-      fm.makeTranslation(b.x, f.y - sink, b.z).multiply(fr.makeRotationAxis(axis.set(f.ax, 0, f.az), a)).multiply(fr.makeTranslation(-b.x, -f.y, -b.z)); if (end) { this.gone(f); return false; }
+      const end = f.t >= T + 4 + slow, a = rock ? 0 : 1.5 * q * q * q + (q >= 1 ? 0 : 0.04 * q), sink = rock ? b.tall * q * q : (b.kind === 'cane' ? 1.8 : 0.18 * b.tall + 4.5 * b.r) * Math.max(0, Math.min(1, (f.t - T - 4) / slow)) ** 1.3;   // the sand slowly takes it (coral is so low that it has to come to rest on top)
+      fm.makeTranslation(b.x, f.y - sink + (b.kind === 'coral' ? q * dune(b.x, b.z) : 0), b.z).multiply(fr.makeRotationAxis(axis.set(f.ax, 0, f.az), a)).multiply(fr.makeTranslation(-b.x, -f.y, -b.z)); if (end) { this.gone(f); return false; }
       for (const p of b.parts) { p.im.setMatrixAt(p.i, fr.multiplyMatrices(fm, p.m)); p.im.instanceMatrix.needsUpdate = true; }
       if (q >= 1 && !f.hit) { f.hit = true; thud(b, -f.az, f.ax); }
       return true;
@@ -451,6 +502,7 @@ export class Jungle {
   }
   // Grow what's coming into reach and clear what's far behind; ms: time to spend on it this frame.
   update(x, z, ms) {
+    this.uBare.value.set(lake.done ? lake.t : 0, lake.slow, lake.drop);
     for (const m of this.sunk) m.position.y = Math.max(0, m.userData.up + m.userData.w.level - WATER);   // its back shows above the water, and it sinks to the bed as the water goes
     const ci = Math.floor(x / SMALL), cj = Math.floor(z / SMALL);
     if (ci !== this.ci || cj !== this.cj) {
@@ -494,7 +546,7 @@ export class Jungle {
   cull(p, dense, reach) {
     for (const m of this.meshes) {
       const u = m.userData, d = Math.hypot(u.c.x - p.x, u.c.z - p.z) - u.r;
-      m.visible = d < u.far * (u.thin ? reach : 1) && m.count !== 0; u.d = d;
+      m.visible = d < u.far * (u.thin ? reach : 1) && m.count !== 0 && !(u.top < lake.level - 2.5 && u.top != null); u.d = d;   // (deep under the lake nothing shows)
       if (u.lod && m.visible) { const e = Math.hypot(Math.max(0, Math.abs(u.x - p.x) - u.h), Math.max(0, Math.abs(u.z - p.z) - u.h)); m.geometry = u.lod[e < u.near ? 0 : e < u.near * 4.5 ? 1 : 2]; }
       if (u.thin && m.visible) m.count = Math.max(1, Math.round(u.full * dense * (d > u.far * reach * 0.55 ? 0.6 : 1)));
     }

@@ -1,7 +1,7 @@
 // Cradle of Dust: materials. Everything reads the same dryness map, so the
 // whole jungle yellows, wilts and is buried without any work outside the shader.
 import * as THREE from 'three';
-import { GLSL, U } from './land.js';
+import { GLSL, U, WATER } from './land.js';
 import * as tex from './textures.js';
 
 // Light shining through thin leaves from behind.
@@ -9,13 +9,12 @@ const THIN = THREE.ShaderChunk.lights_physical_pars_fragment.replace('float dotN
   'float nl = dot( geometryNormal, directLight.direction ); float dotNL = max( saturate( nl ), saturate( -nl ) * 0.7 );')
   .replace('reflectedLight.directSpecular += irradiance *', 'reflectedLight.directSpecular += saturate( nl ) * directLight.color * 0.5 *');
 
-// Whatever stands between the camera and you melts away: trees always, the rest (rocks, ferns, flowers) only when you're the worm.
-// As a sandling you see those whole, but for a leaf right against the lens.
+// As a sandling, the trees between the camera and you melt away. Everything else stays whole, and as the worm so do the trees: all but what's right against the lens.
 const CLEAR = (tree) => `
-  { vec3 ab = uYou - cameraPosition; float t = clamp(dot(vWP - cameraPosition, ab) / dot(ab, ab), 0.0, 1.0), L = length(ab);
+  { float lens = smoothstep(0.12, 0.35, distance(vWP, cameraPosition)), keep = lens;
+    ${tree ? `vec3 ab = uYou - cameraPosition; float t = clamp(dot(vWP - cameraPosition, ab) / dot(ab, ab), 0.0, 1.0), L = length(ab);
     float off = length(vWP - cameraPosition - ab * t), r = L * mix(0.16, 0.13, t) + 0.12;
-    float keep = max(smoothstep(r * 0.72, r, off), smoothstep(0.93, 1.0, t)) * smoothstep(0.25, 0.9, distance(vWP, cameraPosition));
-    ${tree ? '' : 'keep = max(keep, uSolid * smoothstep(0.12, 0.35, distance(vWP, cameraPosition)));'}
+    keep = max(max(smoothstep(r * 0.72, r, off), smoothstep(0.93, 1.0, t)) * smoothstep(0.25, 0.9, distance(vWP, cameraPosition)), (1.0 - uSolid) * lens);` : ''}
     if (keep < 0.99 && keep <= fract(52.9829189 * fract(dot(floor(gl_FragCoord.xy), vec2(0.06711056, 0.00583715))))) discard; }`;
 
 const VARS = 'varying float vDry; varying vec3 vWP; uniform float uSolid;\n';
@@ -133,6 +132,24 @@ export function cragRock() {
       gHgt = mix(r.a * 0.6 + (fs - smoothstep(0.65, 1.0, fs)) * 0.8 * steep, 0.5, sk);
       diffuseColor.rgb = c; }`,
     normal: 'normal = relief(normal, -vViewPosition, gHgt, 0.14);',
+  });
+}
+
+// Coral on the great lake's bed. It lives until the water has sunk below it, then bleaches, and at last the sand dusts it over.
+// bare: { value: (seconds since the lake was sealed, how slowly it drains, how far its water sinks) }; its CPU twin is bareFor() in plants.js.
+export function coralSkin(bare, groove) {
+  const m = new THREE.MeshStandardMaterial({ roughness: 0.8, metalness: 0, vertexColors: true, side: THREE.DoubleSide });
+  m.userData.u = { uBare: bare, uSand: { value: tex.sand } };
+  return patch(m, 'coral' + groove, { pars: 'uniform vec3 uBare; varying vec3 vLP;\n',
+    main: `vLP = position; { float tu = 3.0 + 45.0 * (0.5 - sin(asin(1.0 - 2.0 * clamp((${WATER.toFixed(2)} - org.y) / uBare.z, 0.0, 1.0)) / 3.0)); vDry = smoothstep(5.0, 65.0, uBare.x - tu * uBare.y - rnd0 * 20.0); }` }, {
+    pars: TRI + 'varying vec3 vLP;', start: CLEAR(false),
+    color: `{ vec3 wn = normalize(inverseTransformDirection(normalize(vNormal), viewMatrix)); if (!gl_FrontFacing) wn = -wn;
+      float a = ${groove ? 'abs(fract(vnoise(vLP.xz * 4.0 + vLP.y * 3.0) * 4.0) - 0.5) * 2.0' : 'vnoise(vLP.xz * 34.0 + vLP.y * 27.0)'}, l = dot(diffuseColor.rgb, vec3(0.3, 0.55, 0.15));
+      gHgt = a; vec3 c = diffuseColor.rgb * (0.55 + 0.6 * a);
+      c = mix(c, vec3(0.80, 0.74, 0.64) * (0.35 + 0.45 * a + 0.35 * l), smoothstep(0.0, 0.8, vDry));                       // bleached
+      c = mix(c, tri(uSand, vWP * 0.4, wn).rgb, smoothstep(0.35, 0.8, wn.y + (a - 0.5) * 0.4) * smoothstep(0.6, 1.0, vDry) * 0.7);
+      diffuseColor.rgb = c; }`,
+    normal: `normal = relief(normal, -vViewPosition, gHgt, ${groove ? '0.05' : '0.012'});`,
   });
 }
 
