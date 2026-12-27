@@ -17,6 +17,9 @@
   #map { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); background: rgb(22, 30, 14); padding: 12px; z-index: 5; border-radius: 12px; text-align: center; font-size: 14px; pointer-events: none; } #mapc { width: min(74vh, 80vw); border-radius: 8px; } #mapt { margin-top: 6px; font-weight: 600; }
   #map.small { left: auto; right: 12px; top: 12px; transform: none; padding: 4px; border-radius: 8px; z-index: auto; background: rgba(22, 30, 14, 0.55); } #map.small #mapc { width: min(140px, 22vw); border-radius: 5px; } #map.small #mapt { display: none; }
   #home, #again { pointer-events: auto; cursor: pointer; font: inherit; font-weight: 600; margin-top: 6px; padding: 3px 12px; border: none; border-radius: 6px; background: rgba(255, 224, 168, 0.22); color: #ffe0a8; } #home:hover, #again:hover { background: rgba(255, 224, 168, 0.36); }
+  #win { position: fixed; left: 50%; bottom: max(24%, 215px); transform: translateX(-50%); width: min(620px, 86vw); text-align: center; font-size: 21px; font-weight: 600; text-shadow: 0 2px 10px #000, 0 0 3px #000; z-index: 6; opacity: 0; visibility: hidden; transition: opacity 0.9s, visibility 0.9s; pointer-events: none; } #win.on { opacity: 1; visibility: visible; }
+  #win div { display: flex; justify-content: center; gap: 18px; margin-top: 16px; opacity: 0; visibility: hidden; } #win.on div { opacity: 1; visibility: visible; transition: opacity 0.9s 1.8s, visibility 0s 1.8s; }
+  #win button { pointer-events: auto; cursor: pointer; font: inherit; font-size: 17px; padding: 9px 22px; border: none; border-radius: 8px; background: rgba(22, 30, 14, 0.8); color: #ffe0a8; } #win button:hover { background: rgba(70, 82, 44, 0.92); }
   .hidden { display: none; }
 </style>
 <script type="importmap">
@@ -28,6 +31,7 @@
   <div id="hud" class="panel"><div id="goal"></div><div id="bar"><div></div></div><div id="info"></div><div id="eat"><div></div></div><div id="grown"></div><div id="fps"></div></div>
   <div id="help" class="panel"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> swim &nbsp; <kbd>Shift</kbd> dash<br>drag: look round &nbsp; scroll: zoom<br><kbd>T</kbd> bind into a worm / split up &nbsp; <kbd>Z</kbd> dive &nbsp; <kbd>Space</kbd> launch<br><kbd>N</kbd> map &nbsp; <kbd>G</kbd> graphics &nbsp; <kbd>M</kbd> sound &nbsp; <kbd>R</kbd><kbd>F</kbd> tilt &nbsp; <kbd>H</kbd> hide this<br><button id="home">Home screen</button> <button id="again">Start again</button></div>
   <div id="msg"></div>
+  <div id="win">You dried out this patch of jungle. Many others are at work sealing water away. Soon this whole area will be deep desert.<div><button id="end">End game</button><button id="goon">Continue playing</button></div></div>
   <div id="map" class="hidden"><canvas id="mapc" width="720" height="720"></canvas><div id="mapt"></div></div>
   <div id="loading">GROWING THE JUNGLE…</div>
   <script type="module" src="src/cradle/main.js"></script>

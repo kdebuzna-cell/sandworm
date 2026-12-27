@@ -350,9 +350,10 @@ addEventListener('resize', size);
 
 // ---------- words on screen ----------
 // The great lake is the goal: you needn't seal every water yourself. Once it has dried out, others see to the rest, six waters at a time, the nearest to the lake first, but never one in your sight.
-const great = waters.find((w) => w.r > 300); let ended = false, crews = [];
+const great = waters.find((w) => w.r > 300); let ended = 0, crews = [];   // (ended: 1 = won, 2 = and End game or Continue playing chosen)
 function others(dt) {
-  if (!ended) { if (!great.done || great.level > great.gone || msgT > 0) return; ended = true; save(); say('You dried out this patch of jungle. Many others are at work sealing water away. Soon this whole area will be deep desert.', 14); }
+  if (!ended) { if (!great.done || great.level > great.gone || msgT > 0) return; ended = 1; save(); }
+  if (ended === 1) $('win').classList.add('on');
   if (pond.sealed === waters.length) return;
   while (crews.length < 6) {
     let w = null, best = 1e9; for (const q of waters) if (!q.done && !crews.some((c) => c.w === q) && Math.hypot(q.x - you.x, q.z - you.z) - q.max > 300) { const d = Math.hypot(q.x - great.x, q.z - great.z); if (d < best) { best = d; w = q; } }
@@ -456,21 +457,22 @@ function drawYou() {
 // ---------- your progress, kept in this browser (test pages, ?nosave, only remember it until the tab is closed) ----------
 const KEY = jungleKey(), STORE = /[?&]nosave\b/.test(location.search) ? sessionStorage : localStorage;
 function save() {
-  const o = { t: Date.now(), sex: you.sex, sky: Math.round(air.t), x: +you.x.toFixed(1), z: +you.z.toFixed(1), yaw: +you.yaw.toFixed(2), tip: step1, end: ended ? 1 : 0, kind: you.kind === 'worm' && you.split == null ? 'worm' : 'sand', len: +you.len.toFixed(2), mass: +you.mass.toFixed(2), hp: +you.hp.toFixed(2), next: Math.min(you.next, 999), n: (you.binding ? you.binding.n : friends.count) + (you.split != null ? you.parts - you.born : 0), ate: larder.pack(), bur: buried.pack(), down: [...jungle.felled].slice(-1500).join(' '), w: waters.filter((w) => w.fill || w.done).map((w) => [w.id, w.done ? Math.max(1, Math.round(w.t)) : 0, w.done ? '' : Array.from(w.fill, (f) => Math.round(f * 9)).join('')]) };
+  const o = { t: Date.now(), sex: you.sex, sky: Math.round(air.t), x: +you.x.toFixed(1), z: +you.z.toFixed(1), yaw: +you.yaw.toFixed(2), tip: step1, end: ended, kind: you.kind === 'worm' && you.split == null ? 'worm' : 'sand', len: +you.len.toFixed(2), mass: +you.mass.toFixed(2), hp: +you.hp.toFixed(2), next: Math.min(you.next, 999), n: (you.binding ? you.binding.n : friends.count) + (you.split != null ? you.parts - you.born : 0), ate: larder.pack(), bur: buried.pack(), down: [...jungle.felled].slice(-1500).join(' '), w: waters.filter((w) => w.fill || w.done).map((w) => [w.id, w.done ? Math.max(1, Math.round(w.t)) : 0, w.done ? '' : Array.from(w.fill, (f) => Math.round(f * 9)).join('')]) };
   try { STORE.setItem(KEY, JSON.stringify(o)); } catch {}
 }
 let gone = false; function forget() { gone = true; try { STORE.setItem(KEY, JSON.stringify({ t: Date.now(), sex: you.sex })); } catch {} }   // (still the same worm: only the jungle starts over)
 function restore() {
   let o; try { o = JSON.parse(STORE.getItem(KEY)); } catch {} if (o && (o.sex === 'F' || o.sex === 'M')) you.sex = o.sex; if (!o || !Array.isArray(o.w) || !isFinite(o.x + o.z + o.yaw)) return false;
-  Object.assign(you, { x: o.x, z: o.z, yaw: o.yaw }); step1 = o.tip || 0; ended = !!o.end; if (o.sky >= 0 && o.sky < 900) air.t = o.sky; larder.unpack(o.ate); buried.unpack(o.bur); for (const t of String(o.down || '').split(' ')) if (t) jungle.felled.add(t);
-  const num = (v, d, a, b) => (isFinite(v) && v != null ? clamp(+v, a, b) : d); you.mass = num(o.mass, 10, 6, 120); you.next = num(o.next, 60, 60, 999); you.saved = { worm: o.kind === 'worm', n: num(o.n, 0, 0, 240) };
+  Object.assign(you, { x: o.x, z: o.z, yaw: o.yaw }); step1 = o.tip || 0; if (o.sky >= 0 && o.sky < 900) air.t = o.sky; larder.unpack(o.ate); buried.unpack(o.bur); for (const t of String(o.down || '').split(' ')) if (t) jungle.felled.add(t);
+  const num = (v, d, a, b) => (isFinite(v) && v != null ? clamp(+v, a, b) : d); ended = num(o.end, 0, 0, 2); you.mass = num(o.mass, 10, 6, 120); you.next = num(o.next, 60, 60, 999); you.saved = { worm: o.kind === 'worm', n: num(o.n, 0, 0, 240) };
   if (you.saved.worm) { you.kind = 'worm'; you.len = num(o.len, 6, 6, LONGEST); you.hp = num(o.hp, 1, 0.1, 1); }
   for (const [id, t, f] of o.w) { const w = waters[id]; if (!w) continue; if (t) { w.done = true; w.sealed = 1; w.t = t; w.front = 0.01; w.fill = new Float32Array(w.seg).fill(1); } else if (f && f.length === w.seg) { w.fill = Float32Array.from(f, (c) => c / 9); w.moved = true; } }
   return true;
 }
 addEventListener('pagehide', () => { if (!gone && window.__cradle.ready) save(); }); addEventListener('visibilitychange', () => { if (document.hidden && !gone && window.__cradle.ready) save(); });
 $('again').onclick = () => { $('again').blur(); if (againT > 0) { forget(); location.reload(); } else { againT = 4; say('Click again to start all over (your progress here is lost).', 4); } };   // (not a key: R tilts the camera, as in the desert)
-$('home').onclick = () => { save(); location.href = 'index.html' + (STORE === sessionStorage ? '?nosave' : ''); };
+const goHome = () => { save(); location.href = 'index.html' + (STORE === sessionStorage ? '?nosave' : ''); }; $('home').onclick = goHome;
+$('goon').onclick = () => { $('goon').blur(); ended = 2; $('win').classList.remove('on'); save(); }; $('end').onclick = () => { ended = 2; goHome(); };
 
 // ---------- the loop ----------
 const speck = new THREE.WebGLRenderTarget(1, 1), blind = new THREE.PerspectiveCamera(1, 1, 0.01, 0.02); blind.position.y = -5000;
