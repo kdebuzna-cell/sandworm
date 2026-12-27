@@ -103,6 +103,24 @@ class Rival {
 
   get head() { return this.worm.head; }
 
+  // ---- a target for the gunners, like you (user, 2026-12-27): the escorts'
+  // ornithopters (convoy.js) and the patrols (patrols.js) shoot at wild worms too.
+  get pos() { return this.worm.head; }
+  get vel() { return (this.velV || (this.velV = new THREE.Vector3())).set(Math.sin(this.yaw) * this.speed, 0, Math.cos(this.yaw) * this.speed); }
+  get radius() { return this.R * 2 + 1; }
+  get alive() { return !this.removed && this.L >= 15 && !this.isDeep && !['eaten', 'beaten'].includes(this.state); }
+  damage(n) { this.gunned(n * 2); }
+  // Shot for n health, out of what a player's worm this size has. Guns never
+  // kill it: badly hurt, it dives and gets away from there.
+  gunned(n) {
+    if (this.remote || this.removed) return;   // (another player's game runs it: it's hurt there)
+    this.hp = Math.max(Math.min(this.hp, 25), this.hp - n / (100 + 25 * (this.L + 3)) * 100);
+    if (this.hp < 60 && this.state === 'roam' && !this.surf && !this.ridden && !this.trapped && !(this.buriedT > 0)) {
+      const a = Math.random() * Math.PI * 2, h = this.head;
+      this.buriedT = 15; this.goal = { x: h.x + Math.sin(a) * 900, z: h.z + Math.cos(a) * 900, f: 1 }; this.forageT = 40;
+    }
+  }
+
   // One level bigger (your mate grows, see mating.js): the body is rebuilt
   // along the same curve, just longer and thicker.
   grow(L) {
@@ -180,12 +198,23 @@ class Rival {
     const mgr = this.mgr, P = mgr.player, pw = P.worm;
     if (this.myMate) return;   // your mates never come for you
     if (this.L < pw.L * 0.8) { this.flee = true; this.cooldown = 40; return; }
+    if (pw.L <= this.L * PREY) { this.huntYou(); return; }   // you're no rival to it: you're food
     mgr.engage(this);
     this.bestD = Infinity; this.stuckT = 0; this.blockedT = 0; this.planT = 0; this.path = null;
     this.setState('approach');
     const dx = pw.head.x - this.head.x, dz = pw.head.z - this.head.z, d = Math.hypot(dx, dz);
     this.giveUpT = d / (normalMax(this.L) * 2.5) * 2 + 90;   // a long way off takes a while to cross
     if (!this.invader) P.say(`A rival worm feels you feeding and is coming for your patch from ${far(d)} ${compass(-dx, -dz)} (the orange dot on the map): ${bodyLength(this.L)} m long, ${mgr.sizeWord(this)}. Fight, or swim away.`, 8);
+  }
+  // More than twice your size, it doesn't challenge you, it tries to eat you
+  // (user, 2026-12-27): it dives, comes after you and rises under you (surfUpdate).
+  huntYou() {
+    const P = this.mgr.player, pw = P.worm, dx = this.head.x - pw.head.x, dz = this.head.z - pw.head.z, d = Math.hypot(dx, dz);
+    if (this.surf || this.surfCD > 0 || (P.gulpCD || 0) > 0 || P.deep || P.air || P.gulped || P.lurk || P.surf || d > normalMax(this.L) * 25) return;
+    this.lurkPit = null; this.setState('roam'); this.cooldown = rnd(60, 120);
+    this.surf = { phase: 'stalk', t: 0, tgt: P, x: this.head.x, z: this.head.z, q: null };
+    P.say(`A huge ${bodyLength(this.L)} m worm, ${far(d)} ${compass(dx, dz)}, is hunting you! ${pro(this).He} wants to eat you, not fight you. Dive (Z) to lose ${pro(this).him}, or keep moving: ${pro(this).he} comes up right under you.`, 8);
+    if (this.world.sfx) this.world.sfx.play('roar', 0.8);
   }
   // You attacked it while it was minding its own business: it turns on you.
   provoke() {
@@ -1040,7 +1069,10 @@ class Rival {
       case 'stalk': {
         // You're the one it's after: you can get away by diving, or by growing too big for it.
         const pw = P.worm, you = T === P;
-        if (you && (P.stage !== 'worm' || !pw || P.deep || P.air || P.gulped || pw.L > this.L * PREY)) return stop();
+        if (you && (P.stage !== 'worm' || !pw || P.deep || P.air || P.gulped || pw.L > this.L * PREY)) {
+          if (P.stage === 'worm' && P.deep) P.say(`Deep under the sand, the ${bodyLength(this.L)} m worm loses you.`, 3);
+          return stop();
+        }
         if (!you && (T.gone || T.dead || T.riding || T.state === 'inside')) return stop();
         if (S.t > 30) return stop();
         const tx = you ? pw.head.x : T.x, tz = you ? pw.head.z : T.z, d = Math.hypot(tx - h.x, tz - h.z);
@@ -1067,8 +1099,8 @@ class Rival {
           if (n && dYou < 700) P.say(n === 1 ? 'A wild worm burst up out of the sand and swallowed someone whole!' : `A wild worm burst up out of the sand and swallowed ${n} people whole!`, 4);
           // You, caught over its mouth: inside, you have a few seconds to tear free (player.js).
           if (T === P && pw && P.stage === 'worm' && !P.deep && !P.air && !P.gulped && pw.L <= this.L * PREY && (P.gulpCD || 0) <= 0 && dYou < R * 1.5 + pw.R) {
-            P.startGulp({ D: R * 2, twin: this, word: 'wild worm' });
-          }
+            P.startGulp({ D: R * 2, twin: this, word: this.giant ? 'giant' : 'wild worm' });
+          } else if (T === P && dYou < R * 12 + 60) P.say(`${pro(this).He} bursts up out of the sand and misses you! Get away.`, 3);
         }
         return true;
       }
@@ -1318,7 +1350,7 @@ export class Rivals {
 
   sizeWord(r) {
     const k = r.L / this.player.worm.L;
-    return k <= PREY ? 'small enough to eat' : k < 0.85 ? 'smaller than you' : k < 1.15 ? 'about your size' : k < 1.3 ? 'a bit bigger than you' : 'bigger than you';
+    return k <= PREY ? 'small enough to eat' : k < 0.85 ? 'smaller than you' : k < 1.15 ? 'about your size' : k < 1.3 ? 'a bit bigger than you' : k < 1 / PREY || r.child || r.myMate ? 'bigger than you' : 'big enough to eat you';
   }
 
   canSense(r, d) {
@@ -1992,7 +2024,7 @@ export class Rivals {
     const P = this.player;
     if (!P.worm) return null;
     // The one fighting you, or else the nearest (however far).
-    let r = this.engaged;
+    let r = this.engaged || this.list.find((q) => this.huntsYou(q));
     if (!r) {
       let bd = Infinity;
       for (const q of this.list) {
@@ -2005,8 +2037,10 @@ export class Rivals {
     const d = Math.hypot(r.head.x - P.worm.head.x, r.head.z - P.worm.head.z);
     return { r, d, size: this.sizeWord(r), doing: this.doing(r), hp: r.hp / r.maxHp, fighting: !r.remote && ['challenge', 'fight', 'chase'].includes(r.state) };
   }
+  huntsYou(r) { return !r.removed && !!r.surf && r.surf.tgt === this.player && ['stalk', 'rise'].includes(r.surf.phase); }
   // What a wild worm is up to, in words.
   doing(r) {
+    if (this.huntsYou(r)) return 'HUNTING YOU: dive (Z) or keep moving!';
     // Busy with another player.
     if (r.remote && ['approach', 'challenge', 'fight', 'chase'].includes(r.state)) return 'fighting another player';
     if (r.remote && ['suitor', 'court', 'inspect', 'await'].includes(r.state)) return 'courting another player';

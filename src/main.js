@@ -865,7 +865,7 @@ function step(dt, now, live) {
   world.worms.update(dt, rig, uSeismic.value > 0.5);
   world.convoys.update(dt, t);
   world.debris.update(dt);
-  world.tracers.update(dt, world.threats);
+  world.tracers.update(dt, world.tracers.active.length ? [...world.threats, ...world.rivals.list] : world.threats);   // (wild worms get hit too)
   world.fields.update(dt, rig, world.sparks);
   world.shadows.update();
   world.dust.update(dt, camera, scene.fog);

@@ -527,7 +527,7 @@ class Truck {
         // Too close: pack up and get away.
         const a = away(this, threat);
         this.drive(this.x + Math.sin(a) * 60, this.z + Math.cos(a) * 60, FLEE_DRIVE, dt);
-      } else if ((threat.seen && d < ROCKET_RANGE && this.rounds > 0) || this.rumbleT > 0) {
+      } else if ((threat.seen && threat.player && d < ROCKET_RANGE && this.rounds > 0) || this.rumbleT > 0) {
         this.speed = Math.max(0, this.speed - 6 * dt);
         deploy = this.speed < 0.5;
         aimYaw = angleTo(this.yaw, Math.atan2(threat.x - this.x, threat.z - this.z));
@@ -629,8 +629,9 @@ class Patrol {
     for (const u of this.units) if (!u.gone && !seen.has(u.uid)) u.dispose();
   }
   netFollow(dt) {
-    const S = this.mgr.world.share, who = this.aim && S ? S.target(this.aim) : null;
-    const threat = who ? this.mgr.threatOf(who) : null;
+    const S = this.mgr.world.share, wild = this.aim && this.aim.startsWith('w:') ? this.mgr.world.rivals.list.find((r) => r.uid === this.aim.slice(2) && !r.removed) : null;
+    const who = !wild && this.aim && S ? S.target(this.aim) : null;
+    const threat = wild ? this.mgr.threatOfWild(wild) : who ? this.mgr.threatOf(who) : null;
     for (const u of this.units) if (!u.gone) u.netFollow(dt, threat);
     this.units = this.units.filter((u) => !u.gone);
   }
@@ -640,18 +641,18 @@ class Patrol {
   }
   get live() { return this.units.filter((u) => !u.gone); }
   update(dt, threat) {
-    if (threat) this.aim = threat.net || 'host';   // (which player: share.js)
+    if (threat) this.aim = threat.wild ? 'w:' + threat.wild.uid : threat.net || 'host';   // (which player: share.js; or which wild worm)
     // Seen: a worm at the surface (or in the air) within sight of any of them.
     if (threat) {
       let near = Infinity;
       for (const u of this.units) { const t = threat.near(u.x, u.z); near = Math.min(near, Math.hypot(u.x - t.x, u.z - t.z)); }
       // Camouflaged: they only make you out at about a third of the distance.
       threat.seen = !threat.deep && near < (SIGHT + threat.R * 4) * (threat.camo ? 0.35 : 1);
-      if (threat.seen) { this.lostT = 0; if (!this.alert) this.spotted(threat); }
+      if (threat.seen) { this.lostT = 0; if (!this.alert || (threat.player && !(this.toldWho && this.toldWho.has(threat.net)))) this.spotted(threat); }
       else if (this.alert) { this.lostT += dt; if (this.lostT > LOSE_SIGHT) this.calm(); }
     } else if (this.alert) this.calm();
     // A big worm: a big one makes them shoot for a moment and then run; a huge one, panic at once.
-    if (this.alert && threat && threat.seen && !this.flee && threat.tier >= 2) {
+    if (this.alert && threat && threat.seen && (!this.flee || (threat.player && !this.called)) && threat.tier >= 2) {
       if (threat.tier >= 3) this.startFlee(threat);
       else if ((this.shootT = (this.shootT ?? rnd(1, 2)) - dt) <= 0) this.startFlee(threat);
     }
@@ -690,7 +691,7 @@ class Patrol {
   startFlee(threat) {
     this.flee = true;
     const walkers = this.units.filter((u) => u instanceof Walker);
-    if (this.called) return;
+    if (this.called || !threat.player) return;   // (they call for help against a player's worm only)
     this.called = true;
     const callers = threat.tier >= 3 ? 1 + (Math.random() < 0.5 ? 1 : 0) : 1;
     const n = this.mgr.radio(callers, threat.net);
@@ -756,6 +757,17 @@ export class Patrols {
         if (d < bd) { bd = d; b = q; }
       }
       if (!b) return threat;
+      const t = Object.create(threat); t.x = b.x; t.z = b.z; return t;
+    };
+    return threat;
+  }
+  // A wild worm as they see it (user, 2026-12-27: they shoot at those too).
+  threatOfWild(r) {
+    const w = r.worm, len = bodyLength(r.L);
+    const threat = { x: w.head.x, z: w.head.z, R: r.R, w, who: null, wild: r, net: null, deep: !!r.isDeep, player: false, len, tier: tierOf(len), camo: !!(r.genes && r.genes.mut === 'camo') };
+    threat.near = (x, z) => {
+      let b = w.head, bd = Infinity;
+      for (let k = 0; k < w.spine.length; k += 4) { const q = w.spine[k], d = (q.x - x) ** 2 + (q.z - z) ** 2; if (d < bd) { bd = d; b = q; } }
       const t = Object.create(threat); t.x = b.x; t.z = b.z; return t;
     };
     return threat;
@@ -948,6 +960,7 @@ export class Patrols {
   aimAt(t, mx, my, mz) {
     const w = t.w || this.player.worm, sp = w.spine, i = Math.floor(Math.random() * Math.min(sp.length, Math.max(3, sp.length * 0.4)));
     const p = sp[i], d = Math.hypot(p.x - mx, p.z - mz), lead = d / BULLET_SPEED;
+    if (t.wild) { const v = t.wild.vel; return { x: p.x + v.x * lead, y: Math.max(p.y, groundAt(p.x, p.z) + w.R * 0.25), z: p.z + v.z * lead, at: t.wild }; }
     const P = t.who || this.player, vx = P.netId ? P.vel.x : Math.sin(P.yaw) * P.speed, vz = P.netId ? P.vel.z : Math.cos(P.yaw) * P.speed;
     return { x: p.x + vx * lead, y: Math.max(p.y, groundAt(p.x, p.z) + w.R * 0.25), z: p.z + vz * lead };
   }
@@ -958,7 +971,7 @@ export class Patrols {
     const m = this.pool.pop() || new THREE.Mesh(this.bGeo, this.bMat);
     m.position.set(mx, my, mz); m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), dir);
     this.group.add(m);
-    this.bullets.push({ m, vel: dir.multiplyScalar(BULLET_SPEED), life: 1.0, dmg });
+    this.bullets.push({ m, vel: dir.multiplyScalar(BULLET_SPEED), life: 1.0, dmg, at: aim.at || null });
     this.world.sparks.emit(mx, my, mz, 0, 0, 0, 0.05, 0.35, 0.15, 1, cFlash, 0);
     if (this.world.sfx && d < 400 && Math.random() < 0.7) this.world.sfx.play('shot', clamp(1 - d / 400, 0.05, 0.6));
   }
@@ -984,6 +997,17 @@ export class Patrols {
         for (let k = 0; k < w.spine.length; k += 2) {
           const q = w.spine[k], rr = (w.rad ? w.rad[k] : w.R) + 0.25;
           if (hits(q, rr)) { this.hit(b, q, rr, sizeK); dead = true; break; }
+        }
+      }
+      // Meant for a wild worm: did it hit it (or the sand right over its back)?
+      if (!dead && b.at && !b.at.removed && !b.at.isDeep) {
+        const r = b.at, sp = r.worm.spine, hits = pathHits(x0, y0, z0, p), low = p.y < groundAt(p.x, p.z);
+        for (let k = 0; k < sp.length; k += 2) {
+          const q = sp[k], rr = (r.worm.rad ? r.worm.rad[k] : r.R) + 0.4;
+          if (!hits(q, rr) && !(low && Math.hypot(q.x - p.x, q.z - p.z) < rr)) continue;
+          r.gunned(b.dmg * clamp(14 / bodyLength(r.L), 0.3, 1.2));
+          for (let s = 0; s < 3; s++) this.world.sparks.emit(q.x, Math.max(q.y + rr * 0.5, groundAt(q.x, q.z)), q.z, rnd(-8, 8), rnd(4, 10), rnd(-8, 8), 0.25, 0.6, 0.2, 0.9, cFlash, 2);
+          dead = true; break;
         }
       }
       if (!dead && p.y < groundAt(p.x, p.z)) {
@@ -1044,7 +1068,15 @@ export class Patrols {
         // (The nearest player worm; one at the surface before one that's under.)
         let threat = worms[0] || null, bd = Infinity;
         if (worms.length > 1) for (const t of worms) { const d = Math.hypot(t.x - c.x, t.z - c.z) + (t.deep ? 2000 : 0); if (d < bd) { bd = d; threat = t; } }
-        p.update(dt, threat);
+        // A wild worm at the surface close by, nearer than any player's: they go for that one.
+        const own = threat ? Math.hypot(threat.x - c.x, threat.z - c.z) + (threat.deep ? 2000 : 0) : Infinity;
+        let wild = null, wd = Math.min(own, SIGHT);
+        for (const r of this.world.rivals.list) {
+          if (r.removed || r.isDeep || bodyLength(r.L) < EAT_LEN || ['eaten', 'beaten'].includes(r.state)) continue;
+          const d = Math.hypot(r.head.x - c.x, r.head.z - c.z);
+          if (d < wd) { wd = d; wild = r; }
+        }
+        p.update(dt, wild ? this.threatOfWild(wild) : threat);
       }
       for (const u of p.units) (u.root || u.fig.root).visible = far < 1300;
       if (!p.units.length || (!p.net && far > GONE && spots.every((q, i) => i === 0 || Math.hypot(c.x - q.x, c.z - q.z) > GONE))) p.dispose();
@@ -1094,7 +1126,7 @@ export class Patrols {
     const eta = this.world.convoys && this.world.convoys.backupETA ? this.world.convoys.backupETA() : null;
     if (eta !== null) s += `<b style="color:#ff8a70">Ornithopters coming</b> in about ${Math.max(1, Math.round(eta))} s<br>`;
     const S = this.world.share, me = S && S.online ? S.me : 'host';
-    const p = this.list.find((q) => q.alert && q.units.length && (!S || !S.online || q.aim === me));
+    const p = this.list.find((q) => q.alert && q.units.length && (q.aim || 'host') === me);
     if (!p) return s;
     const guns = p.units.filter((u) => u.armed).length, w = this.player.worm, c = p.centre();
     const d = w ? Math.round(Math.hypot(c.x - w.head.x, c.z - w.head.z)) : 0;

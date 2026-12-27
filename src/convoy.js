@@ -84,7 +84,7 @@ class Ornithopter {
 
   update(dt) {
     const c = this.convoy;
-    const threat = c.threat;
+    const threat = this.aim && this.aim.alive ? this.aim : c.threat;   // (its own target, or the one they're all on)
     let target = null, speed = THOPTER_SPEED, face = null;
 
     if (this.net) {
@@ -185,12 +185,13 @@ class Ornithopter {
   }
 
   // For another player's game: where it is.
-  netState() { return [r2(this.pos.x), r2(this.pos.y), r2(this.pos.z), r2(this.yaw), this.mode]; }
+  netState() { return [r2(this.pos.x), r2(this.pos.y), r2(this.pos.z), r2(this.yaw), this.mode, this.aim && this.aim.alive ? aimId(this.world, this.aim) : null]; }
   netHear(e) {
     if (!Array.isArray(e) || !e.slice(0, 4).every(Number.isFinite)) return;
     const first = !this.net;
     this.net = heard(this.net, e[0], e[1], e[2]); this.net.yaw = e[3];
     if (['parked', 'fly', 'landing', 'landed'].includes(e[4])) this.mode = e[4];
+    this.aim = typeof e[5] === 'string' ? aimOf(this.world, e[5]) : null;
     if (first) { this.pos.set(e[0], e[1], e[2]); this.yaw = e[3]; if (this.mode === 'fly') { this.gear = 0; this.m.setGear(0); this.flapRate = 1; } }
   }
 
@@ -206,6 +207,10 @@ class Ornithopter {
     this.world.sparks.emit(muzzle.x, muzzle.y, muzzle.z, this.vel.x, this.vel.y, this.vel.z, 0.06, 5, 3, 1, flash, 0);
   }
 }
+
+// A target by name, the same in every player's game: a player, or a wild worm.
+const aimId = (W, t) => t.netId || (t === W.player ? 'host' : t.uid ? 'w:' + t.uid : null);
+const aimOf = (W, id) => (id.startsWith('w:') ? W.rivals && W.rivals.list.find((r) => r.uid === id.slice(2) && !r.removed) : W.share && W.share.target(id)) || null;
 
 const r2 = (v) => Math.round(v * 100) / 100, within = (v, a, b) => Math.min(b, Math.max(a, v));
 // ---------------------------------------------------------------- convoy
@@ -385,8 +390,27 @@ class Convoy {
     }
   }
 
+  // The escorts share out every worm close by, wild ones as well as players
+  // (user, 2026-12-27), nearest first. (Only a player, or a giant going for the
+  // harvester, has it lifted out: findThreat.)
+  pickTargets() {
+    if (this.lost || (this.attached && this.hvPos.y - ground(this.hvPos.x, this.hvPos.z) >= 40)) { for (const o of this.thopters) o.aim = null; return; }
+    const now = this.stateTime;
+    if (this.aimT !== undefined && now >= this.aimT && now - this.aimT < 1.5) return;
+    this.aimT = now;
+    const W = this.world, reach = ENGAGE_RANGE * (W.weather ? W.weather.vis(this.hvPos.x, this.hvPos.z) : 1), L = [];
+    for (const t of [...W.threats, ...(W.rivals ? W.rivals.list : [])]) {
+      if (!t.alive) continue;
+      const d = Math.hypot(t.pos.x - this.hvPos.x, t.pos.z - this.hvPos.z);
+      if (d < reach) L.push({ t, d });
+    }
+    L.sort((a, b) => a.d - b.d);
+    this.thopters.forEach((o, i) => { o.aim = L.length ? L[i % L.length].t : null; });
+  }
+
   findThreat() {
     this.threat = null;
+    this.pickTargets();
     if (this.lost) return false;
     const onGround = !this.attached || (this.hvPos.y - ground(this.hvPos.x, this.hvPos.z) < 40);
     if (!onGround) return null;
