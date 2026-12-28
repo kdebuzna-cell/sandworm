@@ -787,7 +787,7 @@ function frame(now) {
   if (menu && menuFrozen) { last = now; lastDrawn = performance.now(); renderer.render(scene, camera); requestAnimationFrame(frame); return; }   // paused: the picture holds
   tuneSharpness(now - last);
   lastDrawn = performance.now();
-  const dt = Math.min(0.05, (now - last) / 1000);
+  const dt = Math.max(0, Math.min(0.05, (now - last) / 1000));   // (never backwards: the worker's clock below may have run past a late frame)
   last = now;
   step(dt, now, true);
   requestAnimationFrame(frame);
