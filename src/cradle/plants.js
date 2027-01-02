@@ -571,9 +571,14 @@ function skeleton() {
     for (let i = 0; i < 12; i++) for (const s of [-1, 1]) { const t = 0.1 + i * 0.037, [x, y, z] = spine(t), w = 1.35 * Math.sin(Math.PI * (i + 3) / 16); bone([[x, y - 0.05, z, 0.12], [x + s * w * 0.8, y - 0.2, z - 0.1, 0.11], [x + s * w * 1.15, y - 1.15, z - 0.2, 0.085], [x + s * w * 0.75, y - 2.1, z - 0.05, 0.035]], 6); }
     // The skull: snout, brow, cheek bars, jaw and teeth.
     const [hx, hy] = spine(0);
+    const wide = (z) => 0.4 + 0.34 * Math.exp(-(((z - 0.8) / 0.6) ** 2)) - 0.075 * z, tall = (z) => 0.42 + 0.12 * Math.exp(-(((z - 0.85) / 0.5) ** 2)) - 0.09 * z;
+    const jaw = [[0.4, -0.06, 0.02, 0.15], [0.55, -0.5, 0.3, 0.17], [0.58, -0.92, 0.9, 0.16], [0.45, -0.95, 1.8, 0.13], [0.27, -0.86, 2.4, 0.11], [0, -0.82, 2.68, 0.1]];   // hinged up inside the skull, its two halves meeting at the chin
+    const along = (z) => { let k = 2; while (k < 3 && jaw[k + 1][2] < z) k++; const a = jaw[k], b = jaw[k + 1], t = (z - a[2]) / (b[2] - a[2]); return a.map((v, n) => v + (b[n] - v) * t); };
     for (const s of [-1, 1]) {
-      bone([[hx + s * 0.55, hy - 0.35, 0.15, 0.17], [hx + s * 0.6, hy - 0.95, 0.9, 0.16], [hx + s * 0.45, hy - 0.95, 1.8, 0.13], [hx + s * 0.12, hy - 0.8, 2.6, 0.1]]);
-      for (let k = 0; k < 9; k++) { const z = 1.25 + k * 0.17; for (const [y, d, w] of [[hy - 0.12, -1, 0.44 - k * 0.026], [hy - 0.86, 1, 0.54 - k * 0.04]]) bone([[hx + s * w, y, z, 0.045], [hx + s * w, y + d * 0.15, z + 0.01, 0.034], [hx + s * (w - 0.02), y + d * 0.29, z - 0.03, 0.006]], 5); }
+      bone(jaw.map(([x, y, z, r]) => [hx + s * x, hy + y, z, r]));
+      for (let k = 0; k < 9; k++) {   // every tooth rooted in the bone it grows from
+        const z = 1.15 + k * 0.155, [jx, jy, , jr] = along(z); for (const [x, y, d] of [[wide(z) * 0.66, 0.1 - tall(z) * 0.5, -1], [jx - 0.02, jy + jr * 0.7, 1]]) bone([[hx + s * x, hy + y - d * 0.09, z, 0.05], [hx + s * x, hy + y + d * 0.13, z + 0.01, 0.038], [hx + s * (x - 0.02), hy + y + d * 0.32, z - 0.03, 0.006]], 5);
+      }
     }
     {   // one solid shape, pressed in at the eyes, cheeks and nostrils
       const rows = 40, seg = 36, holes = [[0.6, 0.2, 0.95, 0.36, 0.5], [0.6, 0.06, 0.32, 0.26, 0.3], [0.44, 0.1, 1.72, 0.2, 0.2], [0.2, 0.16, 2.58, 0.15, 0.2]], first = m.p.length / 3, at = V(0, 0, 0);
