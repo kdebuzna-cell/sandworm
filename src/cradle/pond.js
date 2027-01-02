@@ -1,5 +1,6 @@
 // Cradle of Dust: the pond, the living wall of sandlings that seals it, and
 // the other sandlings that come to help.
+import { fly } from './beast.js';
 import * as THREE from 'three';
 import { makerGeometry, makerMaterial } from '../critters.js';
 import { rnd, clamp, angleTo } from '../util.js';
@@ -267,6 +268,7 @@ export class Friends {
     let seek = 12;   // looking for a gap takes a while: a few of them each frame
     for (const f of this.list) {
       const d = Math.hypot(you.x - f.x, you.z - f.z); let want = 0, tx = f.tx, tz = f.tz;
+      if (f.held) { f.seg = -1; f.busy = false; f.ph += dt * 16; if (d < 130) this.herd.pose(n++, f.x, f.z, f.yaw, f.s * f.pop, f.ph, f.up - groundAt(f.x, f.z) + 0.03, UP); continue; }   // (in a Lantern cat's mouth)
       if (small && !you.binding && !f.with && d < 6.5) f.with = true;
       if (f.seg >= 0) f.out = true; else if (d < 60) f.out = false;   // (at work far along the shore: it finds its way back to you)
       if (f.with && d > (f.out ? 1200 : 160)) f.with = f.out = false;
@@ -276,6 +278,7 @@ export class Friends {
       }
       if (f.with) this.count++;
       f.pop = Math.min(1, f.pop + dt * 1.6);
+      if (f.fl) { if (you.binding) f.fl = null; else if (fly(f, dt, walk)) { f.seg = -1; f.busy = false; this.herd.pose(n++, f.x, f.z, f.yaw, f.s * f.pop, f.ph, waterLift(f.x, f.z) + f.fl.h, null); continue; } }   // (thrown by a Mudtusk)
       if (yr && f.with) f.ford = yr; else if (f.ford && (!f.with || (Math.random() < dt * 4 && !between(f.ford, f, you)))) f.ford = null;
       if (f.with && job && f.seg < 0 && seek > 0 && Math.abs(job.rim(f.x, f.z)) < 9) { seek--; f.seg = P.gap(job, f.x, f.z, taken); if (f.seg >= 0) taken.add(f.seg); }
       f.busy = f.with && job && f.seg >= 0; f.job = f.busy ? job : null;

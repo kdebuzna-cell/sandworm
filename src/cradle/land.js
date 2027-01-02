@@ -148,7 +148,7 @@ let F = make(), G = make();
 const data = new Uint8Array(N * N * 4);
 export const map = new THREE.DataTexture(data, N, N, THREE.RGBAFormat);
 map.magFilter = map.minFilter = THREE.LinearFilter;
-export const U = { uMap: { value: map }, uWin: { value: new THREE.Vector2() }, uTime: { value: 0 }, uYou: { value: new THREE.Vector3() }, uNight: { value: 0 }, uLit: { value: 1 }, uTouch: { value: null }, uSolid: { value: 1 } };   // (uNight, uLit, uTouch: sky.js; uSolid: 1 as a sandling, 0 as the worm)
+export const U = { uMap: { value: map }, uWin: { value: new THREE.Vector2() }, uTime: { value: 0 }, uYou: { value: new THREE.Vector3() }, uNight: { value: 0 }, uLit: { value: 1 }, uTouch: { value: null }, uCat: { value: new THREE.Vector3(0, 0, 0) }, uSolid: { value: 1 } };   // (uNight, uLit, uTouch: sky.js; uCat: where a Lantern cat is, and how much the plants dim round it: cat.js; uSolid: 1 as a sandling, 0 as the worm)
 const X = (i) => (i + 0.5) * CELL;
 // Between sealed waters the land dries too, so their deserts grow together: wherever the two nearest waters are both sealed, once the dryness has crept that far (w.far) from each. With every water sealed that's everywhere.
 export function joined(x, z) {
@@ -205,7 +205,8 @@ function* fill(ni, nj, old) {
   }
   let c = 0; for (const l of shades.values()) { for (const s of l) splat(f, ni, nj, s); if (++c % 8 === 0) yield; }
   yield;
-  [F, G] = [G, F]; win = { i: ni, j: nj }; pack(F); U.uWin.value.set((ni + N / 2) * CELL, (nj + N / 2) * CELL); map.needsUpdate = true;
+  [F, G] = [G, F]; win = { i: ni, j: nj }; sweep = 0;   // (a sweep that was under way belongs to the old window: carried on, it would lay sand 80 m off)
+  pack(F); U.uWin.value.set((ni + N / 2) * CELL, (nj + N / 2) * CELL); map.needsUpdate = true;
 }
 function splat(f, wi, wj, [x, z, r, amt]) {
   const ci = x / CELL - 0.5 - wi, cj = z / CELL - 0.5 - wj, rr = r / CELL; if (ci < -rr || cj < -rr || ci > N + rr || cj > N + rr) return;
@@ -247,14 +248,15 @@ export function normalAt(x, z, out, e = 0.35) {
   return out.set(groundAt(x - e, z) - groundAt(x + e, z), 2 * e, groundAt(x, z - e) - groundAt(x, z + e)).normalize();
 }
 export const GLSL = `
-uniform sampler2D uMap; uniform vec2 uWin; uniform float uTime; uniform vec3 uYou; uniform float uNight; uniform sampler2D uTouch;
+uniform sampler2D uMap; uniform vec2 uWin; uniform float uTime; uniform vec3 uYou; uniform float uNight; uniform sampler2D uTouch; uniform vec3 uCat;
+float hushed(vec2 p) { return uCat.z > 0.0 ? 1.0 - uCat.z * smoothstep(8.0, 3.5, distance(p, uCat.xy)) : 1.0; }   // the plants go dark where a Lantern cat is about
 vec4 landAt(vec2 p) { return texture2D(uMap, (p - uWin) / ${WIN.toFixed(1)} + 0.5); }
 float dryOf(vec4 m, float off) { return max(m.g, smoothstep(0.0, 18.0, m.r * ${SPAN.toFixed(1)} + ${LO.toFixed(1)} + (m.r > 0.01 ? off : 0.0))); }
 float hash2(vec2 p) { p = mod(p, 512.0); return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
 float vnoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
   return mix(mix(hash2(i), hash2(i + vec2(1, 0)), f.x), mix(hash2(i + vec2(0, 1)), hash2(i + vec2(1, 1)), f.x), f.y); }
 // Night glow: where the glowing groves are, their colour there, and what has just been touched.
-float grove(vec2 p) { return smoothstep(0.46, 0.7, vnoise(p * 0.05 + 7.0) * 0.72 + vnoise(p * 0.17) * 0.28); }
+float grove(vec2 p) { return smoothstep(0.46, 0.7, vnoise(p * 0.05 + 7.0) * 0.72 + vnoise(p * 0.17) * 0.28) * hushed(p); }
 vec3 glowHue(vec2 p) { float k = vnoise(p * 0.021 + 31.0); return mix(mix(vec3(0.10, 0.35, 1.0), vec3(0.02, 0.8, 0.95), smoothstep(0.2, 0.45, k)), vec3(0.08, 1.0, 0.45), smoothstep(0.55, 0.8, k)); }
-float touched(vec2 p) { return texture2D(uTouch, p / 72.0).r * smoothstep(34.0, 26.0, distance(p, uYou.xz)); }
+float touched(vec2 p) { return texture2D(uTouch, p / 72.0).r * smoothstep(34.0, 26.0, distance(p, uYou.xz)) * hushed(p); }
 `;

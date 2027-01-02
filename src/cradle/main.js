@@ -19,6 +19,8 @@ import { Ground } from './ground.js';
 import { sky as air, turnSky, touch, fade, DOME } from './sky.js';
 import { jungleKey } from '../worlds.js';
 import { Worm, Puffs, Larder, CELL, girth, cruise } from './worm.js';
+import { Mudtusks, fly } from './beast.js';
+import { Cats } from './cat.js';
 
 const $ = (id) => document.getElementById(id);
 const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
@@ -117,7 +119,8 @@ function steer(dt) {
   const f = (keys.has('w') ? 1 : 0) - (keys.has('s') ? 1 : 0), r = (keys.has('d') ? 1 : 0) - (keys.has('a') ? 1 : 0), dry = dryAt(you.x, you.z), fast = keys.has('shift') && you.stam > 0.05 && (f || r);
   you.stam = clamp(you.stam + (fast ? -0.05 : 0.2) * dt, 0, 1);
   if (you.kind === 'worm') { slither(dt, f, r, fast); look(dt, f, r); return; }
-  if (you.binding) { toPlace(dt); you.y += (groundAt(you.x, you.z) - you.y) * Math.min(1, dt * 14); look(dt); return; }
+  if (you.binding) { you.fl = null; toPlace(dt); you.y += (groundAt(you.x, you.z) - you.y) * Math.min(1, dt * 14); look(dt); return; }
+  if (you.fl && fly(you, dt, walk)) { you.v = 0; you.y += (groundAt(you.x, you.z) + waterLift(you.x, you.z) + you.fl.h - you.y) * Math.min(1, dt * 14); look(dt); return; }
   let go = 0;
   if (roblox) { if (f || r) { const a = rig.yaw + Math.PI + Math.atan2(-r, f); you.yaw += clamp(angleTo(you.yaw, a), -7 * dt, 7 * dt); go = 1; } }
   else { you.yaw -= r * 2.6 * dt; go = f > 0 ? 1 : f < 0 ? -0.5 : 0; }
@@ -320,13 +323,18 @@ const sound = {
   },
   // A deep thump: landing, a tree coming down, binding.
   thud(R) { if (!this.c || this.off) return; const c = this.c, t = c.currentTime, o = c.createOscillator(), g = c.createGain(), v = clamp(0.18 + R * 0.16, 0, 0.6); o.frequency.setValueAtTime(95 - Math.min(40, R * 12), t); o.frequency.exponentialRampToValueAtTime(28, t + 0.5); g.gain.setValueAtTime(v, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.7); o.connect(g).connect(this.out); o.start(t); o.stop(t + 0.75); },
+  // A Mudtusk's snort: he's about to charge.
+  snort() { if (!this.c || this.off) return; const c = this.c, t = c.currentTime; for (const [s, l] of [[0, 0.16], [0.24, 0.34]]) { const o = c.createOscillator(), f = c.createBiquadFilter(), g = c.createGain(); o.type = 'sawtooth'; o.frequency.setValueAtTime(92, t + s); o.frequency.exponentialRampToValueAtTime(48, t + s + l); f.type = 'lowpass'; f.frequency.value = 420; g.gain.setValueAtTime(0.0001, t + s); g.gain.exponentialRampToValueAtTime(0.22, t + s + 0.03); g.gain.exponentialRampToValueAtTime(0.0001, t + s + l); o.connect(f).connect(g).connect(this.out); o.start(t + s); o.stop(t + s + l + 0.02); } },
+  // The Lantern cat: a growl before it leaps, a hiss when it's angry.
+  growl(pan = 0, k = 1) { if (!this.c || this.off) return; const c = this.c, t = c.currentTime, p = new StereoPannerNode(c, { pan }), o = c.createOscillator(), w = c.createOscillator(), wg = c.createGain(), f = c.createBiquadFilter(), g = c.createGain(); o.type = 'sawtooth'; o.frequency.setValueAtTime(62, t); o.frequency.linearRampToValueAtTime(84, t + 0.85); w.frequency.value = 27; wg.gain.value = 0.09; w.connect(wg).connect(g.gain); f.type = 'lowpass'; f.frequency.value = 520; g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(0.2 * k, t + 0.25); g.gain.linearRampToValueAtTime(0.0001, t + 0.95); o.connect(f).connect(g).connect(p).connect(this.out); o.start(t); w.start(t); o.stop(t + 0.97); w.stop(t + 0.97); },
+  hiss(pan = 0, k = 1) { if (!this.c || this.off) return; const c = this.c, t = c.currentTime, p = new StereoPannerNode(c, { pan }), n = c.sampleRate * 0.5 | 0, b = c.createBuffer(1, n, c.sampleRate), a = b.getChannelData(0); for (let i = 0; i < n; i++) a[i] = Math.random() * 2 - 1; const s = c.createBufferSource(), f = c.createBiquadFilter(), g = c.createGain(); s.buffer = b; f.type = 'bandpass'; f.frequency.value = 3800; f.Q.value = 0.8; g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(0.16 * k, t + 0.05); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.48); s.connect(f).connect(g).connect(p).connect(this.out); s.start(t); },
   mute() { if (this.c) { this.off = !this.off; this.out.gain.value = this.off ? 0 : 0.7 * (settings.vol ?? 1); } },
   step(dry) {
     if (!this.c) return; const t = this.c.currentTime, near = ss(14, 0, pond.nearD) * ss(-3.2, -0.2, pond.near.level);
     this.leaves.setTargetAtTime(0.05 * (1 - dry), t, 0.5); this.lap.setTargetAtTime(near * (0.1 + 0.05 * Math.sin(t * 1.9)), t, 0.3); this.wind.setTargetAtTime(0.03 + 0.4 * dry * (0.8 + 0.2 * Math.sin(t * 0.6)), t, 0.6);
     this.rumble.setTargetAtTime(quake > 0 ? quake : you.kind === 'worm' ? Math.min(1.1, Math.abs(you.v) * 0.05 * (0.5 + girth(you.len) * 0.5)) : 0, t, 0.2);
     this.music.update(air.night);
-    if (t > this.next && !this.off) { this.next = t + rnd(0.5, 2.6) / Math.max(0.02, 1 - dry * 1.05); if (dry < 0.9) air.night > 0.5 ? this.cricket(t) : this.bird(t); }
+    if (t > this.next && !this.off) { this.next = t + rnd(0.5, 2.6) / Math.max(0.02, 1 - dry * 1.05); if (dry < 0.9) air.night > 0.5 ? cats.hush || this.cricket(t) : this.bird(t); }
   },
   cricket(t) { const c = this.c, f = rnd(3600, 4800), p = c.createStereoPanner(), o = c.createOscillator(), g = c.createGain(), n = 3 + (Math.random() * 4 | 0), v = rnd(0.004, 0.012); p.pan.value = rnd(-0.9, 0.9); o.frequency.value = f; g.gain.setValueAtTime(0, t);
     for (let i = 0; i < n; i++) { g.gain.linearRampToValueAtTime(v, t + i * 0.07 + 0.015); g.gain.linearRampToValueAtTime(0, t + i * 0.07 + 0.05); } o.connect(g).connect(p).connect(this.out); o.start(t); o.stop(t + n * 0.07 + 0.1); },
@@ -457,7 +465,7 @@ function drawYou() {
 // ---------- your progress, kept in this browser (test pages, ?nosave, only remember it until the tab is closed) ----------
 const KEY = jungleKey(), STORE = /[?&]nosave\b/.test(location.search) ? sessionStorage : localStorage;
 function save() {
-  const o = { t: Date.now(), sex: you.sex, sky: Math.round(air.t), x: +you.x.toFixed(1), z: +you.z.toFixed(1), yaw: +you.yaw.toFixed(2), tip: step1, end: ended, kind: you.kind === 'worm' && you.split == null ? 'worm' : 'sand', len: +you.len.toFixed(2), mass: +you.mass.toFixed(2), hp: +you.hp.toFixed(2), next: Math.min(you.next, 999), n: (you.binding ? you.binding.n : friends.count) + (you.split != null ? you.parts - you.born : 0), ate: larder.pack(), bur: buried.pack(), down: [...jungle.felled].slice(-1500).join(' '), w: waters.filter((w) => w.fill || w.done).map((w) => [w.id, w.done ? Math.max(1, Math.round(w.t)) : 0, w.done ? '' : Array.from(w.fill, (f) => Math.round(f * 9)).join('')]) };
+  const o = { t: Date.now(), sex: you.sex, sky: Math.round(air.t), x: +you.x.toFixed(1), z: +you.z.toFixed(1), yaw: +you.yaw.toFixed(2), tip: step1, end: ended, kind: you.kind === 'worm' && you.split == null ? 'worm' : 'sand', len: +you.len.toFixed(2), mass: +you.mass.toFixed(2), hp: +you.hp.toFixed(2), next: Math.min(you.next, 999), n: (you.binding ? you.binding.n : friends.count + friends.list.filter((f) => f.held).length) + (you.split != null ? you.parts - you.born : 0), ate: larder.pack(), bur: buried.pack(), down: [...jungle.felled].slice(-1500).join(' '), w: waters.filter((w) => w.fill || w.done).map((w) => [w.id, w.done ? Math.max(1, Math.round(w.t)) : 0, w.done ? '' : Array.from(w.fill, (f) => Math.round(f * 9)).join('')]) };
   try { STORE.setItem(KEY, JSON.stringify(o)); } catch {}
 }
 let gone = false; function forget() { gone = true; try { STORE.setItem(KEY, JSON.stringify({ t: Date.now(), sex: you.sex })); } catch {} }   // (still the same worm: only the jungle starts over)
@@ -493,15 +501,37 @@ const mc = new THREE.Color();
 let slack = 5;
 function grow(ms) { moveWindow(you.x, you.z); const left = ground.update(you.x, you.z, ms * 0.5); return left + jungle.update(you.x, you.z, left ? ms * 0.5 : ms); }
 jungle.buried = buried.eaten;
+// The Lantern cat: it hunts sandlings at night. A dash makes it let go; a worm can eat it.
+const from = (b) => { const dx = b.x - camera.position.x, dz = b.z - camera.position.z, e = camera.matrixWorld.elements, l = Math.hypot(dx, dz) || 1; return [clamp((dx * e[0] + dz * e[2]) / l, -1, 1) * 0.85, clamp(1.25 - Math.hypot(b.x - you.x, b.z - you.z) / 30, 0.2, 1)]; };   // which ear, and how loud
+const close = (b, r = 30) => Math.hypot(b.x - you.x, b.z - you.z) < r, cats = new Cats(scene, pond, {
+  block: (x, z) => jungle.blockCells.get(Math.floor(x / 6) + ',' + Math.floor(z / 6)) || [], others: () => friends.list,
+  step: (x, z, v) => { if (v > 3 && Math.hypot(x - you.x, z - you.z) < 25) puffs.add(x, groundAt(x, z) + 0.05, z, rnd(-0.3, 0.3), 0.3, rnd(-0.3, 0.3), 0.2, 0.6); },
+  growl: (b) => { if (close(b)) sound.growl(...from(b)); }, hiss: (b) => { if (close(b)) sound.hiss(...from(b)); },
+  land: (b) => { puffs.burst(b.x, b.z, 0.6, 8); if (close(b, 20)) { shake = Math.max(shake, 0.25); sound.thud(0.4); } }, grab: (b) => { if (close(b, 25)) shake = Math.max(shake, 0.3); },
+  hit: (b) => { puffs.burst(b.x, b.z, 0.7, 9); shake = Math.max(shake, 0.4); sound.thud(0.6); },
+  eat: (f) => { const i = friends.list.indexOf(f); if (i >= 0) friends.list.splice(i, 1); },
+  eaten: (b) => { you.len = Math.min(LONGEST, you.len + 1 / (1 + you.len / 12)); you.hp = Math.min(1, you.hp + 0.1); puffs.burst(b.x, b.z, 1.1, 18); shake = Math.max(shake, 0.25); sound.thud(0.5); },
+});
+// The Mudtusks: they dig up walls and charge at sandlings. A dash sends one off once he's stunned or out of breath; a worm can eat him.
+const NOTHING = [], beasts = new Mudtusks(scene, pond, {
+  block: (x, z) => jungle.blockCells.get(Math.floor(x / 6) + ',' + Math.floor(z / 6)) || NOTHING, others: () => friends.list,
+  step: (x, z, v) => { if (v > 2 && Math.hypot(x - you.x, z - you.z) < 30) puffs.add(x, groundAt(x, z) + 0.05, z, rnd(-0.4, 0.4), 0.4, rnd(-0.4, 0.4), 0.35, 0.8); },
+  scoop: (x, z, b) => { const s = Math.sin(b.yaw), c = Math.cos(b.yaw), y = groundAt(x, z) + waterLift(x, z); for (let i = 0; i < 14; i++) puffs.add(x + rnd(-0.4, 0.4), y + 0.1, z + rnd(-0.4, 0.4), c * b.side * rnd(0.3, 2.4) - s * rnd(-0.5, 1), rnd(1.6, 3.4), -s * b.side * rnd(0.3, 2.4) - c * rnd(-0.5, 1), rnd(0.2, 0.5), rnd(0.6, 1.1), { g: 7 }); if (Math.hypot(x - you.x, z - you.z) < 40) sound.thud(0.25); },
+  snort: (b) => { if (Math.hypot(b.x - you.x, b.z - you.z) < 30) sound.snort(); },
+  hit: (b) => { puffs.burst(you.x, you.z, 0.7, 10); shake = Math.max(shake, 0.6); sound.thud(1); },
+  crash: (b, k) => { puffs.burst(k.x, k.z, 1.1, 16); for (let i = 0; i < 10; i++) puffs.add(k.x + rnd(-0.6, 0.6), groundAt(k.x, k.z) + rnd(0.6, 2.4), k.z + rnd(-0.6, 0.6), rnd(-1, 1), rnd(0, 1.2), rnd(-1, 1), rnd(0.2, 0.5), rnd(0.8, 1.4)); if (Math.hypot(k.x - you.x, k.z - you.z) < 30) { shake = Math.max(shake, 0.4); sound.thud(1.6); } },
+  bump: (b) => { puffs.burst(b.x, b.z, 0.8, 8); shake = Math.max(shake, 0.2); sound.thud(0.3); },
+  eaten: (b) => { you.len = Math.min(LONGEST, you.len + 1.5 / (1 + you.len / 12)); you.hp = Math.min(1, you.hp + 0.15); puffs.burst(b.x, b.z, 1.4, 24); shake = Math.max(shake, 0.3); sound.thud(0.5); },
+});
 export function step(dt, draw = true) {
   turnSky(dt); U.uTime.value += dt; critterTime.value = U.uTime.value; frame++;
   steer(dt); if (you.binding) bind(dt); else if (you.wake != null) wake(dt); if (you.split != null) comeApart(dt);
-  if (you.kind === 'sand' && pond.work(you.x, you.z, dt * 1.6)) you.ph += dt * 6;
-  pond.update(dt, you); you.family = partsOf(you.mass); friends.update(dt, you, walk); grow(slack); jungle.reclaim(dt, you.x, you.z, (b) => puffs.burst(b.x, b.z, clamp(b.r * 2, 0.4, 2.5), b.kind === 'cane' ? 1 : 6)); jungle.fall(dt, (b, dx, dz) => { if (b.kind !== 'rock') for (let i = 0; i < (b.kind === 'cane' ? 2 : 8); i++) { const k = Math.random() * b.tall; puffs.add(b.x + dx * k, groundAt(b.x + dx * k, b.z + dz * k) + 0.3, b.z + dz * k, rnd(-1.5, 1.5), rnd(0.4, 1.6), rnd(-1.5, 1.5), rnd(0.8, 2), rnd(1, 2)); } if (b.kind === 'tree') sound.thud(0.4); }); jungle.weather(you.x, you.z); jungle.sink(dt); jungle.raise(dt, (x, z, r) => { const a = rnd(0, 6.28), u = x + Math.cos(a) * r, v = z + Math.sin(a) * r; puffs.add(u, groundAt(u, v) + rnd(0.2, r * 0.8), v, rnd(1.5, 3), rnd(0.2, 0.9), rnd(0.5, 1.5), clamp(r * 0.35, 0.5, 2.6), rnd(1.5, 3)); }); puffs.step(dt, renderer.domElement.height);
+  if (you.kind === 'sand' && !you.fl && pond.work(you.x, you.z, dt * 1.6)) you.ph += dt * 6;
+  pond.update(dt, you); you.family = partsOf(you.mass); friends.update(dt, you, walk); beasts.update(dt, you, camera); cats.update(dt, you, camera, air.night); grow(slack); jungle.reclaim(dt, you.x, you.z, (b) => puffs.burst(b.x, b.z, clamp(b.r * 2, 0.4, 2.5), b.kind === 'cane' ? 1 : 6)); jungle.fall(dt, (b, dx, dz) => { if (b.kind !== 'rock') for (let i = 0; i < (b.kind === 'cane' ? 2 : 8); i++) { const k = Math.random() * b.tall; puffs.add(b.x + dx * k, groundAt(b.x + dx * k, b.z + dz * k) + 0.3, b.z + dz * k, rnd(-1.5, 1.5), rnd(0.4, 1.6), rnd(-1.5, 1.5), rnd(0.8, 2), rnd(1, 2)); } if (b.kind === 'tree') sound.thud(0.4); }); jungle.weather(you.x, you.z); jungle.sink(dt); jungle.raise(dt, (x, z, r) => { const a = rnd(0, 6.28), u = x + Math.cos(a) * r, v = z + Math.sin(a) * r; puffs.add(u, groundAt(u, v) + rnd(0.2, r * 0.8), v, rnd(1.5, 3), rnd(0.2, 0.9), rnd(0.5, 1.5), clamp(r * 0.35, 0.5, 2.6), rnd(1.5, 3)); }); puffs.step(dt, renderer.domElement.height);
   dryness += (dryRound() - dryness) * Math.min(1, dt * 0.5); const dry = dryness, lift = waterLift(you.x, you.z); groundM.userData.u.uLevel.value = pond.near.level;
   if ((saveT -= dt) < 0) { saveT = 10; save(); }
   drawJoins(1); if ((mapT += dt) > (mapOn ? 1 : 5)) { mapT = 0; drawMap(); } if (mapOn || frame % 3 === 0) drawYou();
-  const big = you.kind === 'worm'; me.m.visible = halo.visible = !big; const form = you.binding && you.binding.body; if (form) worm.update(dt, form); if (big) worm.update(dt, you); else { if (you.binding) halo.visible = false; me.pose(0, you.x, you.z, you.yaw, you.s * (form ? ss(-0.1, 0.02, you.binding.from) * (1 + ss(0.4, 0.05, you.binding.from) * (clamp(you.binding.press / you.s, 1, 2.4) - 1)) : 1), you.ph, lift + 0.02); me.done(); }
+  const big = you.kind === 'worm'; me.m.visible = halo.visible = !big; const form = you.binding && you.binding.body; if (form) worm.update(dt, form); if (big) worm.update(dt, you); else { if (you.binding) halo.visible = false; me.pose(0, you.x, you.z, you.yaw, you.s * (form ? ss(-0.1, 0.02, you.binding.from) * (1 + ss(0.4, 0.05, you.binding.from) * (clamp(you.binding.press / you.s, 1, 2.4) - 1)) : 1), you.ph, lift + 0.02 + (you.fl ? you.fl.h : 0)); me.done(); }
   if (air.night > 0.02) { if (big) for (const p of worm.spine) touch(p.x, p.z, girth(you.len) * 1.3 + 0.9, 0.8); else touch(you.x, you.z, 1.3); for (const f of friends.list) if (Math.abs(f.x - you.x) < 34 && Math.abs(f.z - you.z) < 34) touch(f.x, f.z, 0.95, 0.7); } fade(dt);
   puffs.u.uSun.value.copy(AIR.sandLit);
   halo.position.set(you.x, you.y + 0.05, you.z); halo.material.opacity = 0.28 + 0.1 * Math.sin(U.uTime.value * 3);
@@ -518,7 +548,7 @@ export function step(dt, draw = true) {
   }
   // What the water mirrors, and the glow of the surroundings: looked at again by each new water, and as the land dries.
   if (frame > 2 && (!seen || Math.abs(dry - seen.dry) > 0.22 || Math.abs(air.up - seen.up) > (Math.abs(air.up) < 0.35 ? 0.09 : 0.3) || (pond.near !== seen.w && pond.nearD < 30))) {
-    const w = pond.near, by = pond.nearD < 60 && w.level > -3; seen = { dry, w, up: air.up, lit: 0.3 + 0.7 * air.day }; const hide = [me.m, halo, puffs.m, worm.body, worm.mouth, worm.heap, motes, beams, ...[...pond.looks.values()].map((l) => l.water)]; const was = hide.map((o) => o.visible); hide.forEach((o) => { o.visible = false; });
+    const w = pond.near, by = pond.nearD < 60 && w.level > -3; seen = { dry, w, up: air.up, lit: 0.3 + 0.7 * air.day }; const hide = [...beasts.hides(), ...cats.hides(), me.m, halo, puffs.m, worm.body, worm.mouth, worm.heap, motes, beams, ...[...pond.looks.values()].map((l) => l.water)]; const was = hide.map((o) => o.visible); hide.forEach((o) => { o.visible = false; });
     const near = Math.min(1, (w.max * 0.5) / Math.max(1, Math.hypot(you.x - w.x, you.z - w.z))); eye.position.set(by ? w.x + (you.x - w.x) * near : you.x, by ? 2.5 : you.y + 6, by ? w.z + (you.z - w.z) * near : you.z); eye.update(renderer, scene); hide.forEach((o, i) => { o.visible = was[i]; }); cube.texture.needsPMREMUpdate = true; scene.environment = cube.texture; scene.environmentIntensity = 0.55;
   }
   composer.render(dt);
@@ -530,7 +560,7 @@ function loop(now) {
   const raw = (now - last) / 1000, dt = Math.min(0.06, raw); last = now; if (raw < 0.5) fps += (1 / Math.max(raw, 0.001) - fps) * 0.05;
   step(dt); $('fps').textContent = `${Math.round(fps)} fps · ${Q[quality].name} (G)`;
 }
-window.__cradle = { air, sound, change, launch, worm, larder, puffs, rivers, save, step, you, rig, pond, friends, keys, U, renderer, scene, camera, jungle, ground, grow, waters, setQuality, sun, showMap, get composer() { return composer; } };
+window.__cradle = { air, sound, change, launch, worm, larder, beasts, cats, puffs, rivers, save, step, you, rig, pond, friends, keys, U, renderer, scene, camera, jungle, ground, grow, waters, setQuality, sun, showMap, get composer() { return composer; } };
 async function begin() {
   const back = restore(); rig.yaw = you.yaw + Math.PI;
   if (you.saved) for (let i = 0; !you.saved.worm && i < you.saved.n; i++) { const a = rnd(0, 6.28), r = rnd(1, 2 + Math.sqrt(you.saved.n) * 0.4); friends.add(you.x + Math.cos(a) * r, you.z + Math.sin(a) * r, true); }
@@ -538,7 +568,7 @@ async function begin() {
   let most = 0; for (let left = 1; left;) { left = grow(60); most = Math.max(most, left); $('loading').textContent = `GROWING THE JUNGLE… ${Math.round(100 * (1 - left / most))}%`; await new Promise((r) => { const c = new MessageChannel(); c.port1.onmessage = r; c.port2.postMessage(0); }); }
   if (you.kind === 'worm') { you.o = 0.35 * girth(you.len); you.hy = groundAt(you.x, you.z) + you.o; worm.lay(you.x, you.z, you.yaw, you.o); worm.show(true); rig.dist = 3 + you.len * 1.1; }
   setQuality(2); you.y = groundAt(you.x, you.z); dryness = dryRound(); aim(1); camera.position.copy(cam);
-  step(0.016); $('loading').classList.add('gone'); showMap(false); say(back ? 'Back in the jungle.' : 'Hatched. Somewhere past the trees there is water.', back ? 3 : 7);
+  beasts.warm(camera, () => cats.warm(camera, () => step(0.016))); $('loading').classList.add('gone'); showMap(false); say(back ? 'Back in the jungle.' : 'Hatched. Somewhere past the trees there is water.', back ? 3 : 7);
   last = performance.now(); window.__cradle.ready = true; requestAnimationFrame(loop);
 }
 begin();
